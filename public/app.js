@@ -548,8 +548,9 @@ async function refreshAuth() {
       $('#auth').classList.add('hidden');
       $('#profileBlock').classList.remove('hidden');
       $('#profileTitle').textContent = 'Hola, ' + me.name;
-      $('#profileInfo').textContent = me.email + ' · ' + (me.role === 'photographer' ? 'Fotógrafo' : 'Deportista');
+      $('#profileInfo').textContent = me.email + ' · ' + (me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista');
       $('#view-photographer').style.display = me.role === 'photographer' ? '' : 'none';
+      $('#view-organizer').style.display = me.role === 'organizer' ? '' : 'none';
       const initials = me.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'OC';
       sessionEl.innerHTML = `<button id="avatarBtn" class="avatar" aria-label="Mi cuenta">${esc(initials)}</button>`;
       renderUserMenu();
@@ -810,6 +811,15 @@ async function handleDeepLinks() {
     const ids = carrito.split(',').map(s => Number(s)).filter(n => Number.isFinite(n) && n > 0);
     if (ids.length) { await handleSharedCart(ids); return; }
   }
+  // Link de inscripción a carrera (?race=<id>): abre la página pública
+  // de la carrera. El regreso de Clip (?race=&paid=1) lo atiende
+  // handlePayReturn, que corre antes y deja payReturnHandled.
+  const raceId = Number(q.get('race') || 0);
+  if (raceId && !payReturnHandled) {
+    showView('race');
+    await loadRace(raceId);
+    return;
+  }
   const eventId = Number(q.get('event') || 0), photoId = Number(q.get('photo') || 0);
   if (eventId && !payReturnHandled) {
     // Álbum \"Próximo evento\": el detalle no se abre (no hay fotos y el
@@ -857,6 +867,26 @@ async function handlePayReturn() {
   }
   if (!paid && !pay) return;
   history.replaceState({}, '', location.pathname);
+  // Regreso de una inscripción a carrera (?race=<id>&paid=1 | pay=...):
+  // se re-consulta Clip para confirmar y mostrar el dorsal.
+  const raceId = Number(q.get('race') || 0);
+  if (raceId && (paid || pay)) {
+    showView('race');
+    await loadRace(raceId);
+    if (paid === '1') {
+      try {
+        const s = await api('/api/registration-checkout-status', { method: 'POST', body: JSON.stringify({ raceId }) });
+        if (s.paid) alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.');
+        else if (s.status === 'cancelled' || s.status === 'expired') alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
+        else alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.');
+      } catch (_) { alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.'); }
+      await loadRace(raceId);
+    } else if (pay === 'pending') {
+      alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.');
+    } else if (pay === 'failed') alert('El pago no se completó (cancelado o vencido). No se realizó el cobro. Puedes intentarlo de nuevo.');
+    else if (pay === 'error') alert('No pudimos confirmar tu pago todavía. No pagues de nuevo: revisa la página de la carrera en unos minutos.');
+    return;
+  }
   if (paid === '1' && eventId && photoId) {
     alert('¡Pago confirmado! Descargando tu foto…');
     removeFromCart(photoId);
@@ -908,6 +938,285 @@ async function pollPayment(photoId) {
       if (s.status === 'cancelled' || s.status === 'expired') return;
     } catch (_) { return; }
   }
+}
+
+// =================================================================
+// Inscripciones a carreras (v1, 2026-11-29)
+// -----------------------------------------------------------------
+// Sin comisión de OnlyClick por ahora: la comisión de Clip (4.06%)
+// la paga el ATLETA (gross-up: total = precio / 0.9594). El
+// organizador recibe el precio íntegro y cobra cuando lo pida.
+// =================================================================
+let currentRace = null;
+// Espejo en cliente del gross-up del servidor (grossUpRegTotal):
+// total = precio / (1 - 0.0406), redondeado a centavos.
+function regGrossUp(priceMxn) {
+  const price = Math.round(Number(priceMxn || 0) * 100) / 100;
+  const total = Math.round((price / (1 - 0.0406)) * 100) / 100;
+  return { price, total, clipFee: Math.round((total - price) * 100) / 100 };
+}
+function raceCard(r) {
+  const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => Number(d.priceMxn || 0))) : 0;
+  return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
+    <div class="event-body">
+      <strong>${esc(r.name)}</strong> <span class="badge official">Inscripciones</span>
+      <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
+      <span class="event-meta">${(r.distances || []).map(d => esc(d.label) + ' $' + Number(d.priceMxn || 0)).join(' · ')}${minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
+      <span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>
+      <span class="event-cta">Inscribirme →</span>
+    </div></div>`;
+}
+function bindRaceCards() {
+  document.querySelectorAll('[data-race]').forEach(b => {
+    b.onclick = () => { showView('race'); loadRace(Number(b.dataset.race)); };
+    b.onkeydown = (e) => { if (e.key === 'Enter') b.onclick(); };
+  });
+}
+async function loadRace(raceId) {
+  const box = $('#raceBox');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando carrera…</p>';
+  let data;
+  try { data = await api('/api/race-get?raceId=' + Number(raceId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo cargar la carrera.') + '</p>'; return; }
+  const r = data.race;
+  currentRace = r;
+  const my = data.myRegistration;
+  const distOpts = (r.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} — $${Number(d.priceMxn || 0)} MXN</option>`).join('');
+  const sizeOpts = (r.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
+  const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
+  let myHtml = '';
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p></div>`;
+  else if (my && my.status === 'pending') myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p></div>`;
+  let formHtml = '';
+  if (!r.open) {
+    formHtml = '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
+  } else if (!me) {
+    formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick. Inicia sesión o crea tu cuenta (es gratis) y vuelve aquí.</p><button class="primary" onclick="showView(\'account\')">Iniciar sesión / Crear cuenta</button>';
+  } else if (!(my && my.status === 'completed')) {
+    formHtml = `<form id="regForm" onsubmit="submitRegistration(event)">
+      <p class="muted">Inscríbete con tu cuenta (${esc(me.email)}). La comisión de Clip (4.06%) la pagas tú: el organizador recibe el precio íntegro.</p>
+      <input id="regName" placeholder="Nombre completo" value="${esc(me.name || '')}" required>
+      <label class="muted">Fecha de nacimiento</label>
+      <input id="regBirth" type="date" required>
+      <label class="muted">Género</label>
+      <select id="regGender"><option value="M">Masculino</option><option value="F">Femenino</option></select>
+      <label class="muted">Distancia</label>
+      <select id="regDistance" onchange="updateRegTotal()">${distOpts}</select>
+      <label class="muted">Talla de playera</label>
+      <select id="regSize">${sizeOpts}</select>
+      <input id="regWhatsapp" placeholder="WhatsApp (10 dígitos)" required>
+      <input id="regEmName" placeholder="Contacto de emergencia — nombre" required>
+      <input id="regEmPhone" placeholder="Contacto de emergencia — teléfono" required>
+      <p id="regBreakdown" class="muted"></p>
+      <button class="primary" type="submit">Pagar inscripción</button>
+      <p class="muted" id="regStatus"></p>
+    </form>`;
+  }
+  box.innerHTML = `<div class="card">
+    <h3>${esc(r.name)}</h3>
+    <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
+    ${r.description ? `<p>${esc(r.description)}</p>` : ''}
+    ${deadline}${cupo}
+    <p class="muted">Distancias: ${(r.distances || []).map(d => esc(d.label) + ' $' + Number(d.priceMxn || 0)).join(' · ')}</p>
+    <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
+  </div>${myHtml}${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}`;
+  updateRegTotal();
+}
+function updateRegTotal() {
+  const sel = $('#regDistance'), out = $('#regBreakdown');
+  if (!sel || !out || !currentRace) return;
+  const d = (currentRace.distances || []).find(x => String(x.label) === sel.value);
+  if (!d) { out.textContent = ''; return; }
+  const b = regGrossUp(d.priceMxn);
+  out.textContent = 'Inscripción $' + b.price.toFixed(2) + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN';
+}
+async function submitRegistration(e) {
+  e.preventDefault();
+  const st = $('#regStatus');
+  const btn = e.target.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = 'Generando tu link de pago…';
+  const body = {
+    raceId: currentRace.id,
+    fullName: $('#regName').value.trim(),
+    birthDate: $('#regBirth').value,
+    gender: $('#regGender').value,
+    distanceLabel: $('#regDistance').value,
+    shirtSize: $('#regSize').value,
+    whatsapp: $('#regWhatsapp').value.trim(),
+    emergencyName: $('#regEmName').value.trim(),
+    emergencyPhone: $('#regEmPhone').value.trim(),
+  };
+  try {
+    const r = await api('/api/registration-checkout-create', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = 'Abriendo Clip para pagar $' + Number(r.total).toFixed(2) + ' MXN…';
+    window.open(r.checkoutUrl, '_blank', 'noopener');
+  } catch (err) {
+    if (st) st.textContent = err.message || 'No se pudo generar el link de pago.';
+    if (btn) btn.disabled = false;
+  }
+}
+async function verifyMyRegistration(raceId) {
+  try {
+    const s = await api('/api/registration-checkout-status', { method: 'POST', body: JSON.stringify({ raceId }) });
+    if (s.paid) { alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.'); }
+    else if (s.status === 'cancelled' || s.status === 'expired') alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
+    else alert('Tu pago todavía no está confirmado. Si ya pagaste, espera unos minutos y vuelve a intentarlo.');
+    await loadRace(raceId);
+  } catch (e) { alert(e.message); }
+}
+
+// ---- Panel organizador ----
+// Crear carrera + lista de carreras con inscritos, totales, CSV y
+// "Solicitar pago" (a pedido: Orlan transfiere a tu CLABE y marca pagado).
+async function loadOrganizer() {
+  const box = $('#orgPanel');
+  if (!box) return;
+  if (!me || me.role !== 'organizer') return;
+  if (me.approved === false) {
+    box.innerHTML = '<p class="error">Tu cuenta de organizador está pendiente de aprobación por OnlyClick. Cuando Orlan la apruebe podrás crear carreras.</p>';
+    return;
+  }
+  box.innerHTML = '<p class="muted">Cargando tu panel…</p>';
+  let races = [], payouts = [];
+  try {
+    const [rr, pp] = await Promise.all([
+      api('/api/organizer-races', { timeoutMs: 25000 }).catch(() => ({ races: [] })),
+      api('/api/organizer-payouts', { timeoutMs: 25000 }).catch(() => ({ payouts: [] })),
+    ]);
+    races = rr.races || []; payouts = pp.payouts || [];
+  } catch (_) {}
+  box.innerHTML = `
+  <div class="sec-card">
+    <h3 class="sec-title">Crear carrera</h3>
+    <form id="raceCreateForm" onsubmit="submitRaceCreate(event)">
+      <input id="rcName" placeholder="Nombre de la carrera" required>
+      <label class="muted">Fecha de la carrera</label>
+      <input id="rcDate" type="date" required>
+      <input id="rcLocation" placeholder="Lugar (ej. Ensenada, B.C.)" required>
+      <textarea id="rcDesc" placeholder="Descripción (opcional)" rows="2"></textarea>
+      <p class="muted">Distancias con su precio (llena las que necesites):</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <input id="rcD1L" placeholder="Distancia 1 (ej. 5K)" value="5K"><input id="rcD1P" type="number" min="1" max="5000" placeholder="Precio $ MXN" value="350">
+        <input id="rcD2L" placeholder="Distancia 2 (ej. 10K)" value="10K"><input id="rcD2P" type="number" min="1" max="5000" placeholder="Precio $ MXN" value="400">
+        <input id="rcD3L" placeholder="Distancia 3 (opcional)"><input id="rcD3P" type="number" min="1" max="5000" placeholder="Precio $ MXN">
+        <input id="rcD4L" placeholder="Distancia 4 (opcional)"><input id="rcD4P" type="number" min="1" max="5000" placeholder="Precio $ MXN">
+      </div>
+      <input id="rcSizes" placeholder="Tallas de playera, separadas por coma" value="CH, M, G, XG">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <input id="rcMax" type="number" min="1" max="100000" placeholder="Cupo máximo (opcional)">
+        <input id="rcStartBib" type="number" min="1" max="99999" placeholder="Dorsal inicial" value="1">
+      </div>
+      <label class="muted">Fecha límite de inscripción (opcional)</label>
+      <input id="rcDeadline" type="date">
+      <button class="primary" type="submit">Crear carrera</button>
+      <p class="muted" id="rcStatus"></p>
+    </form>
+  </div>
+  <div class="sec-card">
+    <h3 class="sec-title">Tu CLABE (para que OnlyClick te pague)</h3>
+    <p class="muted">Orlan te transfiere ahí cuando pidas tu pago. Solo tú y Orlan la ven.</p>
+    <input id="orgClabe" placeholder="CLABE de 18 dígitos" value="${esc(me.payoutClabe || '')}" maxlength="18">
+    <button class="secondary" onclick="saveOrgClabe()">Guardar CLABE</button>
+    <p class="muted" id="orgClabeStatus"></p>
+  </div>
+  <div class="sec-card">
+    <h3 class="sec-title">Mis carreras</h3>
+    ${races.length ? races.map(r => `<div class="sec-subcard">
+      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : '<span class="error">Cerrada</span>'}</p>
+      <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
+      <div class="sec-actions">
+        <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
+        <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
+        ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
+      </div>
+      <div id="raceRegs-${Number(r.id)}"></div>
+    </div>`).join('') : '<p class="muted">Todavía no tienes carreras. Crea la primera arriba.</p>'}
+  </div>
+  <div class="sec-card">
+    <h3 class="sec-title">Mis pagos</h3>
+    ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
+  </div>`;
+}
+async function saveOrgClabe() {
+  const v = ($('#orgClabe').value || '').replace(/[\s-]/g, '');
+  const st = $('#orgClabeStatus');
+  try {
+    const r = await api('/api/set-payout-clabe', { method: 'POST', body: JSON.stringify({ clabe: v }) });
+    if (me) me.payoutClabe = r.payoutClabe || '';
+    if (st) st.textContent = 'CLABE guardada.';
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function submitRaceCreate(e) {
+  e.preventDefault();
+  const st = $('#rcStatus');
+  const distances = [];
+  for (let i = 1; i <= 4; i++) {
+    const label = ($('#rcD' + i + 'L').value || '').trim();
+    const price = Number($('#rcD' + i + 'P').value);
+    if (label && Number.isFinite(price) && price > 0) distances.push({ label, priceMxn: price });
+  }
+  if (!distances.length) { if (st) st.textContent = 'Agrega al menos una distancia con su precio.'; return; }
+  const body = {
+    name: $('#rcName').value.trim(),
+    eventDate: $('#rcDate').value,
+    location: $('#rcLocation').value.trim(),
+    description: $('#rcDesc').value.trim(),
+    distances,
+    shirtSizes: ($('#rcSizes').value || '').split(',').map(s => s.trim()).filter(Boolean),
+    maxRunners: $('#rcMax').value ? Number($('#rcMax').value) : null,
+    startBib: $('#rcStartBib').value ? Number($('#rcStartBib').value) : 1,
+    registrationDeadline: $('#rcDeadline').value || '',
+  };
+  try {
+    const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.';
+    loadOrganizer();
+  } catch (err) { if (st) st.textContent = err.message; }
+}
+async function loadRaceRegs(raceId) {
+  const box = $('#raceRegs-' + raceId);
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando inscritos…</p>';
+  let data;
+  try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
+  const t = data.totals;
+  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
+  box.innerHTML = `
+    <p class="muted">Inscritos: ${Number(t.total || 0)} · Confirmados: ${Number(t.confirmed || 0)} · Pendientes: ${Number(t.pending || 0)} · Cobrado bruto ${fmtMxn(t.grossCollected)} · Clip ${fmtMxn(t.clipFees)} · Neto ${fmtMxn(t.net)} · Pendiente por cobrar ${fmtMxn(t.pendingPayout)} · Ya pagado ${fmtMxn(t.paidOut)}</p>
+    <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="11" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
+    <p class="muted">*La edad se calcula a la fecha de la carrera; la categoría sale de la fecha de nacimiento y el género.</p>
+    <button type="button" onclick="downloadRaceCsv(${Number(raceId)})">Exportar CSV</button>
+    ${t.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(raceId)}, this)">Solicitar pago (${fmtMxn(t.pendingPayout)})</button>` : ''}`;
+}
+async function downloadRaceCsv(raceId) {
+  let data;
+  try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
+  catch (e) { alert(e.message); return; }
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Fecha inscripción'];
+  for (const r of (data.registrations || [])) {
+    const age = r.birthDate && data.race && data.race.eventDate ? (new Date(data.race.eventDate).getFullYear() - new Date(r.birthDate).getFullYear()) : '';
+    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, String(r.createdAt || '').slice(0, 10)].map(q).join(','));
+  }
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'inscritos-carrera-' + Number(raceId) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function requestOrgPayout(raceId, btn) {
+  if (!confirm('¿Pedir tu pago de esta carrera? Orlan te transfiere a tu CLABE y marca pagado.')) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('/api/organizer-payout-request', { method: 'POST', body: JSON.stringify({ raceId }) });
+    alert('Solicitud enviada: $' + Number(r.payout.amountMxn).toFixed(2) + ' MXN por ' + Number(r.payout.registrationsCount) + ' inscripción(es). Orlan te avisará cuando te pague.');
+    loadOrganizer();
+  } catch (e) { alert(e.message); if (btn) btn.disabled = false; }
 }
 
 // ---- Vista del carrito ----
@@ -1922,9 +2231,19 @@ async function loadHome() {
     $('#homeEvents').innerHTML = evs.length ? sections.join('') : '<p class="muted">Aún no hay eventos publicados.</p>';
     bindEventCards();
     buildPhotoStrip(evs);
+    // Carreras con inscripciones abiertas (2026-11-29): sección debajo
+    // de los álbumes. Si falla, no rompe el inicio.
+    try {
+      const rr = await api('/api/races');
+      const openRaces = (rr.races || []).filter(r => r.open);
+      const hr = $('#homeRaces');
+      if (hr) hr.innerHTML = openRaces.length ? '<h3>Inscripciones abiertas</h3><div class="events-grid">' + openRaces.map(r => raceCard(r)).join('') + '</div>' : '';
+      bindRaceCards();
+    } catch (_) { const hr = $('#homeRaces'); if (hr) hr.innerHTML = ''; }
   } catch (e) {
     homeEvents = []; latestEventId = null; latestEventName = '';
     $('#homeEvents').innerHTML = '<p class="muted">No se pudieron cargar los eventos.</p>';
+    const hr = $('#homeRaces'); if (hr) hr.innerHTML = '';
   }
 }
 
@@ -2259,7 +2578,27 @@ function planPaymentsHtml(planPayments) {
     </div>`).join('')}
     </div>`;
 }
-// Error de tope al subir: se guarda al fallar la subida y se muestra
+// Organizadores (solo el dueño, sección en Gestión): aprobar cuentas de
+// organizador y pagar sus solicitudes de inscripciones (a pedido).
+function organizersHtml(organizers, orgPayouts) {
+  const orgs = (organizers && organizers.organizers) || [];
+  const reqs = (orgPayouts && orgPayouts.requests) || [];
+  const pending = reqs.filter(r => r.status === 'pending');
+  return `<div class="panel-sec">Organizadores</div><div class="sec-card">
+    <p class="muted">Aprueba a los organizadores nuevos para que puedan crear carreras con inscripciones. Solo tú ves esta lista.</p>
+    ${orgs.length ? orgs.map(o => `<div class="sec-photog"><strong>${esc(o.name)}</strong> · ${esc(o.email)} · ${Number(o.raceCount || 0)} carrera(s) · ${o.approved ? '<span class="ok">Aprobado</span>' : '<span class="error">Pendiente</span>'} ${o.approved ? `<button data-org-reject="${o.id}">Quitar aprobación</button>` : `<button data-org-approve="${o.id}" class="primary">Aprobar</button>`}</div>`).join('') : '<p class="muted">No hay organizadores registrados.</p>'}
+    </div>
+    <div class="panel-sec">Pagos de inscripciones a organizadores</div><div class="sec-card">
+    <p class="muted">El organizador cobra cuando lo pide (sin regla de 72 h). Transfiere a su CLABE y luego marca "Pagado". El neto es la suma de los precios de las inscripciones; la comisión de Clip ya la pagaron los atletas.</p>
+    ${reqs.length ? reqs.map(r => `<div class="sec-subcard">
+      <p><strong>${esc(r.organizerName || '')}</strong> · ${esc(r.raceName || '')} · ${Number(r.registrationsCount || 0)} inscripción(es) · ${esc(r.status)} · ${String(r.createdAt || '').slice(0, 10)}</p>
+      <p class="muted">Neto a pagar: ${fmtMxn(r.amountMxn)} · Comisión Clip (la pagaron los atletas): ${fmtMxn(r.clipFeeMxn)}</p>
+      <p class="muted">CLABE para pagarle: ${r.payoutClabe ? `<strong>${esc(r.payoutClabe)}</strong> <button data-copyclabe="${esc(r.payoutClabe)}">Copiar CLABE</button>` : '<span class="error">El organizador aún no pone su CLABE.</span>'}</p>
+      ${r.paidAt ? `<p class="muted">Pagado el ${String(r.paidAt).slice(0, 10)}</p>` : ''}
+      ${r.status === 'pending' ? `<button data-org-pay="${Number(r.id)}" class="primary sec-btn-gold">Marcar como pagado</button>` : ''}
+    </div>`).join('') : '<p class="muted">No hay solicitudes de pago de organizadores.</p>'}
+    </div>`;
+}
 // aquí, al terminar de redibujar el panel (la subida redibuja el panel
 // y borraría el mensaje si se pusiera antes).
 function showUploadCapError() {
@@ -2364,6 +2703,8 @@ async function loadPhotographer() {
     me.isOwner ? panelApi('/api/list-applications', { applications: [] }, 'applications') : Promise.resolve({ applications: [] }),
     panelApi('/api/plan-status', null, 'plan'),
     me.isOwner ? panelApi('/api/plan-payments', { planPayments: [] }, 'planPayments') : Promise.resolve({ planPayments: [] }),
+    me.isOwner ? panelApi('/api/list-organizers', { organizers: [] }, 'organizers') : Promise.resolve({ organizers: [] }),
+    me.isOwner ? panelApi('/api/organizer-payout-requests', { requests: [] }, 'orgPayouts') : Promise.resolve({ requests: [] }),
   ]).catch(() => null);
   const panelFailedAny = Object.keys(panelFailed).length > 0;
   if (!panelResults) {
@@ -2372,7 +2713,7 @@ async function loadPhotographer() {
       '<p class="error">No se pudo cargar el panel. Revisa tu conexión.</p><button class="primary" onclick="loadPhotographer()">Reintentar</button>';
     return;
   }
-  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments] = panelResults;
+  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts] = panelResults;
   const events = eventsRes.events;
   // Cada fotógrafo ve solo SUS eventos en el panel; el dueño ve todos.
   const myEvents = me.isOwner ? events : events.filter(e => e.photographerId === me.id);
@@ -2620,6 +2961,7 @@ async function loadPhotographer() {
     <div data-pg-controls="photogs"></div>
     </div>
     ${planPaymentsHtml(planPayments)}
+    ${organizersHtml(organizers, orgPayouts)}
     </section>` : ''}
     <section data-tabpanel="estadisticas">
     <h2 class="sec-title">Estadísticas</h2>
@@ -2844,6 +3186,23 @@ async function loadPhotographer() {
     if (!confirm('¿Quitarle la aprobación a este fotógrafo? Ya no podrá crear eventos ni subir fotos, pero sus eventos y ventas se quedan.')) return;
     try { await api('/api/approve-photographer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.reject), approve: false }) }); alert('Aprobación quitada.'); loadPhotographer(); }
     catch (e) { alert(e.message); }
+  });
+  // Dueño: aprobar / quitar aprobación a organizadores.
+  document.querySelectorAll('[data-org-approve]').forEach(b => b.onclick = async () => {
+    try { await api('/api/approve-organizer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.orgApprove), approve: true }) }); alert('Organizador aprobado. Ya puede crear carreras.'); loadPhotographer(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-org-reject]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Quitarle la aprobación a este organizador? Ya no podrá crear carreras, pero sus carreras e inscripciones se quedan.')) return;
+    try { await api('/api/approve-organizer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.orgReject), approve: false }) }); alert('Aprobación quitada.'); loadPhotographer(); }
+    catch (e) { alert(e.message); }
+  });
+  // Dueño: marcar pagada una solicitud de pago de inscripciones.
+  document.querySelectorAll('[data-org-pay]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Ya le transferiste a su CLABE? Esto marca el pago como pagado y le avisa al organizador.')) return;
+    b.disabled = true;
+    try { await api('/api/organizer-payout-mark-paid', { method: 'POST', body: JSON.stringify({ payoutId: Number(b.dataset.orgPay) }) }); alert('Pago marcado como pagado.'); loadPhotographer(); }
+    catch (e) { alert(e.message); b.disabled = false; }
   });
   // Dueño: revisar solicitudes de fotógrafos (aprobar genera el link).
   document.querySelectorAll('[data-app-approve]').forEach(b => b.onclick = async () => {
@@ -3234,13 +3593,13 @@ async function loadPhotographer() {
 function showView(v) {
   // Un estado viejo del historial (versión anterior) puede traer una vista
   // que ya no existe ('search', 'photographer'): caer al inicio.
-  if (!['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards'].includes(v)) v = 'home';
+  if (!['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].includes(v)) v = 'home';
   // Notificaciones es para cualquier usuario con sesión (atletas
   // incluidos); sin sesión, caer al inicio.
   if (v === 'notifications' && !me) v = 'home';
   // Recompensas también necesita sesión.
   if (v === 'rewards' && !me) v = 'home';
-  ['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards'].forEach(x => {
+  ['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].forEach(x => {
     const el = $('#view-' + x);
     if (el) el.classList.toggle('hidden', x !== v);
   });
@@ -3257,6 +3616,7 @@ function showView(v) {
   if (v === 'notifications') loadNotifications();
   if (v === 'rewards') loadRewards();
   if (v === 'account' && me && me.role === 'photographer') loadPhotographer();
+  if (v === 'account' && me && me.role === 'organizer') loadOrganizer();
 }
 
 // ---- Notificaciones: avisos del dueño a los fotógrafos, noticias para
@@ -3728,9 +4088,14 @@ async function shareReferral(d) {
 
 // Aviso al registrarse como fotógrafo sin invitación: primero el formulario del inicio.
 function updatePhotogNotice() {
-  var n = $('#photogNotice'); if (!n) return;
-  var show = mode === 'register' && $('#authRole').value === 'photographer' && !inviteToken;
-  n.style.display = show ? '' : 'none';
+  var n = $('#photogNotice'); if (n) {
+    var show = mode === 'register' && $('#authRole').value === 'photographer' && !inviteToken;
+    n.style.display = show ? '' : 'none';
+  }
+  // Aviso al registrarse como organizador: ONLYCLICK debe aprobar la cuenta.
+  var o = $('#orgNotice'); if (o) {
+    o.style.display = (mode === 'register' && $('#authRole').value === 'organizer') ? '' : 'none';
+  }
 }
 $('#authRole').onchange = updatePhotogNotice;
 // Ojito ver/ocultar contraseña (Orlan, 2026-11-20): alterna el tipo del

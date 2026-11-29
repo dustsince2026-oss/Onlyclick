@@ -302,6 +302,7 @@
     <div id="sharedBox"></div>
 
     <div id="homeEvents" class="events-grid"></div>
+    <div id="homeRaces" style="margin-top:16px"></div>
     <!-- PAQUETE: mostrar cuando Orlan defina el precio — p. ej. "Todas tus fotos $Y MXN" junto al precio por foto de cada evento. No mostrar precio inventado. -->
 
     <div class="card" style="text-align:center">
@@ -427,6 +428,12 @@
     <div id="eventDetail"></div>
   </section>
 
+  <!-- INSCRIPCIÓN A CARRERA (2026-11-29) -->
+  <section id="view-race" class="hidden">
+    <h2>Inscripción a carrera</h2>
+    <div id="raceBox"></div>
+  </section>
+
   <!-- MIS FOTOS -->
   <section id="view-myphotos" class="hidden">
     <h2>Mis fotos</h2>
@@ -474,11 +481,16 @@
       <select id="authRole" style="display:none">
         <option value="athlete">Soy deportista / corredor</option>
         <option value="photographer">Soy fotógrafo (ONLYCLICK debe aprobar tu cuenta)</option>
+        <option value="organizer">Soy organizador de carreras (ONLYCLICK debe aprobar tu cuenta)</option>
       </select>
       <div id="photogNotice" style="display:none;border:1px solid #d4af37;border-radius:10px;padding:12px;margin:10px 0;text-align:left">
         <p style="margin:0 0 8px"><strong>¿Quieres ser fotógrafo en OnlyClick?</strong></p>
         <p class="muted" style="margin:0 0 10px">Primero llena el formulario desde el botón <strong>&ldquo;Soy fotógrafo, quiero unirme a OnlyClick&rdquo;</strong> en el inicio. Ahí ONLYCLICK revisa tu información y te manda el link para crear tu cuenta ya aprobada.</p>
         <button type="button" class="primary" onclick="goToPhotographerForm()">Ir al formulario</button>
+      </div>
+      <div id="orgNotice" style="display:none;border:1px solid #d4af37;border-radius:10px;padding:12px;margin:10px 0;text-align:left">
+        <p style="margin:0 0 8px"><strong>¿Quieres inscribir atletas a tu carrera en OnlyClick?</strong></p>
+        <p class="muted" style="margin:0">Crea tu cuenta como organizador. ONLYCLICK debe aprobarla antes de que puedas crear carreras. Los atletas pagan por Clip y tú recibes el precio íntegro: la comisión de Clip la paga el atleta.</p>
       </div>
       <p class="muted" id="photoTakenNote"></p>
       <button id="authSubmit" class="primary">Entrar</button>
@@ -511,6 +523,10 @@
       <section id="view-photographer" class="card" style="display:none">
         <h2>Panel fotógrafo</h2>
         <div id="photoPanel"></div>
+      </section>
+      <section id="view-organizer" class="card" style="display:none">
+        <h2>Panel organizador</h2>
+        <div id="orgPanel"></div>
       </section>
     </div>
 
@@ -612,6 +628,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261128h"></script>
+<script src="/app.js?v=20261129a"></script>
 </body>
 </html>
