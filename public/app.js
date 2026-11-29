@@ -749,13 +749,12 @@ function fmtFechaCorta(iso) {
   return Number(m[3]) + ' de ' + meses[Number(m[2]) - 1] + ' de ' + m[1];
 }
 // Compartir un álbum (desde el panel del fotógrafo): el link abre el álbum
-// en OnlyClick y el texto anuncia la cobertura. Próximo evento: \"vamos a
-// cubrirlo, aquí van las fotos\"; evento con fotos: invitación a buscarlas.
-// OJO (2026-11-28): Facebook NO acepta el texto que le manda otra app —
-// al compartir ahí solo llega el link y la vista previa; el mensaje se
-// pierde. Por eso también hay "Copiar mensaje": copia el texto + link
-// para pegarlo en la publicación de Facebook (mismo patrón que las
-// tarjetas de recompensas).
+// en OnlyClick y el texto anuncia la cobertura. Próximo evento: "vamos a
+// cubrirlo, aquí van las fotos"; evento con fotos: invitación a buscarlas.
+// OJO: Facebook NO acepta el texto que le manda otra app — al compartir
+// ahí solo llega el link y la vista previa; el mensaje se pierde (por eso
+// el anuncio del maratón se publicó directo en la página, 2026-11-28).
+// En WhatsApp el texto sí llega completo.
 function eventShareText(ev) {
   return ev.isUpcoming
     ? '¡Vamos a cubrir el ' + ev.name + '! 📸 El ' + fmtFechaCorta(ev.eventDate) + (ev.location ? ' en ' + ev.location : '') + '. Las fotos estarán en OnlyClick: búscalas con tu dorsal o una selfie.'
@@ -767,11 +766,6 @@ function shareEvent(ev) {
     if (r === 'copied') showToast('Link del álbum copiado.');
     else if (r === 'whatsapp') showToast('Se abrió WhatsApp con el mensaje listo.');
   });
-}
-async function copyEventShare(ev) {
-  const url = location.origin + '/?event=' + ev.id;
-  const ok = await copyTextToClipboard(eventShareText(ev) + ' ' + url);
-  showToast(ok ? 'Copiado, pégalo en Facebook o Instagram' : 'No se pudo copiar.');
 }
 async function handleSharedCart(ids) {
   showView('home');
@@ -2468,7 +2462,7 @@ async function loadPhotographer() {
       <div class="sec-ev-body hidden">
         ${e.isExclusive ? '' : `<button data-free="${e.id}">${e.freeMode ? 'Cambiar a pago' : 'Cambiar a gratis'}</button>`}
         ${e.freeMode ? '' : `<div class="sec-field"><span class="muted">Precio por foto: $</span> <input type="number" data-price="${e.id}" value="${Number(e.priceMxn || 20)}" min="${me.isOwner ? 1 : 50}" max="5000" style="width:90px;display:inline-block"> <button data-saveprice="${e.id}">Guardar precio</button>${me.isOwner ? '' : ' <span class="muted">Mínimo $50 por foto</span>'}</div>`}
-        <div class="sec-actions"><button data-share="${e.id}">Compartir</button> <button data-copyshare="${e.id}">Copiar mensaje</button> <button data-rev="${e.id}">Revisar dorsales</button>${me.isOwner ? ` <button data-hide="${e.id}">${e.isHidden ? 'Mostrar álbum' : 'Ocultar álbum'}</button> <button data-upcoming="${e.id}">${e.isUpcoming ? 'Quitar “Próximo evento”' : 'Marcar como próximo evento'}</button>` : ''} <button data-del="${e.id}">Eliminar evento</button></div>
+        <div class="sec-actions"><button data-share="${e.id}">Compartir</button> <button data-rev="${e.id}">Revisar dorsales</button>${me.isOwner ? ` <button data-hide="${e.id}">${e.isHidden ? 'Mostrar álbum' : 'Ocultar álbum'}</button> <button data-upcoming="${e.id}">${e.isUpcoming ? 'Quitar “Próximo evento”' : 'Marcar como próximo evento'}</button>` : ''} <button data-del="${e.id}">Eliminar evento</button></div>
       </div>
     </div>`;
   const joinedRowHtml = e => `
@@ -3106,13 +3100,6 @@ async function loadPhotographer() {
   document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => {
     const ev = events.find(e => e.id === Number(b.dataset.share));
     if (ev) shareEvent(ev);
-  });
-  // Copiar mensaje del álbum: Facebook no acepta el texto que le manda
-  // otra app, así que este botón copia texto + link para pegarlo en la
-  // publicación (el link pegado muestra la vista previa del álbum).
-  document.querySelectorAll('[data-copyshare]').forEach(b => b.onclick = () => {
-    const ev = events.find(e => e.id === Number(b.dataset.copyshare));
-    if (ev) copyEventShare(ev);
   });
   document.querySelectorAll('[data-rev]').forEach(b => b.onclick = async () => {
     const ev = events.find(e => e.id === Number(b.dataset.rev));
