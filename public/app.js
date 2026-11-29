@@ -1863,7 +1863,16 @@ async function loadHome() {
     } else {
       latestEventId = null; latestEventName = ''; homeEvents = [];
     }
-    $('#homeEvents').innerHTML = evs.length ? evs.map(e => eventCard(e)).join('') : '<p class="muted">Aún no hay eventos publicados.</p>';
+    // Inicio dividido en dos secciones: primero los \"Próximos eventos\"
+    // (álbumes marcados como próximo, sin fotos todavía) y después los
+    // \"Eventos recientes\" (con fotos). Antes todos salían juntos bajo
+    // \"Eventos recientes\" y el álbum próximo se confundía con los demás.
+    const upcoming = evs.filter(e => e.isUpcoming);
+    const recent = evs.filter(e => !e.isUpcoming);
+    const sections = [];
+    if (upcoming.length) sections.push('<h3>Próximos eventos</h3>' + upcoming.map(e => eventCard(e)).join(''));
+    if (recent.length) sections.push('<h3>Eventos recientes</h3>' + recent.map(e => eventCard(e)).join(''));
+    $('#homeEvents').innerHTML = evs.length ? sections.join('') : '<p class="muted">Aún no hay eventos publicados.</p>';
     bindEventCards();
     buildPhotoStrip(evs);
   } catch (e) {

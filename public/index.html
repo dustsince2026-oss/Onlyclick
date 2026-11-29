@@ -182,6 +182,7 @@
   .step p { margin: 0; color: #a7a7ad; font-size: 14px; }
   /* ---------- Tarjetas de evento ---------- */
   .events-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .events-grid > h3 { grid-column: 1 / -1; margin: 10px 0 0; }
   .event-card { background: #17171c; border: 1px solid #26262c; border-radius: 14px; overflow: hidden; cursor: pointer; }
   .event-cover { width: 100%; height: 150px; object-fit: cover; display: block; background: #000; }
   .event-cover-empty { height: 150px; background: linear-gradient(135deg, #1c1c22, #0b0b0e); }
@@ -300,7 +301,6 @@
     </div>
     <div id="sharedBox"></div>
 
-    <h3>Eventos recientes</h3>
     <div id="homeEvents" class="events-grid"></div>
     <!-- PAQUETE: mostrar cuando Orlan defina el precio — p. ej. "Todas tus fotos $Y MXN" junto al precio por foto de cada evento. No mostrar precio inventado. -->
 
@@ -612,6 +612,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261124d"></script>
+<script src="/app.js?v=20261128e"></script>
 </body>
 </html>
