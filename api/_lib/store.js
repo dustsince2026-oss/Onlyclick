@@ -22,7 +22,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 // ---------------- Adaptador de archivo local ----------------
 function loadDb() {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (_) {
-    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1 } };
+    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1 } };
   }
 }
 function saveDb(db) {
@@ -468,6 +468,56 @@ const fileStore = {
     if (patch.paidAt !== undefined) row.paidAt = patch.paidAt || null;
     saveDb(db); return row;
   },
+  // ---- Inscripciones a carreras (2026-11-29) ----
+  // Carreras de inscripción: las crea un organizador aprobado; los
+  // atletas se inscriben y pagan por Clip. Sin comisión de OnlyClick
+  // por ahora: el atleta paga el precio + la comisión de Clip (gross-up)
+  // y el organizador recibe el precio íntegro. El pago al organizador
+  // es A PEDIDO (botón "Solicitar pago"), no a 72 h.
+  async createRace(r) {
+    const db = loadDb();
+    if (!db.races) db.races = [];
+    if (!db.seq.race) db.seq.race = 1;
+    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', createdAt: new Date().toISOString() };
+    db.races.push(row); saveDb(db); return row;
+  },
+  async getRace(id) { return (loadDb().races || []).find(x => x.id === Number(id)) || null; },
+  async listRaces() { return (loadDb().races || []).slice().sort((a, b) => b.id - a.id); },
+  async listRacesByOrganizer(organizerId) { return (loadDb().races || []).filter(x => Number(x.organizerId) === Number(organizerId)).sort((a, b) => b.id - a.id); },
+  async updateRace(id, patch) { const db = loadDb(); const r = (db.races || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  async listOrganizers() { return loadDb().users.filter(u => u.role === 'organizer').sort((a, b) => a.id - b.id); },
+  async createRegistration(r) {
+    const db = loadDb();
+    if (!db.registrations) db.registrations = [];
+    if (!db.seq.registration) db.seq.registration = 1;
+    const row = { id: nextId(db, 'registration'), raceId: Number(r.raceId), userId: Number(r.userId), fullName: String(r.fullName || ''), birthDate: String(r.birthDate || ''), gender: String(r.gender || ''), distanceLabel: String(r.distanceLabel || ''), priceMxn: Number(r.priceMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), shirtSize: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergencyName: String(r.emergencyName || ''), emergencyPhone: String(r.emergencyPhone || ''), category: String(r.category || ''), bib: r.bib != null ? Number(r.bib) : null, status: r.status || 'pending', clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, externalReference: r.externalReference || null, payoutId: r.payoutId != null ? Number(r.payoutId) : null, paidAt: r.paidAt || null, createdAt: new Date().toISOString() };
+    db.registrations.push(row); saveDb(db); return row;
+  },
+  async getRegistration(id) { return (loadDb().registrations || []).find(x => x.id === Number(id)) || null; },
+  async getRegistrationByClipId(clipId) { return (loadDb().registrations || []).find(x => String(x.clipPaymentRequestId || '') === String(clipId)) || null; },
+  async getRegistrationByExternalRef(ref) { return (loadDb().registrations || []).find(x => String(x.externalReference || '') === String(ref)) || null; },
+  async listRegistrationsByRace(raceId) { return (loadDb().registrations || []).filter(x => Number(x.raceId) === Number(raceId)).sort((a, b) => a.id - b.id); },
+  async listRegistrationsByUser(userId) { return (loadDb().registrations || []).filter(x => Number(x.userId) === Number(userId)).sort((a, b) => b.id - a.id); },
+  async updateRegistration(id, patch) { const db = loadDb(); const r = (db.registrations || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  async markRegistrationsPayout(ids, payoutId) {
+    const db = loadDb();
+    const set = new Set((ids || []).map(Number));
+    let n = 0;
+    for (const r of (db.registrations || [])) if (set.has(Number(r.id)) && r.payoutId == null) { r.payoutId = payoutId; n++; }
+    if (n) saveDb(db);
+    return n;
+  },
+  async createOrganizerPayout(p) {
+    const db = loadDb();
+    if (!db.organizerPayouts) db.organizerPayouts = [];
+    if (!db.seq.organizerPayout) db.seq.organizerPayout = 1;
+    const row = { id: nextId(db, 'organizerPayout'), organizerId: Number(p.organizerId), raceId: p.raceId != null ? Number(p.raceId) : null, amountMxn: Number(p.amountMxn || 0), clipFeeMxn: Number(p.clipFeeMxn || 0), registrationsCount: Number(p.registrationsCount || 0), status: p.status || 'pending', createdAt: new Date().toISOString(), paidAt: p.paidAt || null };
+    db.organizerPayouts.push(row); saveDb(db); return row;
+  },
+  async getOrganizerPayout(id) { return (loadDb().organizerPayouts || []).find(x => x.id === Number(id)) || null; },
+  async listOrganizerPayouts() { return (loadDb().organizerPayouts || []).slice().sort((a, b) => b.id - a.id); },
+  async listOrganizerPayoutsByOrganizer(organizerId) { return (loadDb().organizerPayouts || []).filter(x => Number(x.organizerId) === Number(organizerId)).sort((a, b) => b.id - a.id); },
+  async updateOrganizerPayout(id, patch) { const db = loadDb(); const r = (db.organizerPayouts || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
   // Una foto quitada de "Mis fotos" ya NO cuenta como descargada: si es
   // de pago, no se puede volver a descargar sin volver a pagarla (Orlan,
   // 2026-11-19). El registro sigue existiendo para las estadísticas.
@@ -513,6 +563,9 @@ function supabase() {
 }
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
+function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', createdAt: r.created_at } : null; }
+function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, createdAt: r.created_at } : null; }
+function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
 // Cara indexada en Rekognition (Fase 2): una fila por cara de una foto.
@@ -1390,6 +1443,87 @@ const supabaseStore = {
     const { data, error } = await supabase().from('plan_payments').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapPlanPayment(data);
+  },
+  // ---- Inscripciones a carreras (2026-11-29) ----
+  // Lecturas tolerantes (tabla sin crear → []/null, como plan_payments);
+  // escrituras sí fallan y avisan.
+  async createRace(r) {
+    const row = { organizer_id: Number(r.organizerId), name: String(r.name || ''), event_date: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirt_sizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], max_runners: r.maxRunners != null ? Number(r.maxRunners) : null, start_bib: r.startBib != null ? Number(r.startBib) : 1, registration_deadline: String(r.registrationDeadline || ''), status: r.status || 'open' };
+    const { data, error } = await supabase().from('races').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapRace(data);
+  },
+  async getRace(id) { try { const { data, error } = await supabase().from('races').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapRace(data); } catch (_) { return null; } },
+  async listRaces() { try { const { data, error } = await supabase().from('races').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRace); } catch (_) { return []; } },
+  async listRacesByOrganizer(organizerId) { try { const { data, error } = await supabase().from('races').select().eq('organizer_id', Number(organizerId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRace); } catch (_) { return []; } },
+  async updateRace(id, patch) {
+    const p = {};
+    if (patch.name !== undefined) p.name = patch.name;
+    if (patch.eventDate !== undefined) p.event_date = patch.eventDate;
+    if (patch.location !== undefined) p.location = patch.location;
+    if (patch.description !== undefined) p.description = patch.description;
+    if (patch.distances !== undefined) p.distances = patch.distances;
+    if (patch.shirtSizes !== undefined) p.shirt_sizes = patch.shirtSizes;
+    if (patch.maxRunners !== undefined) p.max_runners = patch.maxRunners;
+    if (patch.startBib !== undefined) p.start_bib = patch.startBib;
+    if (patch.registrationDeadline !== undefined) p.registration_deadline = patch.registrationDeadline;
+    if (patch.status !== undefined) p.status = patch.status;
+    const { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapRace(data);
+  },
+  async listOrganizers() { try { const { data, error } = await supabase().from('users').select().eq('role', 'organizer').order('id'); if (error) return []; return (data || []).map(mapUser); } catch (_) { return []; } },
+  async createRegistration(r) {
+    const row = { race_id: Number(r.raceId), user_id: Number(r.userId), full_name: String(r.fullName || ''), birth_date: String(r.birthDate || ''), gender: String(r.gender || ''), distance_label: String(r.distanceLabel || ''), price_mxn: Number(r.priceMxn || 0), clip_fee_mxn: Number(r.clipFeeMxn || 0), total_mxn: Number(r.totalMxn || 0), shirt_size: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergency_name: String(r.emergencyName || ''), emergency_phone: String(r.emergencyPhone || ''), category: String(r.category || ''), status: r.status || 'pending' };
+    if (r.bib != null) row.bib = Number(r.bib);
+    if (r.clipPaymentRequestId) row.clip_payment_request_id = r.clipPaymentRequestId;
+    if (r.paymentUrl) row.payment_url = r.paymentUrl;
+    if (r.externalReference) row.external_reference = r.externalReference;
+    const { data, error } = await supabase().from('registrations').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapRegistration(data);
+  },
+  async getRegistration(id) { try { const { data, error } = await supabase().from('registrations').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
+  async getRegistrationByClipId(clipId) { try { const { data, error } = await supabase().from('registrations').select().eq('clip_payment_request_id', String(clipId)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
+  async getRegistrationByExternalRef(ref) { try { const { data, error } = await supabase().from('registrations').select().eq('external_reference', String(ref)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
+  async listRegistrationsByRace(raceId) { try { const { data, error } = await supabase().from('registrations').select().eq('race_id', Number(raceId)).order('id'); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
+  async listRegistrationsByUser(userId) { try { const { data, error } = await supabase().from('registrations').select().eq('user_id', Number(userId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
+  async updateRegistration(id, patch) {
+    const p = {};
+    if (patch.status !== undefined) p.status = patch.status;
+    if (patch.bib !== undefined) p.bib = patch.bib != null ? Number(patch.bib) : null;
+    if (patch.clipPaymentRequestId !== undefined) p.clip_payment_request_id = patch.clipPaymentRequestId || null;
+    if (patch.paymentUrl !== undefined) p.payment_url = patch.paymentUrl || null;
+    if (patch.paidAt !== undefined) p.paid_at = patch.paidAt || null;
+    if (patch.payoutId !== undefined) p.payout_id = patch.payoutId != null ? Number(patch.payoutId) : null;
+    const { data, error } = await supabase().from('registrations').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapRegistration(data);
+  },
+  async markRegistrationsPayout(ids, payoutId) {
+    const list = (ids || []).map(Number).filter(Boolean);
+    if (!list.length) return 0;
+    const { data, error } = await supabase().from('registrations').update({ payout_id: payoutId }).in('id', list).is('payout_id', null).select('id');
+    if (error) throw new Error(error.message);
+    return (data || []).length;
+  },
+  async createOrganizerPayout(p) {
+    const row = { organizer_id: Number(p.organizerId), race_id: p.raceId != null ? Number(p.raceId) : null, amount_mxn: Number(p.amountMxn || 0), clip_fee_mxn: Number(p.clipFeeMxn || 0), registrations_count: Number(p.registrationsCount || 0), status: p.status || 'pending' };
+    if (p.paidAt) row.paid_at = p.paidAt;
+    const { data, error } = await supabase().from('organizer_payouts').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapOrganizerPayout(data);
+  },
+  async getOrganizerPayout(id) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapOrganizerPayout(data); } catch (_) { return null; } },
+  async listOrganizerPayouts() { try { const { data, error } = await supabase().from('organizer_payouts').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
+  async listOrganizerPayoutsByOrganizer(organizerId) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('organizer_id', Number(organizerId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
+  async updateOrganizerPayout(id, patch) {
+    const p = {};
+    if (patch.status !== undefined) p.status = patch.status;
+    if (patch.paidAt !== undefined) p.paid_at = patch.paidAt || null;
+    const { data, error } = await supabase().from('organizer_payouts').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapOrganizerPayout(data);
   },
   async readPhotoBytes(photo) {
     const { data, error } = await supabase().storage.from('photos').download(photo.storagePath);

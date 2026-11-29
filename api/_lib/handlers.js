@@ -93,6 +93,57 @@ const CLIP_FEE_RATE = 0.0406;
 const ORLAN_FEE_RATE = 0.10;
 const PAYOUT_DUE_HOURS = 72;
 
+// ---- Inscripciones a carreras (2026-11-29) ----
+// Sin comisión de OnlyClick por ahora (Orlan 2026-11-29): la comisión
+// de Clip (4.06%) la paga el ATLETA. Total = precio / (1 - 0.0406),
+// redondeado a centavos; el organizador recibe el precio íntegro.
+// $200 -> total $208.46, Clip $8.46, organizador $200.00.
+function grossUpRegTotal(priceMxn) {
+  const price = Math.round(Number(priceMxn || 0) * 100) / 100;
+  const total = Math.round((price / (1 - CLIP_FEE_RATE)) * 100) / 100;
+  return { price, total, clipFee: Math.round((total - price) * 100) / 100 };
+}
+// Edad cumplida a la fecha de la carrera (ISO 'YYYY-MM-DD').
+function ageAtDate(birthIso, atIso) {
+  const b = new Date(String(birthIso || ''));
+  const at = new Date(String(atIso || ''));
+  if (!Number.isFinite(b.getTime()) || !Number.isFinite(at.getTime())) return null;
+  let age = at.getFullYear() - b.getFullYear();
+  const m = at.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && at.getDate() < b.getDate())) age--;
+  return age;
+}
+// Categoría por edad y rama; deriva de fecha de nacimiento + género.
+function raceCategory(birthIso, gender, raceDateIso) {
+  const age = ageAtDate(birthIso, raceDateIso);
+  const g = String(gender || '').toUpperCase();
+  const rama = g === 'F' ? 'Femenil' : g === 'M' ? 'Varonil' : '';
+  if (age == null || age < 0) return 'General';
+  const band = age < 15 ? 'Infantil' : age <= 19 ? 'Juvenil' : age <= 29 ? 'Libre' : age <= 39 ? 'Máster' : age <= 49 ? 'Veteranos' : age <= 59 ? 'Veteranos Plus' : '60 y más';
+  return rama ? rama + ' ' + band : band;
+}
+// Siguiente dorsal: el mayor de los confirmados + 1, o el inicial.
+function nextBib(race, confirmedRegs) {
+  let n = (race && race.startBib != null ? Number(race.startBib) : 1) - 1;
+  for (const r of (confirmedRegs || [])) if (r.bib != null && Number(r.bib) > n) n = Number(r.bib);
+  return n + 1;
+}
+function raceIsOpen(race, confirmedCount) {
+  if (!race || race.status !== 'open') return false;
+  if (race.registrationDeadline) {
+    const dl = new Date(String(race.registrationDeadline) + 'T23:59:59');
+    if (Number.isFinite(dl.getTime()) && Date.now() > dl.getTime()) return false;
+  }
+  if (race.maxRunners != null && confirmedCount >= Number(race.maxRunners)) return false;
+  return true;
+}
+function requireOrganizer(u) {
+  requireUser(u);
+  if (u.role !== 'organizer') throw err(403, 'Solo la cuenta de organizador puede hacer eso.');
+  if (!u.isOwner && u.approved === false) throw err(403, 'Tu cuenta de organizador está pendiente de aprobación por OnlyClick.');
+  return u;
+}
+
 // ---- Planes de fotógrafo (decidido por Orlan 2026-11-24) ----
 // Gratis 15% sin mensualidad, tope 2,000 fotos/mes; Lite $299/mes 10%,
 // tope 4,000; Pro $499/mes 7%, tope 9,000. `legado` es solo para Sandy
@@ -617,7 +668,7 @@ async function register(store, body) {
   const name = String(body.name || '').trim();
   const email = String(body.email || '').trim().toLowerCase();
   const password = String(body.password || '');
-  const role = body.role === 'photographer' ? 'photographer' : 'athlete';
+  const role = body.role === 'photographer' ? 'photographer' : body.role === 'organizer' ? 'organizer' : 'athlete';
   if (!name || !email.includes('@') || password.length < 6) throw err(400, 'Faltan datos: nombre, correo válido y contraseña de al menos 6 caracteres.');
   if (await store.findUserByEmail(email)) throw err(400, 'Ese correo ya tiene cuenta. Inicia sesión.');
   // Registro con link de invitación: solo para fotógrafos. El link se
@@ -632,8 +683,9 @@ async function register(store, body) {
   // entra PENDIENTE (approved=false) hasta que Orlan lo apruebe, SALVO
   // que venga con un link de invitación válido: ahí entra aprobado y
   // su cuenta queda ligada a su solicitud. Los deportistas no necesitan
-  // aprobación.
-  const approved = role === 'photographer' ? !!inviteApp : true;
+  // aprobación. Los organizadores TAMBIÉN entran pendientes (2026-11-29):
+  // Orlan los aprueba en su panel antes de que puedan crear carreras.
+  const approved = role === 'photographer' ? !!inviteApp : role === 'organizer' ? false : true;
   // Recompensas: ¿viene con link de referido (?ref=CODIGO)? Código
   // inválido o auto-referido se ignora y se registra normal. El referido
   // se fija UNA sola vez, al crear la cuenta.
@@ -2841,6 +2893,24 @@ async function checkoutReturn(store, query) {
     const rows = await store.getPaymentsByClipId(pid);
     payment = rows[0] || null;
   }
+  if (!payment) {
+    // Regreso de una inscripción a carrera (2026-11-29): se verifica
+    // con Clip y se vuelve a la página de la carrera con el dorsal.
+    let reg = null;
+    if (ref) reg = await tryStore(store, 'getRegistrationByExternalRef', ref);
+    if (!reg && pid) reg = await tryStore(store, 'getRegistrationByClipId', pid);
+    if (reg) {
+      const back = base + '/?race=' + reg.raceId;
+      try {
+        const r = await refreshRegistrationFromClip(store, reg);
+        if (r.paid) return { status: 302, redirect: back + '&paid=1', data: {} };
+        if (r.reg && (r.reg.status === 'cancelled' || r.reg.status === 'expired')) return { status: 302, redirect: back + '&pay=failed', data: {} };
+        return { status: 302, redirect: back + '&pay=pending', data: {} };
+      } catch (_) {
+        return { status: 302, redirect: back + '&pay=pending', data: {} };
+      }
+    }
+  }
   if (!payment) return { status: 302, redirect: base + '/?pay=error', data: {} };
   // Regreso de un carrito: se verifica TODO el checkout (todas sus
   // fotos) y se vuelve a la vista del carrito con el pid para que el
@@ -2980,7 +3050,22 @@ async function clipWebhook(store, body, query) {
     // con ese clip id y no está completada, se re-consulta Clip y si
     // está COMPLETED se activa el plan. El flujo de fotos no se toca.
     const planRow = (await tryStore(store, 'getPlanPaymentByClipId', id)) || null;
-    if (!planRow) return { status: 200, data: { ok: true, ignored: 'unknown-payment' } };
+    if (!planRow) {
+      // Inscripción a carrera (2026-11-29): si hay una inscripción con
+      // ese clip id y no está confirmada, se re-consulta Clip y si está
+      // COMPLETED se confirma y se asigna el dorsal. Los flujos de
+      // fotos y planes no se tocan.
+      const reg = (await tryStore(store, 'getRegistrationByClipId', id)) || null;
+      if (!reg) return { status: 200, data: { ok: true, ignored: 'unknown-payment' } };
+      if (reg.status === 'completed') return { status: 200, data: { ok: true, already: true } };
+      if (reg.status === 'cancelled' || reg.status === 'expired') return { status: 200, data: { ok: true, ignored: reg.status } };
+      try {
+        const r = await refreshRegistrationFromClip(store, reg);
+        return { status: 200, data: { ok: true, paid: r.paid, status: r.reg ? r.reg.status : 'pending', bib: r.reg ? r.reg.bib : null } };
+      } catch (_) {
+        return { status: 200, data: { ok: false, reason: 'clip-error' } };
+      }
+    }
     if (planRow.status === 'completed') return { status: 200, data: { ok: true, already: true } };
     // Un pendiente cancelado o vencido NO se activa solo por el webhook:
     // si el dinero llegó tarde a Clip, el dueño lo activa a mano con
@@ -3593,7 +3678,7 @@ async function inviteStatus(store, query) {
 // fotógrafo en su panel (18 dígitos, como la de propinas).
 async function setPayoutClabe(store, user, body) {
   requireUser(user);
-  if (user.role !== 'photographer') throw err(403, 'Solo los fotógrafos reciben pagos por ventas.');
+  if (user.role !== 'photographer' && user.role !== 'organizer') throw err(403, 'Solo los fotógrafos y organizadores reciben pagos.');
   const clabe = String(body.clabe || '').replace(/[\s-]/g, '');
   if (clabe && !/^\d{18}$/.test(clabe)) throw err(400, 'La CLABE debe tener 18 dígitos.');
   const updated = await store.setPayoutClabe(user.id, clabe);
@@ -3904,6 +3989,373 @@ async function setMyEventPrice(store, user, body) {
   return { status: 200, data: { ok: true, priceMxn: row.priceMxn } };
 }
 
+// =================================================================
+// Inscripciones a carreras (v1, 2026-11-29)
+// -----------------------------------------------------------------
+// Decidido por Orlan 2026-11-29: el pago pasa por OnlyClick (Clip) y
+// OnlyClick NO cobra comisión por ahora; la comisión de Clip (4.06%)
+// la paga el ATLETA (gross-up: total = precio / 0.9594, el organizador
+// recibe el precio íntegro). El organizador cobra CUANDO LO PIDA con
+// el botón "Solicitar pago"; Orlan transfiere a su CLABE y marca
+// pagado, mismo patrón que los pagos a fotógrafos (la regla de 72 h
+// NO aplica aquí: es a pedido). Los dorsales se asignan en orden de
+// pago confirmado (webhook / retorno de Clip / verificación manual),
+// empezando en el dorsal inicial que eligió el organizador.
+// =================================================================
+function publicRegistration(r) {
+  return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt } : null;
+}
+function publicRaceRow(race, confirmedCount) {
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: race.distances || [], shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+}
+function regTotals(confirmed) {
+  const c2 = n => Math.round(Number(n || 0) * 100) / 100;
+  return {
+    confirmed: confirmed.length,
+    grossCollected: c2(confirmed.reduce((s, r) => s + Number(r.totalMxn || 0), 0)),
+    clipFees: c2(confirmed.reduce((s, r) => s + Number(r.clipFeeMxn || 0), 0)),
+    net: c2(confirmed.reduce((s, r) => s + Number(r.priceMxn || 0), 0)),
+  };
+}
+
+// POST /api/race-create { name, eventDate, location, description,
+//   distances: [{label, priceMxn}], shirtSizes, maxRunners, startBib,
+//   registrationDeadline } — solo organizador aprobado.
+async function createRace(store, user, body) {
+  requireOrganizer(user);
+  const name = String(body.name || '').trim();
+  if (!name) throw err(400, 'La carrera necesita un nombre.');
+  const eventDate = String(body.eventDate || '').trim();
+  if (!eventDate) throw err(400, 'La carrera necesita una fecha.');
+  const location = String(body.location || '').trim();
+  if (!location) throw err(400, 'La carrera necesita un lugar.');
+  const rawDist = Array.isArray(body.distances) ? body.distances : [];
+  if (!rawDist.length || rawDist.length > 6) throw err(400, 'Agrega al menos una distancia con su precio (máximo 6).');
+  const distances = rawDist.map(d => {
+    const label = String((d && d.label) || '').trim();
+    const price = Number(d && d.priceMxn);
+    if (!label || label.length > 20) throw err(400, 'Cada distancia necesita un nombre corto (ej. 5K).');
+    if (!Number.isFinite(price) || price < 1 || price > 5000) throw err(400, 'El precio de cada distancia debe ser entre $1 y $5,000 MXN.');
+    return { label, priceMxn: Math.round(price * 100) / 100 };
+  });
+  const seen = new Set();
+  for (const d of distances) { if (seen.has(d.label.toLowerCase())) throw err(400, 'No repitas la distancia ' + d.label + '.'); seen.add(d.label.toLowerCase()); }
+  const rawSizes = Array.isArray(body.shirtSizes) ? body.shirtSizes.map(s => String(s || '').trim()).filter(Boolean) : [];
+  const shirtSizes = rawSizes.length ? rawSizes.slice(0, 10) : ['CH', 'M', 'G', 'XG'];
+  const maxRunners = body.maxRunners != null && body.maxRunners !== '' ? Number(body.maxRunners) : null;
+  if (maxRunners != null && (!Number.isFinite(maxRunners) || maxRunners < 1 || maxRunners > 100000)) throw err(400, 'El cupo debe ser entre 1 y 100,000.');
+  const startBib = body.startBib != null && body.startBib !== '' ? Number(body.startBib) : 1;
+  if (!Number.isFinite(startBib) || startBib < 1 || startBib > 99999) throw err(400, 'El dorsal inicial debe ser entre 1 y 99,999.');
+  const race = await store.createRace({ organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open' });
+  await notifyOwner(store, 'Organizador creó una carrera: ' + name, displayNameFor(user) + ' creó la carrera "' + name + '" (' + eventDate + ', ' + location + ') con inscripciones en OnlyClick.');
+  return { status: 201, data: { race: publicRaceRow(race, 0) } };
+}
+
+// POST /api/race-update { raceId, description?, registrationDeadline?,
+//   maxRunners?, status? } — solo el organizador dueño de la carrera.
+async function updateRace(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
+  const patch = {};
+  if (body.description !== undefined) patch.description = String(body.description || '').trim().slice(0, 500);
+  if (body.registrationDeadline !== undefined) patch.registrationDeadline = String(body.registrationDeadline || '').trim();
+  if (body.maxRunners !== undefined) {
+    const m = body.maxRunners === '' || body.maxRunners == null ? null : Number(body.maxRunners);
+    if (m != null && (!Number.isFinite(m) || m < 1 || m > 100000)) throw err(400, 'El cupo debe ser entre 1 y 100,000.');
+    patch.maxRunners = m;
+  }
+  if (body.status !== undefined) {
+    if (body.status !== 'open' && body.status !== 'closed') throw err(400, 'Estado no válido.');
+    patch.status = body.status;
+  }
+  const updated = await store.updateRace(race.id, patch);
+  return { status: 200, data: { race: publicRaceRow(updated, 0) } };
+}
+
+// GET /api/races — lista pública de carreras de inscripción.
+async function listRaces(store, user) {
+  const races = await store.listRaces();
+  const organizers = new Map((await store.listOrganizers().catch(() => [])).map(o => [o.id, displayNameFor(o)]));
+  const out = [];
+  for (const race of races) {
+    const regs = await store.listRegistrationsByRace(race.id).catch(() => []);
+    const confirmed = regs.filter(r => r.status === 'completed');
+    const row = publicRaceRow(race, confirmed.length);
+    row.organizerName = organizers.get(race.organizerId) || '';
+    row.open = raceIsOpen(race, confirmed.length);
+    out.push(row);
+  }
+  return { status: 200, data: { races: out } };
+}
+
+// GET /api/race-get?raceId= — página pública de la carrera + mi inscripción.
+async function getRace(store, user, query) {
+  const race = await store.getRace(Number(query.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  const row = publicRaceRow(race, confirmed.length);
+  const organizers = new Map((await store.listOrganizers().catch(() => [])).map(o => [o.id, displayNameFor(o)]));
+  row.organizerName = organizers.get(race.organizerId) || '';
+  row.open = raceIsOpen(race, confirmed.length);
+  let myRegistration = null;
+  if (user) {
+    const mine = regs.filter(r => Number(r.userId) === user.id).sort((a, b) => b.id - a.id)[0];
+    if (mine) myRegistration = publicRegistration(mine);
+  }
+  return { status: 200, data: { race: row, myRegistration } };
+}
+
+// POST /api/registration-checkout-create { raceId, fullName, birthDate,
+//   gender, distanceLabel, shirtSize, whatsapp, emergencyName,
+//   emergencyPhone } — requiere cuenta. Genera el link de Clip con el
+// total gross-up y el desglose; el link se crea ANTES de guardar la
+// inscripción para no dejar pendientes sin link si Clip falla.
+async function createRegistrationCheckout(store, user, body) {
+  requireUser(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  const fullName = String(body.fullName || '').trim();
+  const birthDate = String(body.birthDate || '').trim();
+  const gender = String(body.gender || '').toUpperCase();
+  const distanceLabel = String(body.distanceLabel || '').trim();
+  const shirtSize = String(body.shirtSize || '').trim();
+  const whatsapp = String(body.whatsapp || '').trim();
+  const emergencyName = String(body.emergencyName || '').trim();
+  const emergencyPhone = String(body.emergencyPhone || '').trim();
+  const missing = [];
+  if (!fullName) missing.push('Nombre completo');
+  if (!birthDate) missing.push('Fecha de nacimiento');
+  if (!['M', 'F'].includes(gender)) missing.push('Género');
+  if (!distanceLabel) missing.push('Distancia');
+  if (!shirtSize) missing.push('Talla de playera');
+  if (!whatsapp) missing.push('WhatsApp');
+  if (!emergencyName) missing.push('Nombre del contacto de emergencia');
+  if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
+  if (missing.length) throw err(400, 'Faltan campos: ' + missing.join(', ') + '.');
+  const dist = (race.distances || []).find(d => String(d.label).toLowerCase() === distanceLabel.toLowerCase());
+  if (!dist) throw err(400, 'Esa distancia no existe en esta carrera.');
+  const mine = regs.filter(r => Number(r.userId) === user.id).sort((a, b) => b.id - a.id)[0];
+  if (mine && mine.status === 'completed') throw err(400, 'Ya tienes una inscripción confirmada en esta carrera (dorsal ' + mine.bib + ').');
+  // Si ya tengo un pendiente con link vigente, se reutiliza el link:
+  // no se cobra dos veces ni se duplica la fila (y ya tiene su lugar
+  // apartado, así que vale aunque la carrera se haya cerrado después).
+  if (mine && mine.status === 'pending' && mine.paymentUrl && mine.createdAt && (Date.now() - new Date(mine.createdAt).getTime()) < 7 * 24 * 3600 * 1000) {
+    const b = grossUpRegTotal(dist.priceMxn);
+    return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
+  }
+  if (!raceIsOpen(race, confirmed.length)) throw err(400, 'Las inscripciones de esta carrera ya están cerradas.');
+  // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
+  // el link de Clip). Sin ese candado dos atletas podrían apartar el
+  // último lugar a la vez.
+  const holding = regs.filter(r => r.status === 'pending' && r.createdAt && (Date.now() - new Date(r.createdAt).getTime()) < 7 * 24 * 3600 * 1000).length;
+  if (race.maxRunners != null && confirmed.length + holding >= Number(race.maxRunners)) throw err(400, 'Ya se llenó el cupo de esta carrera.');
+  const b = grossUpRegTotal(dist.priceMxn);
+  const category = raceCategory(birthDate, gender, race.eventDate);
+  const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
+  const base = publicBase();
+  let link;
+  try {
+    link = await createClipLink({
+      amount: b.total,
+      currency: 'MXN',
+      purchase_description: ('Inscripción ' + race.name + ' - ' + dist.label + ' (OnlyClick)').slice(0, 255),
+      redirection_url: { success: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1', error: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1', default: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1' },
+      metadata: { external_reference: ref, customer_info: { name: fullName, email: user.email || '', phone: whatsapp } },
+      webhook_url: webhookUrl(),
+      override_settings: { locale: 'es-MX', tip_enabled: false },
+    });
+  } catch (_) {
+    throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
+  }
+  if (!link || !link.payment_request_url) throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
+  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref });
+  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
+}
+
+// POST /api/registration-checkout-status { registrationId | raceId } —
+// el atleta (o el dueño) re-consulta Clip; si está pagado, confirma
+// y asigna el dorsal. Misma idea que checkout-status de fotos.
+async function registrationCheckoutStatus(store, user, body) {
+  requireUser(user);
+  let reg = null;
+  if (body.registrationId) reg = await store.getRegistration(Number(body.registrationId));
+  else if (body.raceId) {
+    const list = await store.listRegistrationsByUser(user.id);
+    reg = list.filter(r => Number(r.raceId) === Number(body.raceId)).sort((a, b) => b.id - a.id)[0] || null;
+  }
+  if (!reg) return { status: 200, data: { paid: false, status: 'none' } };
+  if (reg.userId !== user.id && !(user && user.isOwner)) throw err(403, 'Esa inscripción no es tuya.');
+  if (reg.status === 'completed') return { status: 200, data: { paid: true, status: 'completed', bib: reg.bib, registrationId: reg.id } };
+  if (reg.status === 'cancelled' || reg.status === 'expired') return { status: 200, data: { paid: false, status: reg.status, registrationId: reg.id } };
+  try {
+    const r = await refreshRegistrationFromClip(store, reg);
+    return { status: 200, data: { paid: r.paid, status: r.reg ? r.reg.status : 'pending', bib: r.reg ? r.reg.bib : null, registrationId: reg.id } };
+  } catch (_) {
+    return { status: 200, data: { paid: false, status: reg.status, clipError: true, registrationId: reg.id } };
+  }
+}
+
+// GET /api/my-registrations — mis inscripciones con su carrera.
+async function myRegistrations(store, user) {
+  requireUser(user);
+  const regs = await store.listRegistrationsByUser(user.id);
+  const races = new Map((await store.listRaces()).map(r => [r.id, r]));
+  return { status: 200, data: { registrations: regs.map(r => ({ ...publicRegistration(r), raceName: (races.get(r.raceId) || {}).name || '', raceDate: (races.get(r.raceId) || {}).eventDate || '', raceLocation: (races.get(r.raceId) || {}).location || '' })) } };
+}
+
+// GET /api/organizer-races — carreras del organizador con sus totales.
+async function organizerRaces(store, user) {
+  requireOrganizer(user);
+  const races = await store.listRacesByOrganizer(user.id);
+  const out = [];
+  for (const race of races) {
+    const regs = await store.listRegistrationsByRace(race.id);
+    const confirmed = regs.filter(r => r.status === 'completed');
+    out.push({ ...publicRaceRow(race, confirmed.length), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
+  }
+  return { status: 200, data: { races: out } };
+}
+
+// GET /api/race-registrations?raceId= — tabla de inscritos + totales
+// del organizador (o del dueño). El neto por pagar es la SUMA de los
+// precios de las inscripciones confirmadas sin payout_id.
+async function raceRegistrations(store, user, query) {
+  requireUser(user);
+  const race = await store.getRace(Number(query.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  const pending = regs.filter(r => r.status === 'pending');
+  const t = regTotals(confirmed);
+  const pendingRegs = confirmed.filter(r => r.payoutId == null);
+  const c2 = n => Math.round(Number(n || 0) * 100) / 100;
+  return { status: 200, data: { race: publicRaceRow(race, confirmed.length), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
+}
+
+// POST /api/organizer-payout-request { raceId } — el organizador pide
+// su pago cuando quiera (a pedido, sin regla de 72 h). Las inscripciones
+// se marcan con el payout para que no se paguen dos veces.
+async function requestOrganizerPayout(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
+  const regs = (await store.listRegistrationsByRace(race.id)).filter(r => r.status === 'completed' && r.payoutId == null);
+  const c2 = n => Math.round(Number(n || 0) * 100) / 100;
+  const net = c2(regs.reduce((s, r) => s + Number(r.priceMxn || 0), 0));
+  if (!regs.length || net <= 0) throw err(400, 'No hay inscripciones pagadas pendientes de cobrar en esta carrera.');
+  const clipFees = c2(regs.reduce((s, r) => s + Number(r.clipFeeMxn || 0), 0));
+  const payout = await store.createOrganizerPayout({ organizerId: user.id, raceId: race.id, amountMxn: net, clipFeeMxn: clipFees, registrationsCount: regs.length, status: 'pending' });
+  const settled = await store.markRegistrationsPayout(regs.map(r => r.id), payout.id);
+  await notifyOwner(store, 'Organizador pidió su pago de inscripciones: ' + displayNameFor(user), displayNameFor(user) + ' pidió $' + net.toFixed(2) + ' MXN de ' + regs.length + ' inscripción(es) de "' + race.name + '". Revísalo en tu panel (Fotógrafos → Organizadores).');
+  return { status: 201, data: { payout: { id: payout.id, organizerId: payout.organizerId, raceId: payout.raceId, amountMxn: payout.amountMxn, clipFeeMxn: payout.clipFeeMxn, registrationsCount: payout.registrationsCount, status: payout.status, createdAt: payout.createdAt }, registrationsSettled: settled } };
+}
+
+// GET /api/organizer-payouts — historial de pagos del organizador.
+async function organizerPayouts(store, user) {
+  requireOrganizer(user);
+  const payouts = await store.listOrganizerPayoutsByOrganizer(user.id);
+  const races = new Map((await store.listRacesByOrganizer(user.id)).map(r => [r.id, r.name || '']));
+  return { status: 200, data: { payouts: payouts.map(p => ({ id: p.id, raceId: p.raceId, raceName: races.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, createdAt: p.createdAt, paidAt: p.paidAt })) } };
+}
+
+// GET /api/organizer-payout-requests — solo el dueño: solicitudes de
+// pago de organizadores pendientes.
+async function listOrganizerPayoutRequests(store, user) {
+  requireOwner(user);
+  const [payouts, organizers, races] = await Promise.all([store.listOrganizerPayouts(), store.listOrganizers(), store.listRaces()]);
+  const names = new Map(organizers.map(o => [o.id, displayNameFor(o)]));
+  const raceNames = new Map(races.map(r => [r.id, r.name || '']));
+  const clabes = new Map(organizers.map(o => [o.id, o.payoutClabe || '']));
+  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '' })) } };
+}
+
+// POST /api/organizer-payout-mark-paid { payoutId } — solo el dueño:
+// marca pagado después de transferir a la CLABE del organizador, y le
+// avisa por correo y campanita con el desglose (mismo patrón que los
+// pagos a fotógrafos; la CLABE solo se muestra por sus últimos 4).
+async function markOrganizerPayoutPaid(store, user, body) {
+  requireOwner(user);
+  const payout = await store.getOrganizerPayout(Number(body.payoutId));
+  if (!payout) throw err(404, 'Solicitud de pago no encontrada.');
+  if (payout.status !== 'pending') throw err(400, 'Esa solicitud ya fue pagada o cancelada.');
+  const org = await store.findUserById(payout.organizerId);
+  if (!org) throw err(404, 'Organizador no encontrado.');
+  const now = new Date().toISOString();
+  const updated = await store.updateOrganizerPayout(payout.id, { status: 'paid', paidAt: now });
+  try {
+    const digits = String(org.payoutClabe || '').replace(/\D/g, '');
+    const clabeTxt = digits.length >= 4 ? 'a tu CLABE terminada en ****' + digits.slice(-4) : 'a tu CLABE';
+    const race = await store.getRace(payout.raceId).catch(() => null);
+    const text = 'Recibiste pago de OnlyClick\n\nHola ' + displayNameFor(org) + ',\n\nOnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN ' + clabeTxt + '.\n\nDesglose de este pago:\n• Carrera: ' + (race ? race.name : '') + '\n• Inscripciones pagadas: ' + payout.registrationsCount + '\n• Comisión Clip (4.06%, la pagaron los atletas): $' + Number(payout.clipFeeMxn).toFixed(2) + ' MXN\n• Comisión OnlyClick: $0.00 MXN\n• Te depositamos: $' + Number(payout.amountMxn).toFixed(2) + ' MXN\n\nFecha del pago: ' + now.slice(0, 10) + '\n\nPuedes verlo en tu panel de organizador.';
+    await Promise.race([sendEmail({ to: org.email, subject: '¡Te pagamos en OnlyClick! $' + Number(payout.amountMxn).toFixed(2) + ' MXN', text }), new Promise(r => setTimeout(r, 4000))]);
+    await store.createAnnouncement({ title: '¡Tu pago de inscripciones llegó!', body: 'OnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN por ' + payout.registrationsCount + ' inscripción(es)' + (race ? ' de ' + race.name : '') + '.', userId: org.id, createdBy: null });
+  } catch (e) { console.error('aviso de pago a organizador falló:', e && e.message); }
+  return { status: 200, data: { payout: { id: updated.id, organizerId: updated.organizerId, raceId: updated.raceId, amountMxn: updated.amountMxn, clipFeeMxn: updated.clipFeeMxn, registrationsCount: updated.registrationsCount, status: updated.status, paidAt: updated.paidAt } } };
+}
+
+// GET /api/list-organizers — solo el dueño: cuentas de organizador
+// (aprobadas y pendientes) para aprobarlas o rechazarlas.
+async function listOrganizers(store, user) {
+  requireOwner(user);
+  const [organizers, races] = await Promise.all([store.listOrganizers(), store.listRaces()]);
+  const rows = organizers.map(o => ({ id: o.id, name: o.name, email: o.email, approved: o.approved !== false, payoutClabe: o.payoutClabe || '', raceCount: races.filter(r => Number(r.organizerId) === o.id).length }));
+  return { status: 200, data: { organizers: rows } };
+}
+
+// POST /api/approve-organizer { userId, approve } — solo el dueño.
+async function approveOrganizer(store, user, body) {
+  requireOwner(user);
+  const target = await store.findUserById(Number(body.userId));
+  if (!target) throw err(404, 'Cuenta no encontrada.');
+  if (target.role !== 'organizer') throw err(400, 'Esa cuenta no es de organizador.');
+  const updated = await store.updateUser(target.id, { approved: body.approve !== false });
+  return { status: 200, data: { organizer: { id: updated.id, name: updated.name, email: updated.email, approved: updated.approved !== false } } };
+}
+
+// Confirma una inscripción pagada y le asigna el dorsal en orden de
+// pago (el mayor de los confirmados + 1, o el dorsal inicial). Idem-
+// potente: si ya está completada, no reasigna dorsal ni vuelve a avisar.
+async function confirmRegistration(store, reg, clipData) {
+  if (!reg || reg.status === 'completed') return { already: reg && reg.status === 'completed', bib: reg ? reg.bib : null };
+  const race = await store.getRace(reg.raceId).catch(() => null);
+  const confirmed = (await store.listRegistrationsByRace(reg.raceId).catch(() => [])).filter(r => r.status === 'completed');
+  const bib = nextBib(race, confirmed);
+  const now = new Date().toISOString();
+  await store.updateRegistration(reg.id, { status: 'completed', bib, paidAt: now });
+  // Avisos (nunca rompen el pago): al organizador y al atleta.
+  try {
+    await store.createAnnouncement({ title: 'Nueva inscripción: ' + reg.fullName, body: 'Se inscribió ' + reg.fullName + ' (' + reg.distanceLabel + ', dorsal ' + bib + ') a ' + (race ? race.name : 'tu carrera') + '. Ya pagó $' + Number(reg.priceMxn).toFixed(2) + ' MXN.', userId: race ? race.organizerId : null, createdBy: null });
+  } catch (_) {}
+  try {
+    await store.createAnnouncement({ title: '¡Tu inscripción está confirmada!', body: 'Ya estás inscrito en ' + (race ? race.name : 'la carrera') + ' (' + reg.distanceLabel + '). Tu dorsal es el ' + bib + '.', userId: reg.userId, createdBy: null });
+  } catch (_) {}
+  return { already: false, bib };
+}
+
+// Re-consulta Clip para una inscripción pendiente y la confirma si ya
+// está pagada. Misma idea que refreshPaymentsByClipId de fotos.
+async function refreshRegistrationFromClip(store, reg) {
+  if (!reg || !reg.clipPaymentRequestId) return { reg, paid: reg && reg.status === 'completed' };
+  if (reg.status === 'completed') return { reg, paid: true };
+  const cur = await clip.getCheckout(reg.clipPaymentRequestId);
+  const status = clipStatusToPayment(cur.status);
+  if (status === 'completed') {
+    const r = await confirmRegistration(store, reg, cur);
+    const updated = await store.getRegistration(reg.id);
+    return { reg: updated, paid: true, bib: r.bib };
+  }
+  if (status !== 'pending') await store.updateRegistration(reg.id, { status });
+  const updated = await store.getRegistration(reg.id);
+  return { reg: updated, paid: false, status };
+}
+
 async function dispatch(route, req) {
   const store = getStore();
   const user = await currentUser(store, req.token);
@@ -3986,9 +4438,24 @@ async function dispatch(route, req) {
     case 'plan-payment-status': return planPaymentStatus(store, user, b);
     case 'plan-payment-mark-paid': return planPaymentMarkPaid(store, user, b);
     case 'plan-payments': return planPayments(store, user);
+    case 'approve-organizer': return approveOrganizer(store, user, b);
+    case 'list-organizers': return listOrganizers(store, user);
+    case 'race-create': return createRace(store, user, b);
+    case 'race-update': return updateRace(store, user, b);
+    case 'races': return listRaces(store, user);
+    case 'race-get': return getRace(store, user, req.query);
+    case 'registration-checkout-create': return createRegistrationCheckout(store, user, b);
+    case 'registration-checkout-status': return registrationCheckoutStatus(store, user, b);
+    case 'my-registrations': return myRegistrations(store, user);
+    case 'organizer-races': return organizerRaces(store, user);
+    case 'race-registrations': return raceRegistrations(store, user, req.query);
+    case 'organizer-payout-request': return requestOrganizerPayout(store, user, b);
+    case 'organizer-payouts': return organizerPayouts(store, user);
+    case 'organizer-payout-requests': return listOrganizerPayoutRequests(store, user);
+    case 'organizer-payout-mark-paid': return markOrganizerPayoutPaid(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, raceCategory, ageAtDate, nextBib, raceIsOpen };
