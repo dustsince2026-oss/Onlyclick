@@ -43,6 +43,13 @@ const ROUTES = {
   'plan-status': 'plan-status', 'plan-select': 'plan-select',
   'plan-payment-create': 'plan-payment-create', 'plan-payment-status': 'plan-payment-status',
   'plan-payment-mark-paid': 'plan-payment-mark-paid', 'plan-payments': 'plan-payments',
+  // Inscripciones a carreras (v1, 2026-11-29)
+  'approve-organizer': 'approve-organizer', 'list-organizers': 'list-organizers',
+  'race-create': 'race-create', 'race-update': 'race-update', 'races': 'races', 'race-get': 'race-get',
+  'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'my-registrations': 'my-registrations',
+  'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
+  'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
+  'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
   // NOTA: la ruta simulada 'purchase' se eliminó a propósito: con Clip
   // real, cualquiera podría llamar /api/purchase y descargar sin pagar.
   // El cobro real es POST /api/checkout-create.
