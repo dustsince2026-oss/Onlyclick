@@ -6,7 +6,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { dispatch, ogMetaForRef } = require('./api/_lib/handlers');
+const { dispatch, ogMetaForRef, ogMetaForEvent } = require('./api/_lib/handlers');
 const { tokenFromReq } = require('./api/_lib/auth');
 
 const PORT = process.env.PORT || 3000;
@@ -59,13 +59,22 @@ function readBody(req) {
 
 function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 // Reemplaza las etiquetas Open Graph por defecto por las del referido
-// (og:title, og:description, og:url; la imagen es la misma siempre).
-// Si alguna etiqueta no está en el HTML, se deja como está (no rompe).
+// (og:title, og:description, og:url; la imagen es la misma siempre) o
+// por las del álbum (?event=: título, descripción, url e IMAGEN de la
+// portada, con sus dimensiones reales cuando se conocen). Si alguna
+// etiqueta no está en el HTML, se deja como está (no rompe).
 function injectOg(html, og) {
   let out = String(html);
   out = out.replace(/(<meta property="og:title" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.title) + p2);
   out = out.replace(/(<meta property="og:description" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.description) + p2);
   out = out.replace(/(<meta property="og:url" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.url) + p2);
+  if (og.image) {
+    out = out.replace(/(<meta property="og:image" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.image) + p2);
+    if (og.imageWidth != null && og.imageHeight != null) {
+      out = out.replace(/(<meta property="og:image:width" content=")[^"]*(")/, (m, p1, p2) => p1 + og.imageWidth + p2);
+      out = out.replace(/(<meta property="og:image:height" content=")[^"]*(")/, (m, p1, p2) => p1 + og.imageHeight + p2);
+    }
+  }
   return out;
 }
 
@@ -135,18 +144,19 @@ const server = http.createServer(async (req, res) => {
     let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     file = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
-    // Vista previa Open Graph con ?ref= (2026-11-20): Facebook arma la
-    // vista previa del link con las etiquetas de la página. Solo se
-    // inyecta cuando viene ?ref=; sin ref, la página se sirve igual que
-    // siempre. El parámetro &compartir= (primeros100 o referidos) dice
-    // QUÉ tarjeta se compartió y cambia la vista previa (ver
-    // ogMetaForRef); sin él, la vista previa es la de siempre. Sin
-    // caché agresiva: cada link de referido tiene sus propias etiquetas
-    // y Facebook debe leer las nuevas. Si algo falla, cae al envío
-    // normal de abajo (la página nunca se rompe).
-    if (path.basename(file) === 'index.html' && query.ref) {
+    // Vista previa Open Graph con ?ref= o ?event= (2026-11-20 / 2026-11-28):
+    // Facebook arma la vista previa del link con las etiquetas de la
+    // página. Solo se inyecta cuando viene ?ref= (link de referido) o
+    // ?event= (link de álbum: título y PORTADA del evento); sin ellos,
+    // la página se sirve igual que siempre. El parámetro &compartir=
+    // (primeros100 o referidos) dice QUÉ tarjeta se compartió y cambia
+    // la vista previa (ver ogMetaForRef); sin él, la vista previa es la
+    // de siempre. Sin caché agresiva: cada link tiene sus propias
+    // etiquetas y Facebook debe leer las nuevas. Si algo falla, cae al
+    // envío normal de abajo (la página nunca se rompe).
+    if (path.basename(file) === 'index.html' && (query.ref || query.event)) {
       try {
-        const og = await ogMetaForRef(query.ref, undefined, query.compartir);
+        const og = query.event ? await ogMetaForEvent(query.event) : await ogMetaForRef(query.ref, undefined, query.compartir);
         const html = injectOg(fs.readFileSync(file, 'utf8'), og);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=0, no-cache' });
         return res.end(html);
