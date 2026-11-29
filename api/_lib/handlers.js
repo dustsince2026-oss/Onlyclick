@@ -311,6 +311,52 @@ async function ogMetaForRef(code, storeOverride, shareKind) {
   } catch (_) { return def; }
 }
 
+// ---- Vista previa Open Graph del link de un álbum (?event=) ----
+// Cuando alguien comparte un álbum, Facebook/WhatsApp arman la vista
+// previa con las etiquetas Open Graph de la página. Sin esto, TODOS los
+// links muestran la vista genérica de OnlyClick (logo + "Encuentra tus
+// fotos por dorsal") y el álbum no se distingue: eso es lo que le pasó
+// a Orlan con el maratón (2026-11-28 ~22:27). Con esto, la vista previa
+// lleva el NOMBRE del evento y su PORTADA.
+// Nunca tira error: evento inexistente, oculto o sin nombre → OG por
+// defecto. Un álbum oculto no se anuncia (OG por defecto). La portada
+// se sirve por /api/cover, que ya es pública para álbumes visibles.
+// Las dimensiones de la portada se leen de los bytes (PNG/JPEG) para
+// que og:image:width/height sean las reales; si no se pueden leer, se
+// omiten y Facebook las saca de la imagen.
+// Las dimensiones de la portada se leen de los bytes con el
+// imageDimensions que ya existe en este archivo (PNG/JPEG/GIF); si no
+// se pueden leer, se omiten y Facebook las saca de la imagen.
+async function ogMetaForEvent(eventId, storeOverride) {
+  const def = { title: DEFAULT_OG.title, description: DEFAULT_OG.description, image: DEFAULT_OG.image, url: DEFAULT_OG.url };
+  try {
+    const id = Number(eventId);
+    if (!Number.isFinite(id) || id <= 0) return def;
+    const store = storeOverride || getStore();
+    const ev = await store.getEvent(id);
+    if (!ev) return def;
+    const hidden = ev.isHidden != null ? ev.isHidden : ev.is_hidden;
+    if (hidden) return def;
+    const name = String(ev.name || '').trim();
+    if (!name) return def;
+    const url = REFERRAL_BASE_URL + '/?event=' + id;
+    const cover = ev.coverPath || ev.cover_path;
+    const upcoming = ev.isUpcoming != null ? ev.isUpcoming : ev.is_upcoming;
+    const description = upcoming
+      ? '¡Vamos a cubrirlo! Las fotos estarán en OnlyClick: búscalas con tu dorsal o una selfie.'
+      : 'Busca tus fotos de ' + name + ' en OnlyClick con tu dorsal o una selfie.';
+    if (!cover) return { title: name + ' | OnlyClick', description, image: OG_IMAGE_URL, url };
+    let dims = null;
+    try {
+      const cov = await store.getEventCover(id);
+      if (cov && cov.bytes) dims = imageDimensions(cov.bytes, cov.mimeType);
+    } catch (_) {}
+    const out = { title: name + ' | OnlyClick', description, image: REFERRAL_BASE_URL + '/api/cover?eventId=' + id, url };
+    if (dims) { out.imageWidth = dims.width; out.imageHeight = dims.height; }
+    return out;
+  } catch (_) { return def; }
+}
+
 // Genera el código de referido del usuario si aún no tiene (perezoso:
 // así cubre a los 97 que ya existen sin backfill). Nunca secuencial.
 async function ensureReferralCode(store, user) {
@@ -3945,4 +3991,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent };
