@@ -4096,7 +4096,7 @@ async function updateRace(store, user, body) {
     patch.maxRunners = m;
   }
   if (body.status !== undefined) {
-    if (body.status !== 'open' && body.status !== 'closed') throw err(400, 'Estado no válido.');
+    if (body.status !== 'open' && body.status !== 'closed' && body.status !== 'paused') throw err(400, 'Estado no válido.');
     patch.status = body.status;
   }
   const updated = await store.updateRace(race.id, patch);
@@ -4177,7 +4177,7 @@ async function createRegistrationCheckout(store, user, body) {
     const b = grossUpRegTotal(dist.priceMxn);
     return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
   }
-  if (!raceIsOpen(race, confirmed.length)) throw err(400, 'Las inscripciones de esta carrera ya están cerradas.');
+  if (!raceIsOpen(race, confirmed.length)) throw err(400, race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
   // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
   // el link de Clip). Sin ese candado dos atletas podrían apartar el
   // último lugar a la vez.
