@@ -46,6 +46,7 @@ const ROUTES = {
   // Inscripciones a carreras (v1, 2026-11-29)
   'approve-organizer': 'approve-organizer', 'list-organizers': 'list-organizers',
   'race-create': 'race-create', 'race-update': 'race-update', 'races': 'races', 'race-get': 'race-get',
+  'race-cover-upload': 'race-cover-upload',
   'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'my-registrations': 'my-registrations',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
@@ -123,6 +124,19 @@ const server = http.createServer(async (req, res) => {
         // cambiar; el navegador revalida cada hora y el edge la guarda
         // un día. (Igual que arriba: en vivo corre este server.js, no
         // api/cover.js.)
+        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+      });
+      return res.end(result.file.bytes);
+    }
+
+    // Portada de una carrera de inscripción (v1.1): pública, igual que
+    // la de los álbumes. La subida es POST /api/race-cover-upload.
+    if (url.pathname === '/api/race-cover') {
+      const result = await dispatch('race-cover-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      res.writeHead(200, {
+        'Content-Type': result.file.mimeType,
+        'Content-Disposition': 'inline',
+        'Content-Length': result.file.bytes.length,
         'Cache-Control': 'public, max-age=3600, s-maxage=86400',
       });
       return res.end(result.file.bytes);
