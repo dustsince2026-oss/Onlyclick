@@ -4291,7 +4291,7 @@ async function organizerPayouts(store, user) {
   requireOrganizer(user);
   const payouts = await store.listOrganizerPayoutsByOrganizer(user.id);
   const races = new Map((await store.listRacesByOrganizer(user.id)).map(r => [r.id, r.name || '']));
-  return { status: 200, data: { payouts: payouts.map(p => ({ id: p.id, raceId: p.raceId, raceName: races.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, createdAt: p.createdAt, paidAt: p.paidAt })) } };
+  return { status: 200, data: { payouts: payouts.map(p => ({ id: p.id, raceId: p.raceId, raceName: races.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt })) } };
 }
 
 // GET /api/organizer-payout-requests — solo el dueño: solicitudes de
@@ -4302,7 +4302,7 @@ async function listOrganizerPayoutRequests(store, user) {
   const names = new Map(organizers.map(o => [o.id, displayNameFor(o)]));
   const raceNames = new Map(races.map(r => [r.id, r.name || '']));
   const clabes = new Map(organizers.map(o => [o.id, o.payoutClabe || '']));
-  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '' })) } };
+  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '' })) } };
 }
 
 // POST /api/organizer-payout-mark-paid { payoutId } — solo el dueño:
@@ -4326,7 +4326,42 @@ async function markOrganizerPayoutPaid(store, user, body) {
     await Promise.race([sendEmail({ to: org.email, subject: '¡Te pagamos en OnlyClick! $' + Number(payout.amountMxn).toFixed(2) + ' MXN', text }), new Promise(r => setTimeout(r, 4000))]);
     await store.createAnnouncement({ title: '¡Tu pago de inscripciones llegó!', body: 'OnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN por ' + payout.registrationsCount + ' inscripción(es)' + (race ? ' de ' + race.name : '') + '.', userId: org.id, createdBy: null });
   } catch (e) { console.error('aviso de pago a organizador falló:', e && e.message); }
-  return { status: 200, data: { payout: { id: updated.id, organizerId: updated.organizerId, raceId: updated.raceId, amountMxn: updated.amountMxn, clipFeeMxn: updated.clipFeeMxn, registrationsCount: updated.registrationsCount, status: updated.status, paidAt: updated.paidAt } } };
+  return { status: 200, data: { payout: { id: updated.id, organizerId: updated.organizerId, raceId: updated.raceId, amountMxn: updated.amountMxn, clipFeeMxn: updated.clipFeeMxn, registrationsCount: updated.registrationsCount, status: updated.status, receiptPath: updated.receiptPath || '', paidAt: updated.paidAt } } };
+}
+
+// POST /api/organizer-payout-receipt-upload { payoutId, dataBase64,
+// mimeType } — solo el dueño: sube la captura de la transferencia con
+// la que pagó al organizador (mismo patrón que la portada de carrera:
+// base64 JPEG, máximo 10 MB). Se puede adjuntar al marcar pagado o
+// después, si ya estaba pagado sin comprobante. Si ya había comprobante,
+// lo reemplaza y borra el archivo anterior.
+async function uploadOrganizerPayoutReceipt(store, user, body) {
+  requireOwner(user);
+  const payout = await store.getOrganizerPayout(Number(body.payoutId));
+  if (!payout) throw err(404, 'Solicitud de pago no encontrada.');
+  const dataBase64 = String(body.dataBase64 || '');
+  if (!dataBase64) throw err(400, 'No llegó ninguna foto.');
+  const fileBuffer = Buffer.from(dataBase64, 'base64');
+  if (fileBuffer.length === 0 || fileBuffer.length > 10 * 1024 * 1024) throw err(400, 'La foto está vacía o pesa más de 10 MB.');
+  const mimeType = String(body.mimeType || 'image/jpeg');
+  if (!mimeType.startsWith('image/')) throw err(400, 'El archivo no es una imagen.');
+  const receiptPath = await store.setOrganizerPayoutReceipt(payout.id, { fileBuffer, mimeType });
+  return { status: 200, data: { ok: true, receiptPath } };
+}
+
+// Devuelve los bytes del comprobante de un pago a organizador. NO es
+// público como la portada: solo el dueño de la página o el organizador
+// dueño de ese pago; cualquier otro recibe 403. La captura puede
+// mostrar CLABE y cuentas del banco, por eso nunca se sirve sin sesión
+// ni se cachea en el edge (no-store en server.js).
+async function organizerPayoutReceiptFile(store, user, payoutId) {
+  requireUser(user);
+  const payout = await store.getOrganizerPayout(Number(payoutId));
+  if (!payout) throw err(404, 'Solicitud de pago no encontrada.');
+  if (!user.isOwner && Number(payout.organizerId) !== user.id) throw err(403, 'Ese comprobante no es tuyo.');
+  const receipt = await store.getOrganizerPayoutReceipt(payout.id);
+  if (!receipt) throw err(404, 'Este pago todavía no tiene comprobante.');
+  return { status: 200, file: { bytes: receipt.bytes, mimeType: receipt.mimeType, filename: `onlyclick-comprobante-pago-${payout.id}.jpg`, inline: true, cacheable: false } };
 }
 
 // GET /api/list-organizers — solo el dueño: cuentas de organizador
@@ -4484,6 +4519,8 @@ async function dispatch(route, req) {
     case 'organizer-payouts': return organizerPayouts(store, user);
     case 'organizer-payout-requests': return listOrganizerPayoutRequests(store, user);
     case 'organizer-payout-mark-paid': return markOrganizerPayoutPaid(store, user, b);
+    case 'organizer-payout-receipt-upload': return uploadOrganizerPayoutReceipt(store, user, b);
+    case 'organizer-payout-receipt-file': return organizerPayoutReceiptFile(store, user, req.query.payoutId);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }

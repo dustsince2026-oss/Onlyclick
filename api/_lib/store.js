@@ -145,6 +145,11 @@ const fileStore = {
   async getEventCover(id) { const ev = await this.getEvent(id); if (!ev || !ev.coverPath) return null; try { return { bytes: fs.readFileSync(ev.coverPath), mimeType: String(ev.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
   async setRaceCover(id, f) { const db = loadDb(); const r = (db.races || []).find(x => x.id === Number(id)); if (!r) return null; fs.mkdirSync(UPLOAD_DIR, { recursive: true }); if (r.coverPath) { try { fs.unlinkSync(r.coverPath); } catch (_) {} } const ext = f.mimeType === 'image/png' ? 'png' : 'jpg'; const coverPath = path.join(UPLOAD_DIR, `race-cover-${id}-${Date.now()}.${ext}`); fs.writeFileSync(coverPath, f.fileBuffer); r.coverPath = coverPath; saveDb(db); return coverPath; },
   async getRaceCover(id) { const r = await this.getRace(id); if (!r || !r.coverPath) return null; try { return { bytes: fs.readFileSync(r.coverPath), mimeType: String(r.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
+  // Comprobante de pago del organizador (2026-11-29): mismo patrón que
+  // la portada de carrera, pero el archivo es privado (lo sirve el
+  // servidor solo al dueño o al organizador dueño de ese pago).
+  async setOrganizerPayoutReceipt(id, f) { const db = loadDb(); const p = (db.organizerPayouts || []).find(x => x.id === Number(id)); if (!p) return null; fs.mkdirSync(UPLOAD_DIR, { recursive: true }); if (p.receiptPath) { try { fs.unlinkSync(p.receiptPath); } catch (_) {} } const ext = f.mimeType === 'image/png' ? 'png' : 'jpg'; const receiptPath = path.join(UPLOAD_DIR, `payout-receipt-${id}-${Date.now()}.${ext}`); fs.writeFileSync(receiptPath, f.fileBuffer); p.receiptPath = receiptPath; saveDb(db); return receiptPath; },
+  async getOrganizerPayoutReceipt(id) { const p = await this.getOrganizerPayout(id); if (!p || !p.receiptPath) return null; try { return { bytes: fs.readFileSync(p.receiptPath), mimeType: String(p.receiptPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
   async listPhotos(eventId) { return loadDb().photos.filter(p => p.eventId === Number(eventId)); },
   // Lote (panel rápido 2026-11-19): las fotos de varios eventos (o de
   // varias fotos por id) en una sola pasada, en vez de una consulta por
@@ -513,7 +518,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.organizerPayouts) db.organizerPayouts = [];
     if (!db.seq.organizerPayout) db.seq.organizerPayout = 1;
-    const row = { id: nextId(db, 'organizerPayout'), organizerId: Number(p.organizerId), raceId: p.raceId != null ? Number(p.raceId) : null, amountMxn: Number(p.amountMxn || 0), clipFeeMxn: Number(p.clipFeeMxn || 0), registrationsCount: Number(p.registrationsCount || 0), status: p.status || 'pending', createdAt: new Date().toISOString(), paidAt: p.paidAt || null };
+    const row = { id: nextId(db, 'organizerPayout'), organizerId: Number(p.organizerId), raceId: p.raceId != null ? Number(p.raceId) : null, amountMxn: Number(p.amountMxn || 0), clipFeeMxn: Number(p.clipFeeMxn || 0), registrationsCount: Number(p.registrationsCount || 0), status: p.status || 'pending', receiptPath: p.receiptPath || '', createdAt: new Date().toISOString(), paidAt: p.paidAt || null };
     db.organizerPayouts.push(row); saveDb(db); return row;
   },
   async getOrganizerPayout(id) { return (loadDb().organizerPayouts || []).find(x => x.id === Number(id)) || null; },
@@ -567,7 +572,7 @@ function supabase() {
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
 function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, createdAt: r.created_at } : null; }
-function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
+function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
 // Cara indexada en Rekognition (Fase 2): una fila por cara de una foto.
@@ -923,6 +928,27 @@ const supabaseStore = {
     const { data, error } = await supabase().storage.from('photos').download(race.coverPath);
     if (error || !data) return null;
     return { bytes: Buffer.from(await data.arrayBuffer()), mimeType: String(race.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' };
+  },
+  // Comprobante de pago del organizador (2026-11-29): mismo patrón que
+  // la portada de carrera, pero el archivo es privado (lo sirve el
+  // servidor solo al dueño o al organizador dueño de ese pago).
+  async setOrganizerPayoutReceipt(id, f) {
+    const payout = await this.getOrganizerPayout(id);
+    if (!payout) return null;
+    const ext = f.mimeType === 'image/png' ? 'png' : 'jpg';
+    const receiptPath = `payout-receipts/${id}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const { error: upErr } = await supabase().storage.from('photos').upload(receiptPath, f.fileBuffer, { contentType: f.mimeType, upsert: true });
+    if (upErr) throw new Error('No se pudo subir el comprobante: ' + upErr.message);
+    if (payout.receiptPath) { try { await supabase().storage.from('photos').remove([payout.receiptPath]); } catch (_) {} }
+    await supabase().from('organizer_payouts').update({ receipt_path: receiptPath }).eq('id', id);
+    return receiptPath;
+  },
+  async getOrganizerPayoutReceipt(id) {
+    const payout = await this.getOrganizerPayout(id);
+    if (!payout || !payout.receiptPath) return null;
+    const { data, error } = await supabase().storage.from('photos').download(payout.receiptPath);
+    if (error || !data) return null;
+    return { bytes: Buffer.from(await data.arrayBuffer()), mimeType: String(payout.receiptPath).endsWith('.png') ? 'image/png' : 'image/jpeg' };
   },
   async deleteEvent(id) {
     const ev = await this.getEvent(id);
@@ -1541,6 +1567,7 @@ const supabaseStore = {
     const p = {};
     if (patch.status !== undefined) p.status = patch.status;
     if (patch.paidAt !== undefined) p.paid_at = patch.paidAt || null;
+    if (patch.receiptPath !== undefined) p.receipt_path = patch.receiptPath || null;
     const { data, error } = await supabase().from('organizer_payouts').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapOrganizerPayout(data);
