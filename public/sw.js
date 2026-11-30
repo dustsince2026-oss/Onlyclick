@@ -70,6 +70,10 @@ self.addEventListener('push', (event) => {
       body,
       icon: '/icon-192.png',
       badge: '/favicon.png',
+      // No se borra sola: queda en el teléfono hasta que el dueño la quite.
+      // tag: cada push nuevo reemplaza al anterior (siempre hay una sola).
+      tag: 'onlyclick',
+      requireInteraction: true,
       data: { url },
     })
   );
