@@ -355,22 +355,33 @@
       <div id="pfSection" style="display:none;text-align:center;margin-top:14px">
       <p>Vende tus fotos de eventos deportivos en todo México: los corredores las encuentran por su dorsal con inteligencia artificial y las compran en línea. Tú solo sube tus fotos, nosotros nos encargamos de la plataforma y los pagos, con una comisión muy baja en comparación con otras plataformas (13.8%).</p>
       <form id="photoForm" style="text-align:left" onsubmit="return submitPhotographerForm(event)">
-        <input id="pfName" placeholder="Nombre completo *" autocomplete="name" required>
-        <input id="pfCity" placeholder="Ciudad y estado donde cubres eventos *" required>
-        <input id="pfPhone" type="tel" placeholder="WhatsApp / teléfono *" autocomplete="tel" required>
-        <input id="pfEvents" placeholder="¿Cuántos eventos deportivos has cubierto? (número y años de experiencia) *" required>
-        <input id="pfCamera" placeholder="¿Qué cámara usas? (marca y modelo)">
-        <input id="pfLink" type="url" placeholder="Link a tu trabajo: 3-5 fotos de un evento que hayas cubierto (Facebook, Instagram, Google Drive o tu página) *" required>
+        <label for="pfName" style="display:block;margin:10px 0 4px;font-weight:600">Nombre completo *</label>
+        <input id="pfName" placeholder="Tu nombre completo" autocomplete="name" required>
+        <label for="pfCity" style="display:block;margin:10px 0 4px;font-weight:600">Ciudad y estado donde cubres eventos *</label>
+        <input id="pfCity" placeholder="Ej. Ensenada, Baja California" required>
+        <label for="pfPhone" style="display:block;margin:10px 0 4px;font-weight:600">WhatsApp / teléfono *</label>
+        <input id="pfPhone" type="tel" placeholder="10 dígitos" autocomplete="tel" required>
+        <label for="pfEvents" style="display:block;margin:10px 0 4px;font-weight:600">¿Cuántos eventos deportivos has cubierto? (número y años de experiencia) *</label>
+        <input id="pfEvents" placeholder="Ej. 12 eventos, 3 años" required>
+        <label for="pfCamera" style="display:block;margin:10px 0 4px;font-weight:600">¿Qué cámara usas? (marca y modelo)</label>
+        <input id="pfCamera" placeholder="Ej. Canon EOS R6">
+        <label for="pfLink" style="display:block;margin:10px 0 4px;font-weight:600">Link a tu trabajo: 3-5 fotos de un evento que hayas cubierto (Facebook, Instagram, Google Drive o tu página) *</label>
+        <input id="pfLink" type="url" placeholder="Pega el link aquí" required>
         <p class="muted" style="margin:0 0 6px">Si no tienes link, manda tus 3-5 mejores fotos por WhatsApp al mismo número después de enviar el formulario.</p>
-        <input id="pfSpecialty" placeholder="¿En qué tipo de eventos te especializas? (5K/10K, medio maratón, triatlón, ciclismo, trail...)">
-        <input id="pfDorsal" placeholder="¿Tienes experiencia entregando fotos por dorsal o plataforma digital? (sí/no, ¿cuál?)">
-        <input id="pfAvail" placeholder="¿Qué días/eventos puedes cubrir? (disponibilidad)">
+        <label for="pfSpecialty" style="display:block;margin:10px 0 4px;font-weight:600">¿En qué tipo de eventos te especializas? (5K/10K, medio maratón, triatlón, ciclismo, trail...)</label>
+        <input id="pfSpecialty" placeholder="Ej. 5K, 10K, medio maratón">
+        <label for="pfDorsal" style="display:block;margin:10px 0 4px;font-weight:600">¿Tienes experiencia entregando fotos por dorsal o plataforma digital? (sí/no, ¿cuál?)</label>
+        <input id="pfDorsal" placeholder="Sí / No, ¿cuál?">
+        <label for="pfAvail" style="display:block;margin:10px 0 4px;font-weight:600">¿Qué días/eventos puedes cubrir? (disponibilidad)</label>
+        <input id="pfAvail" placeholder="Ej. Fines de semana">
+        <label for="pfClabe" style="display:block;margin:10px 0 4px;font-weight:600">¿Tienes CLABE para recibir tus pagos?</label>
         <select id="pfClabe">
           <option value="">¿Tienes CLABE para recibir tus pagos?</option>
           <option value="Sí">Sí, tengo CLABE</option>
           <option value="No">No, todavía no</option>
         </select>
-        <textarea id="pfMsg" placeholder="Mensaje / algo que quieras agregar (opcional)" rows="2"></textarea>
+        <label for="pfMsg" style="display:block;margin:10px 0 4px;font-weight:600">Mensaje / algo que quieras agregar (opcional)</label>
+        <textarea id="pfMsg" placeholder="Escribe aquí (opcional)" rows="2"></textarea>
         <p id="pfError" class="error" style="display:none"></p>
         <button class="primary" type="submit" style="width:100%">Enviar solicitud</button>
       </form>
