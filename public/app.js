@@ -774,6 +774,11 @@ function shareEvent(ev) {
 // Igual que los álbumes: en WhatsApp el texto llega completo; en Facebook
 // solo llega el link con la vista previa.
 let orgRaces = [];
+let orgPayouts = [];
+// Pestaña activa del panel del organizador: 'mis-eventos' (por defecto)
+// muestra solo las carreras ya creadas (todas, activas y terminadas)
+// + CLABE + pagos; 'crear' muestra solo el formulario de crear carrera.
+let orgTab = 'mis-eventos';
 function shareRace(raceId) {
   const r = orgRaces.find(x => Number(x.id) === Number(raceId));
   if (!r) return;
@@ -1021,7 +1026,9 @@ async function loadRace(raceId) {
   else if (my && my.status === 'pending') myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
   let formHtml = '';
   if (!r.open) {
-    formHtml = '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
+    formHtml = r.status === 'paused'
+      ? '<p class="muted">Las inscripciones de esta carrera están en pausa por el momento. Vuelve a intentarlo más tarde.</p>'
+      : '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
   } else if (!me) {
     formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick. Inicia sesión o crea tu cuenta (es gratis) y vuelve aquí.</p><button class="primary" onclick="showView(\'account\')">Iniciar sesión / Crear cuenta</button>';
   } else if (!(my && my.status === 'completed')) {
@@ -1159,7 +1166,7 @@ async function verifyMyRegistration(raceId) {
 // ---- Panel organizador ----
 // Crear carrera + lista de carreras con inscritos, totales, CSV y
 // "Solicitar pago" (a pedido: Orlan transfiere a tu CLABE y marca pagado).
-async function loadOrganizer() {
+async function loadOrganizer(onlyRender) {
   const box = $('#orgPanel');
   if (!box) return;
   if (!me || me.role !== 'organizer') return;
@@ -1167,18 +1174,26 @@ async function loadOrganizer() {
     box.innerHTML = '<p class="error">Tu cuenta de organizador está pendiente de aprobación por OnlyClick. Cuando Orlan la apruebe podrás crear carreras.</p>';
     return;
   }
-  box.innerHTML = '<p class="muted">Cargando tu panel…</p>';
-  let races = [], payouts = [];
-  try {
-    const [rr, pp] = await Promise.all([
-      api('/api/organizer-races', { timeoutMs: 25000 }).catch(() => ({ races: [] })),
-      api('/api/organizer-payouts', { timeoutMs: 25000 }).catch(() => ({ payouts: [] })),
-    ]);
-    races = rr.races || []; payouts = pp.payouts || [];
-    orgRaces = races;
-  } catch (_) {}
+  // onlyRender: re-renderiza con los datos ya cargados (cambio de pestaña)
+  // sin volver a pedirlos al servidor ni perder lo que ya se veía.
+  let races = orgRaces, payouts = orgPayouts;
+  if (!onlyRender) {
+    box.innerHTML = '<p class="muted">Cargando tu panel…</p>';
+    try {
+      const [rr, pp] = await Promise.all([
+        api('/api/organizer-races', { timeoutMs: 25000 }).catch(() => ({ races: [] })),
+        api('/api/organizer-payouts', { timeoutMs: 25000 }).catch(() => ({ payouts: [] })),
+      ]);
+      races = rr.races || []; payouts = pp.payouts || [];
+      orgRaces = races; orgPayouts = payouts;
+    } catch (_) {}
+  }
   box.innerHTML = `
-  <div class="sec-card">
+  <div class="sec-actions" style="margin-bottom:10px">
+    <button type="button" class="${orgTab === 'mis-eventos' ? 'primary' : ''}" onclick="setOrgTab('mis-eventos')">Mis eventos</button>
+    <button type="button" class="${orgTab === 'crear' ? 'primary' : ''}" onclick="setOrgTab('crear')">Crear evento</button>
+  </div>
+  ${orgTab === 'crear' ? `<div class="sec-card">
     <h3 class="sec-title">Crear carrera</h3>
     <form id="raceCreateForm" onsubmit="submitRaceCreate(event)">
       <input id="rcName" placeholder="Nombre de la carrera" required>
@@ -1205,8 +1220,8 @@ async function loadOrganizer() {
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
-  </div>
-  <div class="sec-card">
+  </div>` : ''}
+  ${orgTab === 'mis-eventos' ? `<div class="sec-card">
     <h3 class="sec-title">Tu CLABE (para que OnlyClick te pague)</h3>
     <p class="muted">Orlan te transfiere ahí cuando pidas tu pago. Solo tú y Orlan la ven.</p>
     <input id="orgClabe" placeholder="CLABE de 18 dígitos" value="${esc(me.payoutClabe || '')}" maxlength="18">
@@ -1217,7 +1232,7 @@ async function loadOrganizer() {
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
       ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
-      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : '<span class="error">Cerrada</span>'}</p>
+      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
@@ -1239,7 +1254,8 @@ async function loadOrganizer() {
         <label class="muted">Inscripciones</label>
         <select id="reStatus-${Number(r.id)}">
           <option value="open"${r.status === 'open' ? ' selected' : ''}>Inscripciones abiertas</option>
-          <option value="closed"${r.status !== 'open' ? ' selected' : ''}>Cerrada</option>
+          <option value="paused"${r.status === 'paused' ? ' selected' : ''}>En pausa</option>
+          <option value="closed"${r.status === 'closed' ? ' selected' : ''}>Cerrada</option>
         </select>
         <p class="muted">El nombre, la fecha, el lugar, las distancias y los precios no se pueden cambiar una vez creada la carrera.</p>
         <div class="sec-actions">
@@ -1254,7 +1270,13 @@ async function loadOrganizer() {
   <div class="sec-card">
     <h3 class="sec-title">Mis pagos</h3>
     ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
-  </div>`;
+  </div>` : ''}`;
+}
+// Pestañas del panel del organizador: el cambio de pestaña re-renderiza
+// con los datos ya cargados, sin volver a pedirlos al servidor.
+function setOrgTab(tab) {
+  orgTab = tab;
+  loadOrganizer(true);
 }
 async function saveOrgClabe() {
   const v = ($('#orgClabe').value || '').replace(/[\s-]/g, '');
@@ -1327,6 +1349,7 @@ async function submitRaceCreate(e) {
       }
     }
     if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.';
+    orgTab = 'mis-eventos';
     loadOrganizer();
   } catch (err) { if (st) st.textContent = err.message; }
 }
