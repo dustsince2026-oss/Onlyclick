@@ -31,6 +31,9 @@ const ROUTES = {
   'review-application': 'review-application', 'invite-status': 'invite-status',
   'create-announcement': 'create-announcement', 'list-announcements': 'list-announcements',
   'mark-announcements-read': 'mark-announcements-read',
+  // Notificaciones push web (2026-11-30).
+  'push-subscribe': 'push-subscribe', 'push-unsubscribe': 'push-unsubscribe',
+  'push-test': 'push-test', 'push-status': 'push-status',
   // Recompensas (2026-11-20): referidos + primeros 100 atletas.
   'rewards': 'rewards', 'rewards-check': 'rewards-check', 'referral-info': 'referral-info',
   'set-payout-clabe': 'set-payout-clabe', 'payouts-summary': 'payouts-summary',
