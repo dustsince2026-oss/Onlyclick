@@ -51,6 +51,7 @@ const ROUTES = {
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
   'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
+  'organizer-payout-receipt-upload': 'organizer-payout-receipt-upload',
   // NOTA: la ruta simulada 'purchase' se eliminó a propósito: con Clip
   // real, cualquiera podría llamar /api/purchase y descargar sin pagar.
   // El cobro real es POST /api/checkout-create.
@@ -138,6 +139,23 @@ const server = http.createServer(async (req, res) => {
         'Content-Disposition': 'inline',
         'Content-Length': result.file.bytes.length,
         'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+      });
+      return res.end(result.file.bytes);
+    }
+
+    // Comprobante de pago a un organizador (2026-11-29): PRIVADO, no
+    // público como la portada. Solo el dueño o el organizador dueño de
+    // ese pago (lo decide handlers.js); el token va en la URL (?token=)
+    // porque un <img> no manda el header Bearer. Sin caché de ningún
+    // tipo: la misma URL da 403 a quien no sea el dueño, y la captura
+    // puede mostrar CLABE y cuentas del banco.
+    if (url.pathname === '/api/organizer-payout-receipt') {
+      const result = await dispatch('organizer-payout-receipt-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      res.writeHead(200, {
+        'Content-Type': result.file.mimeType,
+        'Content-Disposition': 'inline',
+        'Content-Length': result.file.bytes.length,
+        'Cache-Control': 'private, max-age=0, no-store',
       });
       return res.end(result.file.bytes);
     }
