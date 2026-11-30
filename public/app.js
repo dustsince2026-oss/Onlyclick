@@ -28,6 +28,7 @@ let token = localStorage.getItem('onlyclick_token') || '';
 function imgToken() { return token ? '&token=' + encodeURIComponent(token) : ''; }
 function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1' + (needsToken === false ? '' : imgToken()); }
 function coverImgUrl(eventId, needsToken) { return '/api/cover?eventId=' + eventId + (needsToken === false ? '' : imgToken()); }
+function raceCoverUrl(raceId) { return '/api/race-cover?raceId=' + raceId; }
 let me = null;
 let mode = 'login'; // login | register
 let resetToken = ''; // ?reset=... del enlace que llega por correo
@@ -784,6 +785,21 @@ function shareRace(raceId) {
     else if (res === 'whatsapp') showToast('Se abrió WhatsApp con el mensaje listo.');
   });
 }
+// Cambia la portada de una carrera desde "Mis carreras" (panel del
+// organizador): misma compresión (1600 px) y mismo endpoint que al crear.
+async function uploadRaceCoverFile(raceId, input) {
+  const file = input && input.files && input.files[0];
+  const st = $('#rcCoverStatus-' + raceId);
+  if (!file) return;
+  if (st) st.textContent = 'Subiendo portada…';
+  try {
+    const dataUrl = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.readAsDataURL(file); });
+    const small = await downscaleImage(dataUrl, 1600);
+    await api('/api/race-cover-upload', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
+    if (st) st.textContent = 'Portada guardada.';
+    loadOrganizer();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
 async function handleSharedCart(ids) {
   showView('home');
   const box = $('#sharedBox');
@@ -974,6 +990,7 @@ function regGrossUp(priceMxn) {
 function raceCard(r) {
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => Number(d.priceMxn || 0))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
+    ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
       <strong>${esc(r.name)}</strong> <span class="badge official">Inscripciones</span>
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
@@ -1031,6 +1048,7 @@ async function loadRace(raceId) {
     </form>`;
   }
   box.innerHTML = `<div class="card">
+    ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <h3>${esc(r.name)}</h3>
     <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}
@@ -1128,6 +1146,8 @@ async function loadOrganizer() {
       </div>
       <label class="muted">Fecha límite de inscripción (opcional)</label>
       <input id="rcDeadline" type="date">
+      <label class="muted">Portada de la carrera (opcional)</label>
+      <input id="rcCover" type="file" accept="image/*">
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
@@ -1142,14 +1162,18 @@ async function loadOrganizer() {
   <div class="sec-card">
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
+      ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
       <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
         <button type="button" onclick="shareRace(${Number(r.id)})">Compartir link</button>
+        <button type="button" onclick="document.getElementById('rcCoverFile-${Number(r.id)}').click()">Cambiar portada</button>
         ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
       </div>
+      <input type="file" id="rcCoverFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadRaceCoverFile(${Number(r.id)}, this)">
+      <p class="muted" id="rcCoverStatus-${Number(r.id)}"></p>
       <div id="raceRegs-${Number(r.id)}"></div>
     </div>`).join('') : '<p class="muted">Todavía no tienes carreras. Crea la primera arriba.</p>'}
   </div>
@@ -1190,6 +1214,21 @@ async function submitRaceCreate(e) {
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
+    // Portada opcional: se sube después de crear la carrera (igual que
+    // las portadas de los álbumes: se comprime a 1600 px en el teléfono).
+    const coverFile = $('#rcCover') && $('#rcCover').files[0];
+    if (coverFile) {
+      if (st) st.textContent = 'Carrera creada. Subiendo portada…';
+      try {
+        const dataUrl = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.readAsDataURL(coverFile); });
+        const small = await downscaleImage(dataUrl, 1600);
+        await api('/api/race-cover-upload', { method: 'POST', body: JSON.stringify({ raceId: Number(r.race.id), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
+      } catch (coverErr) {
+        if (st) st.textContent = 'Carrera creada, pero la portada no se pudo subir: ' + (coverErr.message || '');
+        loadOrganizer();
+        return;
+      }
+    }
     if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.';
     loadOrganizer();
   } catch (err) { if (st) st.textContent = err.message; }
