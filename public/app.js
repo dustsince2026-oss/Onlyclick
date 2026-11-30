@@ -768,6 +768,22 @@ function shareEvent(ev) {
     else if (r === 'whatsapp') showToast('Se abrió WhatsApp con el mensaje listo.');
   });
 }
+// Compartir el link de inscripción de una carrera (desde el panel del
+// organizador): el link abre la página pública de la carrera (?race=<id>).
+// Igual que los álbumes: en WhatsApp el texto llega completo; en Facebook
+// solo llega el link con la vista previa.
+let orgRaces = [];
+function shareRace(raceId) {
+  const r = orgRaces.find(x => Number(x.id) === Number(raceId));
+  if (!r) return;
+  const url = location.origin + '/?race=' + r.id;
+  const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => Number(d.priceMxn || 0))) : 0;
+  const text = '¡Inscríbete a ' + r.name + '! 🏃 El ' + fmtFechaCorta(r.eventDate) + (r.location ? ' en ' + r.location : '') + (minPrice ? ' Distancias desde $' + minPrice + ' MXN.' : '') + ' Regístrate en OnlyClick.';
+  shareLink(url, text).then(res => {
+    if (res === 'copied') showToast('Link de la carrera copiado.');
+    else if (res === 'whatsapp') showToast('Se abrió WhatsApp con el mensaje listo.');
+  });
+}
 async function handleSharedCart(ids) {
   showView('home');
   const box = $('#sharedBox');
@@ -1087,6 +1103,7 @@ async function loadOrganizer() {
       api('/api/organizer-payouts', { timeoutMs: 25000 }).catch(() => ({ payouts: [] })),
     ]);
     races = rr.races || []; payouts = pp.payouts || [];
+    orgRaces = races;
   } catch (_) {}
   box.innerHTML = `
   <div class="sec-card">
@@ -1130,6 +1147,7 @@ async function loadOrganizer() {
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
+        <button type="button" onclick="shareRace(${Number(r.id)})">Compartir link</button>
         ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
       </div>
       <div id="raceRegs-${Number(r.id)}"></div>
