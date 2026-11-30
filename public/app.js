@@ -596,7 +596,7 @@ function renderUserMenu() {
   const m = $('#userMenu');
   if (!me) { m.innerHTML = ''; m.classList.add('hidden'); return; }
   m.innerHTML = `<div class="um-name">Hola, ${esc(me.name)}</div>
-    <div class="um-sub">${esc(me.email)} · ${me.role === 'photographer' ? 'Fotógrafo' : 'Deportista'}</div>
+    <div class="um-sub">${esc(me.email)} · ${me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista'}</div>
     ${me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
     <button id="umLogout">Cerrar sesión</button>`;
   const up = m.querySelector('#umPanel');
