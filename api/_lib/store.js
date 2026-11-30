@@ -569,7 +569,7 @@ function supabase() {
   return supabaseClient;
 }
 
-function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
+function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
 function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
@@ -607,11 +607,11 @@ const supabaseStore = {
     // columna no existe y el insert fallaría; se reintenta sin ella
     // para no romper NINGÚN registro (el referido simplemente no se
     // registra, igual que cuando falta la tabla de códigos).
-    const row = { name: u.name, email: u.email, password_hash: u.passwordHash, role: u.role, is_owner: !!u.isOwner, approved: u.approved !== false, payout_clabe: u.payoutClabe || '' };
+    const row = { name: u.name, email: u.email, password_hash: u.passwordHash, role: u.role, is_owner: !!u.isOwner, approved: u.approved !== false, payout_clabe: u.payoutClabe || '', whatsapp: u.whatsapp || '' };
     if (u.referredBy != null) row.referred_by = Number(u.referredBy);
     let res = await supabase().from('users').insert(row).select().single();
-    if (res.error && row.referred_by != null && /referred_by|does not exist|42703/i.test(res.error.message || '')) {
-      delete row.referred_by;
+    if (res.error && (row.referred_by != null || row.whatsapp) && /referred_by|whatsapp|does not exist|42703/i.test(res.error.message || '')) {
+      delete row.referred_by; delete row.whatsapp;
       res = await supabase().from('users').insert(row).select().single();
     }
     if (res.error) throw new Error(res.error.message);
@@ -686,6 +686,7 @@ const supabaseStore = {
     if (patch.approved !== undefined) p.approved = !!patch.approved;
     if (patch.isOwner !== undefined) p.is_owner = !!patch.isOwner;
     if (patch.payoutClabe !== undefined) p.payout_clabe = patch.payoutClabe;
+    if (patch.whatsapp !== undefined) p.whatsapp = patch.whatsapp;
     if (patch.displayName !== undefined) p.display_name = patch.displayName;
     if (patch.lastAnnouncementsSeenAt !== undefined) p.last_announcements_seen_at = patch.lastAnnouncementsSeenAt;
     if (patch.tipClabe !== undefined) p.tip_clabe = patch.tipClabe;
@@ -698,8 +699,8 @@ const supabaseStore = {
     if (patch.plan !== undefined) p.plan = String(patch.plan || 'gratis');
     if (patch.planExpiresAt !== undefined) p.plan_expires_at = patch.planExpiresAt || null;
     let { data, error } = await supabase().from('users').update(p).eq('id', id).select().single();
-    if (error && (p.plan !== undefined || p.plan_expires_at !== undefined) && /plan|42703/i.test(error.message || '')) {
-      delete p.plan; delete p.plan_expires_at;
+    if (error && (p.plan !== undefined || p.plan_expires_at !== undefined || p.whatsapp !== undefined) && /plan|whatsapp|42703/i.test(error.message || '')) {
+      delete p.plan; delete p.plan_expires_at; delete p.whatsapp;
       ({ data, error } = await supabase().from('users').update(p).eq('id', id).select().single());
     }
     if (error) throw new Error(error.message);

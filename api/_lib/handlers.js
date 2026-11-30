@@ -670,6 +670,14 @@ async function register(store, body) {
   const password = String(body.password || '');
   const role = body.role === 'photographer' ? 'photographer' : body.role === 'organizer' ? 'organizer' : 'athlete';
   if (!name || !email.includes('@') || password.length < 6) throw err(400, 'Faltan datos: nombre, correo válido y contraseña de al menos 6 caracteres.');
+  // WhatsApp del organizador (2026-11-29): obligatorio, 10 dígitos.
+  // Se acepta con espacios o guiones y se guarda normalizado; el botón
+  // "Compartir por WhatsApp" del comprobante abre directo su chat.
+  let whatsapp = '';
+  if (role === 'organizer') {
+    whatsapp = String(body.whatsapp || '').replace(/\D/g, '');
+    if (whatsapp.length !== 10) throw err(400, 'El WhatsApp del organizador debe tener 10 dígitos.');
+  }
   if (await store.findUserByEmail(email)) throw err(400, 'Ese correo ya tiene cuenta. Inicia sesión.');
   // Registro con link de invitación: solo para fotógrafos. El link se
   // valida ANTES de crear la cuenta; si no vale, no se crea nada.
@@ -694,7 +702,7 @@ async function register(store, body) {
     const inviter = await resolveReferrer(store, body.referralCode);
     if (inviter) referredBy = Number(inviter.id);
   } catch (_) { referredBy = null; }
-  const user = await store.createUser({ name, email, passwordHash: hashPassword(password), role, approved, isOwner: false, payoutClabe: '', referredBy });
+  const user = await store.createUser({ name, email, passwordHash: hashPassword(password), role, approved, isOwner: false, payoutClabe: '', whatsapp, referredBy });
   if (inviteApp) {
     // Si otro registro ganó la carrera y ya ligó el link, la cuenta
     // recién creada vuelve a pendiente (Orlan la puede aprobar a mano).
@@ -4294,6 +4302,21 @@ async function organizerPayouts(store, user) {
   return { status: 200, data: { payouts: payouts.map(p => ({ id: p.id, raceId: p.raceId, raceName: races.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt })) } };
 }
 
+// POST /api/set-organizer-whatsapp { userId, whatsapp } — solo el
+// dueño: guarda o corrige el WhatsApp de un organizador (10 dígitos).
+// Lo usa el botón "Compartir por WhatsApp" del comprobante para abrir
+// directo el chat con ese organizador.
+async function setOrganizerWhatsapp(store, user, body) {
+  requireOwner(user);
+  const target = await store.findUserById(Number(body.userId));
+  if (!target) throw err(404, 'Cuenta no encontrada.');
+  if (target.role !== 'organizer') throw err(400, 'Esa cuenta no es de organizador.');
+  const whatsapp = String(body.whatsapp || '').replace(/\D/g, '');
+  if (whatsapp.length !== 10) throw err(400, 'El WhatsApp debe tener 10 dígitos.');
+  const updated = await store.updateUser(target.id, { whatsapp });
+  return { status: 200, data: { whatsapp: updated ? (updated.whatsapp || '') : whatsapp } };
+}
+
 // GET /api/organizer-payout-requests — solo el dueño: solicitudes de
 // pago de organizadores pendientes.
 async function listOrganizerPayoutRequests(store, user) {
@@ -4302,7 +4325,8 @@ async function listOrganizerPayoutRequests(store, user) {
   const names = new Map(organizers.map(o => [o.id, displayNameFor(o)]));
   const raceNames = new Map(races.map(r => [r.id, r.name || '']));
   const clabes = new Map(organizers.map(o => [o.id, o.payoutClabe || '']));
-  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '' })) } };
+  const whatsapps = new Map(organizers.map(o => [o.id, o.whatsapp || '']));
+  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '', organizerWhatsapp: whatsapps.get(p.organizerId) || '' })) } };
 }
 
 // POST /api/organizer-payout-mark-paid { payoutId } — solo el dueño:
@@ -4369,7 +4393,7 @@ async function organizerPayoutReceiptFile(store, user, payoutId) {
 async function listOrganizers(store, user) {
   requireOwner(user);
   const [organizers, races] = await Promise.all([store.listOrganizers(), store.listRaces()]);
-  const rows = organizers.map(o => ({ id: o.id, name: o.name, email: o.email, approved: o.approved !== false, payoutClabe: o.payoutClabe || '', raceCount: races.filter(r => Number(r.organizerId) === o.id).length }));
+  const rows = organizers.map(o => ({ id: o.id, name: o.name, email: o.email, approved: o.approved !== false, payoutClabe: o.payoutClabe || '', whatsapp: o.whatsapp || '', raceCount: races.filter(r => Number(r.organizerId) === o.id).length }));
   return { status: 200, data: { organizers: rows } };
 }
 
@@ -4503,6 +4527,7 @@ async function dispatch(route, req) {
     case 'plan-payment-mark-paid': return planPaymentMarkPaid(store, user, b);
     case 'plan-payments': return planPayments(store, user);
     case 'approve-organizer': return approveOrganizer(store, user, b);
+    case 'set-organizer-whatsapp': return setOrganizerWhatsapp(store, user, b);
     case 'list-organizers': return listOrganizers(store, user);
     case 'race-create': return createRace(store, user, b);
     case 'race-update': return updateRace(store, user, b);
