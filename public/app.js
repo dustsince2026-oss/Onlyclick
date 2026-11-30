@@ -828,10 +828,13 @@ async function uploadOrgPayoutReceipt(payoutId, input) {
     loadPhotographer();
   } catch (e) { if (st) st.textContent = e.message; }
 }
-// Comparte por WhatsApp los datos de un pago a organizador. El
-// organizador no tiene WhatsApp guardado en su cuenta, así que se abre
-// el selector genérico de WhatsApp (wa.me/?text=) y quien comparte elige
+// Comparte por WhatsApp los datos de un pago a organizador. Si el pago
+// trae el WhatsApp del organizador (dueño), abre DIRECTO su chat
+// (wa.me/52 + 10 dígitos); si no hay número guardado, se abre el
+// selector genérico de WhatsApp (wa.me/?text=) y quien comparte elige
 // el contacto; la captura en sí se ve en el panel, no viaja en el link.
+// Del lado del organizador ("Mis pagos") no hay a quién mandárselo
+// directo, así que siempre usa el selector genérico.
 function shareOrgPayoutReceipt(payoutId, who) {
   const list = who === 'owner' ? ownerOrgPayoutReqs : orgPayouts;
   const p = (list || []).find(x => Number(x.id) === Number(payoutId));
@@ -840,7 +843,9 @@ function shareOrgPayoutReceipt(payoutId, who) {
   const text = who === 'owner'
     ? 'Hola, OnlyClick te pagó ' + fmtMxn(p.amountMxn) + ' por ' + Number(p.registrationsCount || 0) + ' inscripción(es) de "' + (p.raceName || '') + '" el ' + fecha + '. El comprobante está en tu panel de OnlyClick.'
     : 'OnlyClick me pagó ' + fmtMxn(p.amountMxn) + ' por ' + Number(p.registrationsCount || 0) + ' inscripción(es) de "' + (p.raceName || '') + '" el ' + fecha + '. El comprobante está en mi panel de OnlyClick.';
-  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  const digits = who === 'owner' ? String(p.organizerWhatsapp || '').replace(/\D/g, '') : '';
+  const url = digits.length === 10 ? 'https://wa.me/52' + digits + '?text=' + encodeURIComponent(text) : 'https://wa.me/?text=' + encodeURIComponent(text);
+  window.open(url, '_blank', 'noopener');
 }
 async function handleSharedCart(ids) {
   showView('home');
@@ -2801,7 +2806,7 @@ function organizersHtml(organizers, orgPayouts) {
   const pending = reqs.filter(r => r.status === 'pending');
   return `<div class="panel-sec">Organizadores</div><div class="sec-card">
     <p class="muted">Aprueba a los organizadores nuevos para que puedan crear carreras con inscripciones. Solo tú ves esta lista.</p>
-    ${orgs.length ? orgs.map(o => `<div class="sec-photog"><strong>${esc(o.name)}</strong> · ${esc(o.email)} · ${Number(o.raceCount || 0)} carrera(s) · ${o.approved ? '<span class="ok">Aprobado</span>' : '<span class="error">Pendiente</span>'} ${o.approved ? `<button data-org-reject="${o.id}">Quitar aprobación</button>` : `<button data-org-approve="${o.id}" class="primary">Aprobar</button>`}</div>`).join('') : '<p class="muted">No hay organizadores registrados.</p>'}
+    ${orgs.length ? orgs.map(o => `<div class="sec-photog"><strong>${esc(o.name)}</strong> · ${esc(o.email)} · ${Number(o.raceCount || 0)} carrera(s) · ${o.approved ? '<span class="ok">Aprobado</span>' : '<span class="error">Pendiente</span>'} ${o.approved ? `<button data-org-reject="${o.id}">Quitar aprobación</button>` : `<button data-org-approve="${o.id}" class="primary">Aprobar</button>`}<br><span class="muted">WhatsApp: ${o.whatsapp ? `<strong>${esc(o.whatsapp)}</strong>` : '<span class="error">sin WhatsApp</span>'}</span> <input type="tel" id="orgWa-${o.id}" value="${esc(o.whatsapp || '')}" placeholder="10 dígitos" style="width:130px"> <button data-org-wa="${o.id}">Guardar WhatsApp</button> <span class="muted" id="orgWaStatus-${o.id}"></span></div>`).join('') : '<p class="muted">No hay organizadores registrados.</p>'}
     </div>
     <div class="panel-sec">Pagos de inscripciones a organizadores</div><div class="sec-card">
     <p class="muted">El organizador cobra cuando lo pide (sin regla de 72 h). Transfiere a su CLABE y luego marca "Pagado". El neto es la suma de los precios de las inscripciones; la comisión de Clip ya la pagaron los atletas.</p>
@@ -3416,6 +3421,17 @@ async function loadPhotographer() {
     if (!confirm('¿Quitarle la aprobación a este organizador? Ya no podrá crear carreras, pero sus carreras e inscripciones se quedan.')) return;
     try { await api('/api/approve-organizer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.orgReject), approve: false }) }); alert('Aprobación quitada.'); loadPhotographer(); }
     catch (e) { alert(e.message); }
+  });
+  // Dueño: guardar el WhatsApp de un organizador (para compartirle el
+  // comprobante directo a su chat).
+  document.querySelectorAll('[data-org-wa]').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.orgWa);
+    const input = document.getElementById('orgWa-' + id);
+    const st = document.getElementById('orgWaStatus-' + id);
+    const digits = String(input ? input.value : '').replace(/\D/g, '');
+    if (digits.length !== 10) { if (st) st.textContent = 'El WhatsApp debe tener 10 dígitos.'; return; }
+    try { await api('/api/set-organizer-whatsapp', { method: 'POST', body: JSON.stringify({ userId: id, whatsapp: digits }) }); if (st) st.textContent = 'WhatsApp guardado.'; loadPhotographer(); }
+    catch (e) { if (st) st.textContent = e.message; }
   });
   // Dueño: marcar pagada una solicitud de pago de inscripciones.
   document.querySelectorAll('[data-org-pay]').forEach(b => b.onclick = async () => {
@@ -4316,6 +4332,12 @@ function updatePhotogNotice() {
   var o = $('#orgNotice'); if (o) {
     o.style.display = (mode === 'register' && $('#authRole').value === 'organizer') ? '' : 'none';
   }
+  // WhatsApp del organizador (2026-11-29): obligatorio al registrarse
+  // como organizador; con él, el botón de compartir el comprobante abre
+  // directo su chat de WhatsApp.
+  var w = $('#authWhatsapp'); if (w) {
+    w.style.display = (mode === 'register' && $('#authRole').value === 'organizer') ? '' : 'none';
+  }
 }
 $('#authRole').onchange = updatePhotogNotice;
 // Ojito ver/ocultar contraseña (Orlan, 2026-11-20): alterna el tipo del
@@ -4339,7 +4361,7 @@ $('#authSubmit').onclick = async () => {
   const body = { email: $('#authEmail').value, password: $('#authPass').value };
   try {
     let r;
-    if (mode === 'register') { body.name = $('#authName').value; body.role = $('#authRole').value; if (inviteToken) body.inviteToken = inviteToken; if (referralCode) body.referralCode = referralCode; r = await api('/api/auth-register', { method: 'POST', body: JSON.stringify(body) }); }
+    if (mode === 'register') { body.name = $('#authName').value; body.role = $('#authRole').value; if (body.role === 'organizer') { const digits = String($('#authWhatsapp').value || '').replace(/\D/g, ''); if (digits.length !== 10) { $('#authMsg').innerHTML = '<p class="error">El WhatsApp debe tener 10 dígitos.</p>'; return; } body.whatsapp = digits; } if (inviteToken) body.inviteToken = inviteToken; if (referralCode) body.referralCode = referralCode; r = await api('/api/auth-register', { method: 'POST', body: JSON.stringify(body) }); }
     else r = await api('/api/auth-login', { method: 'POST', body: JSON.stringify(body) });
     saveToken(r.token); await refreshAuth();
     // El link de invitación ya se usó: se quita de la URL.
