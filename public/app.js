@@ -29,6 +29,9 @@ function imgToken() { return token ? '&token=' + encodeURIComponent(token) : '';
 function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1' + (needsToken === false ? '' : imgToken()); }
 function coverImgUrl(eventId, needsToken) { return '/api/cover?eventId=' + eventId + (needsToken === false ? '' : imgToken()); }
 function raceCoverUrl(raceId) { return '/api/race-cover?raceId=' + raceId; }
+// URL del comprobante de un pago a organizador (privada: el token va en
+// la URL porque un <img> no manda el header Bearer).
+function payoutReceiptUrl(payoutId) { return '/api/organizer-payout-receipt?payoutId=' + payoutId + imgToken(); }
 let me = null;
 let mode = 'login'; // login | register
 let resetToken = ''; // ?reset=... del enlace que llega por correo
@@ -775,6 +778,9 @@ function shareEvent(ev) {
 // solo llega el link con la vista previa.
 let orgRaces = [];
 let orgPayouts = [];
+// Solicitudes de pago a organizadores que ve el dueño (para compartir
+// el comprobante por WhatsApp con sus datos).
+let ownerOrgPayoutReqs = [];
 // Pestaña activa del panel del organizador: 'mis-eventos' (por defecto)
 // muestra solo las carreras ya creadas (todas, activas y terminadas)
 // + CLABE + pagos; 'crear' muestra solo el formulario de crear carrera.
@@ -804,6 +810,37 @@ async function uploadRaceCoverFile(raceId, input) {
     if (st) st.textContent = 'Portada guardada.';
     loadOrganizer();
   } catch (e) { if (st) st.textContent = e.message; }
+}
+// Sube la captura de la transferencia del dueño para un pago a
+// organizador (misma compresión 1600 px que las portadas). Se puede
+// adjuntar al marcar pagado o después, si ya estaba pagado sin
+// comprobante.
+async function uploadOrgPayoutReceipt(payoutId, input) {
+  const file = input && input.files && input.files[0];
+  const st = $('#orgReceiptStatus-' + payoutId);
+  if (!file) return;
+  if (st) st.textContent = 'Subiendo comprobante…';
+  try {
+    const dataUrl = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.readAsDataURL(file); });
+    const small = await downscaleImage(dataUrl, 1600);
+    await api('/api/organizer-payout-receipt-upload', { method: 'POST', body: JSON.stringify({ payoutId: Number(payoutId), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
+    if (st) st.textContent = 'Comprobante guardado.';
+    loadPhotographer();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+// Comparte por WhatsApp los datos de un pago a organizador. El
+// organizador no tiene WhatsApp guardado en su cuenta, así que se abre
+// el selector genérico de WhatsApp (wa.me/?text=) y quien comparte elige
+// el contacto; la captura en sí se ve en el panel, no viaja en el link.
+function shareOrgPayoutReceipt(payoutId, who) {
+  const list = who === 'owner' ? ownerOrgPayoutReqs : orgPayouts;
+  const p = (list || []).find(x => Number(x.id) === Number(payoutId));
+  if (!p) { alert('No se encontró el pago.'); return; }
+  const fecha = String(p.paidAt || p.createdAt || '').slice(0, 10);
+  const text = who === 'owner'
+    ? 'Hola, OnlyClick te pagó ' + fmtMxn(p.amountMxn) + ' por ' + Number(p.registrationsCount || 0) + ' inscripción(es) de "' + (p.raceName || '') + '" el ' + fecha + '. El comprobante está en tu panel de OnlyClick.'
+    : 'OnlyClick me pagó ' + fmtMxn(p.amountMxn) + ' por ' + Number(p.registrationsCount || 0) + ' inscripción(es) de "' + (p.raceName || '') + '" el ' + fecha + '. El comprobante está en mi panel de OnlyClick.';
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 async function handleSharedCart(ids) {
   showView('home');
@@ -1269,7 +1306,7 @@ async function loadOrganizer(onlyRender) {
   </div>
   <div class="sec-card">
     <h3 class="sec-title">Mis pagos</h3>
-    ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
+    ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>${p.receiptPath ? `<div class="sec-subcard"><img src="${payoutReceiptUrl(p.id)}" alt="Comprobante de pago" style="width:100%;max-width:320px;border-radius:8px"> <a href="${payoutReceiptUrl(p.id)}" target="_blank" rel="noopener">Ver comprobante</a> <button type="button" onclick="shareOrgPayoutReceipt(${Number(p.id)}, 'organizer')">Compartir por WhatsApp</button></div>` : ''}`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
   </div>` : ''}`;
 }
 // Pestañas del panel del organizador: el cambio de pestaña re-renderiza
@@ -2760,6 +2797,7 @@ function planPaymentsHtml(planPayments) {
 function organizersHtml(organizers, orgPayouts) {
   const orgs = (organizers && organizers.organizers) || [];
   const reqs = (orgPayouts && orgPayouts.requests) || [];
+  ownerOrgPayoutReqs = reqs;
   const pending = reqs.filter(r => r.status === 'pending');
   return `<div class="panel-sec">Organizadores</div><div class="sec-card">
     <p class="muted">Aprueba a los organizadores nuevos para que puedan crear carreras con inscripciones. Solo tú ves esta lista.</p>
@@ -2772,6 +2810,11 @@ function organizersHtml(organizers, orgPayouts) {
       <p class="muted">Neto a pagar: ${fmtMxn(r.amountMxn)} · Comisión Clip (la pagaron los atletas): ${fmtMxn(r.clipFeeMxn)}</p>
       <p class="muted">CLABE para pagarle: ${r.payoutClabe ? `<strong>${esc(r.payoutClabe)}</strong> <button data-copyclabe="${esc(r.payoutClabe)}">Copiar CLABE</button>` : '<span class="error">El organizador aún no pone su CLABE.</span>'}</p>
       ${r.paidAt ? `<p class="muted">Pagado el ${String(r.paidAt).slice(0, 10)}</p>` : ''}
+      ${r.receiptPath ? `<p><img src="${payoutReceiptUrl(r.id)}" alt="Comprobante de pago" style="width:100%;max-width:320px;border-radius:8px"> <a href="${payoutReceiptUrl(r.id)}" target="_blank" rel="noopener">Ver comprobante</a></p>
+      <div class="sec-actions"><button type="button" onclick="shareOrgPayoutReceipt(${Number(r.id)}, 'owner')">Compartir por WhatsApp</button></div>` : ''}
+      ${!r.receiptPath ? `<div class="sec-actions"><button type="button" onclick="document.getElementById('orgReceiptFile-${Number(r.id)}').click()">Adjuntar comprobante</button></div>
+      <input type="file" id="orgReceiptFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadOrgPayoutReceipt(${Number(r.id)}, this)">
+      <p class="muted" id="orgReceiptStatus-${Number(r.id)}"></p>` : ''}
       ${r.status === 'pending' ? `<button data-org-pay="${Number(r.id)}" class="primary sec-btn-gold">Marcar como pagado</button>` : ''}
     </div>`).join('') : '<p class="muted">No hay solicitudes de pago de organizadores.</p>'}
     </div>`;
