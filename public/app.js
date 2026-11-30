@@ -1223,11 +1223,31 @@ async function loadOrganizer() {
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
         <button type="button" onclick="shareRace(${Number(r.id)})">Compartir link</button>
+        <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Editar</button>
         <button type="button" onclick="document.getElementById('rcCoverFile-${Number(r.id)}').click()">Cambiar portada</button>
         ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
       </div>
       <input type="file" id="rcCoverFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadRaceCoverFile(${Number(r.id)}, this)">
       <p class="muted" id="rcCoverStatus-${Number(r.id)}"></p>
+      <div id="raceEdit-${Number(r.id)}" class="hidden" style="margin-top:8px">
+        <label class="muted">Descripción</label>
+        <textarea id="reDesc-${Number(r.id)}" rows="2">${esc(r.description || '')}</textarea>
+        <label class="muted">Fecha límite de inscripción (opcional)</label>
+        <input id="reDeadline-${Number(r.id)}" type="date" value="${esc(r.registrationDeadline || '')}">
+        <label class="muted">Cupo máximo (vacío = sin límite)</label>
+        <input id="reMax-${Number(r.id)}" type="number" min="1" max="100000" value="${r.maxRunners != null ? Number(r.maxRunners) : ''}">
+        <label class="muted">Inscripciones</label>
+        <select id="reStatus-${Number(r.id)}">
+          <option value="open"${r.status === 'open' ? ' selected' : ''}>Inscripciones abiertas</option>
+          <option value="closed"${r.status !== 'open' ? ' selected' : ''}>Cerrada</option>
+        </select>
+        <p class="muted">El nombre, la fecha, el lugar, las distancias y los precios no se pueden cambiar una vez creada la carrera.</p>
+        <div class="sec-actions">
+          <button type="button" class="primary" onclick="saveRaceEdit(${Number(r.id)})">Guardar cambios</button>
+          <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Cancelar</button>
+        </div>
+        <p class="muted" id="reStatusMsg-${Number(r.id)}"></p>
+      </div>
       <div id="raceRegs-${Number(r.id)}"></div>
     </div>`).join('') : '<p class="muted">Todavía no tienes carreras. Crea la primera arriba.</p>'}
   </div>
@@ -1243,6 +1263,29 @@ async function saveOrgClabe() {
     const r = await api('/api/set-payout-clabe', { method: 'POST', body: JSON.stringify({ clabe: v }) });
     if (me) me.payoutClabe = r.payoutClabe || '';
     if (st) st.textContent = 'CLABE guardada.';
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+// Editar una carrera (panel del organizador): solo descripción, fecha
+// límite, cupo y estado. El nombre, la fecha, el lugar, las distancias y
+// los precios no se pueden cambiar una vez creada la carrera (el backend
+// /api/race-update tampoco los acepta).
+function toggleRaceEdit(raceId) {
+  const box = $('#raceEdit-' + raceId);
+  if (box) box.classList.toggle('hidden');
+}
+async function saveRaceEdit(raceId) {
+  const st = $('#reStatusMsg-' + raceId);
+  const body = {
+    raceId,
+    description: ($('#reDesc-' + raceId).value || '').trim(),
+    registrationDeadline: $('#reDeadline-' + raceId).value || '',
+    maxRunners: $('#reMax-' + raceId).value ? Number($('#reMax-' + raceId).value) : null,
+    status: $('#reStatus-' + raceId).value,
+  };
+  try {
+    await api('/api/race-update', { method: 'POST', body: JSON.stringify(body) });
+    loadOrganizer();
+    showToast('Cambios guardados.');
   } catch (e) { if (st) st.textContent = e.message; }
 }
 async function submitRaceCreate(e) {
