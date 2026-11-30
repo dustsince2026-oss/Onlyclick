@@ -44,7 +44,7 @@ const ROUTES = {
   'plan-payment-create': 'plan-payment-create', 'plan-payment-status': 'plan-payment-status',
   'plan-payment-mark-paid': 'plan-payment-mark-paid', 'plan-payments': 'plan-payments',
   // Inscripciones a carreras (v1, 2026-11-29)
-  'approve-organizer': 'approve-organizer', 'list-organizers': 'list-organizers',
+  'approve-organizer': 'approve-organizer', 'set-organizer-whatsapp': 'set-organizer-whatsapp', 'list-organizers': 'list-organizers',
   'race-create': 'race-create', 'race-update': 'race-update', 'races': 'races', 'race-get': 'race-get',
   'race-cover-upload': 'race-cover-upload',
   'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'my-registrations': 'my-registrations',
