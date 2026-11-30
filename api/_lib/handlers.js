@@ -1673,6 +1673,35 @@ async function coverFile(store, user, eventId) {
   return { status: 200, file: { bytes: cover.bytes, mimeType: cover.mimeType, filename: `onlyclick-portada-${eventId}.jpg`, inline: true, cacheable: true } };
 }
 
+// Sube la portada de una carrera de inscripción (v1.1, 2026-11-29): mismo
+// patrón que uploadCover — base64 JPEG, máximo 10 MB, solo el
+// organizador dueño de la carrera. Si ya había portada, la reemplaza
+// y borra el archivo anterior.
+async function uploadRaceCover(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
+  const dataBase64 = String(body.dataBase64 || '');
+  if (!dataBase64) throw err(400, 'No llegó ninguna foto.');
+  const fileBuffer = Buffer.from(dataBase64, 'base64');
+  if (fileBuffer.length === 0 || fileBuffer.length > 10 * 1024 * 1024) throw err(400, 'La foto está vacía o pesa más de 10 MB.');
+  const mimeType = String(body.mimeType || 'image/jpeg');
+  if (!mimeType.startsWith('image/')) throw err(400, 'El archivo no es una imagen.');
+  await store.setRaceCover(race.id, { fileBuffer, mimeType });
+  return { status: 200, data: { ok: true } };
+}
+
+// Devuelve los bytes de la portada de una carrera (visible para todos:
+// la página pública y la tarjeta la muestran sin sesión).
+async function raceCoverFile(store, user, raceId) {
+  const race = await store.getRace(Number(raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  const cover = await store.getRaceCover(race.id);
+  if (!cover) throw err(404, 'Esta carrera no tiene portada.');
+  return { status: 200, file: { bytes: cover.bytes, mimeType: cover.mimeType, filename: `onlyclick-portada-carrera-${race.id}.jpg`, inline: true, cacheable: true } };
+}
+
 // Borra un evento completo: sus fotos del bucket (libera espacio),
 // sus filas de fotos y descargas (cascada en la base) y el evento.
 // Solo el fotógrafo dueño del evento. No se puede deshacer.
@@ -4006,7 +4035,7 @@ function publicRegistration(r) {
   return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt } : null;
 }
 function publicRaceRow(race, confirmedCount) {
-  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: race.distances || [], shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: race.distances || [], shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
@@ -4442,6 +4471,8 @@ async function dispatch(route, req) {
     case 'list-organizers': return listOrganizers(store, user);
     case 'race-create': return createRace(store, user, b);
     case 'race-update': return updateRace(store, user, b);
+    case 'race-cover-upload': return uploadRaceCover(store, user, b);
+    case 'race-cover-file': return raceCoverFile(store, user, req.query.raceId);
     case 'races': return listRaces(store, user);
     case 'race-get': return getRace(store, user, req.query);
     case 'registration-checkout-create': return createRegistrationCheckout(store, user, b);

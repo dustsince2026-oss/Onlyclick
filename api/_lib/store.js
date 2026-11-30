@@ -143,6 +143,8 @@ const fileStore = {
   async deleteEvent(id) { const db = loadDb(); const ev = db.events.find(x => x.id === Number(id)); db.eventPhotographers = (db.eventPhotographers || []).filter(x => x.eventId !== Number(id)); db.photoAlerts = (db.photoAlerts || []).filter(x => x.eventId !== Number(id)); const gone = db.photos.filter(p => p.eventId === Number(id)); for (const p of gone) { if (p.filePath) { try { fs.unlinkSync(p.filePath); } catch (_) {} } if (p.thumbPath) { try { fs.unlinkSync(p.thumbPath); } catch (_) {} } } if (ev && ev.coverPath) { try { fs.unlinkSync(ev.coverPath); } catch (_) {} } db.faceIndex = (db.faceIndex || []).filter(x => x.eventId !== Number(id)); db.events = db.events.filter(e => e.id !== Number(id)); db.photos = db.photos.filter(p => p.eventId !== Number(id)); saveDb(db); return { photos: gone.length }; },
   async setEventCover(id, f) { const db = loadDb(); const ev = db.events.find(x => x.id === Number(id)); if (!ev) return null; fs.mkdirSync(UPLOAD_DIR, { recursive: true }); if (ev.coverPath) { try { fs.unlinkSync(ev.coverPath); } catch (_) {} } const ext = f.mimeType === 'image/png' ? 'png' : 'jpg'; const coverPath = path.join(UPLOAD_DIR, `cover-${id}-${Date.now()}.${ext}`); fs.writeFileSync(coverPath, f.fileBuffer); ev.coverPath = coverPath; saveDb(db); return coverPath; },
   async getEventCover(id) { const ev = await this.getEvent(id); if (!ev || !ev.coverPath) return null; try { return { bytes: fs.readFileSync(ev.coverPath), mimeType: String(ev.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
+  async setRaceCover(id, f) { const db = loadDb(); const r = (db.races || []).find(x => x.id === Number(id)); if (!r) return null; fs.mkdirSync(UPLOAD_DIR, { recursive: true }); if (r.coverPath) { try { fs.unlinkSync(r.coverPath); } catch (_) {} } const ext = f.mimeType === 'image/png' ? 'png' : 'jpg'; const coverPath = path.join(UPLOAD_DIR, `race-cover-${id}-${Date.now()}.${ext}`); fs.writeFileSync(coverPath, f.fileBuffer); r.coverPath = coverPath; saveDb(db); return coverPath; },
+  async getRaceCover(id) { const r = await this.getRace(id); if (!r || !r.coverPath) return null; try { return { bytes: fs.readFileSync(r.coverPath), mimeType: String(r.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
   async listPhotos(eventId) { return loadDb().photos.filter(p => p.eventId === Number(eventId)); },
   // Lote (panel rápido 2026-11-19): las fotos de varios eventos (o de
   // varias fotos por id) en una sola pasada, en vez de una consulta por
@@ -478,7 +480,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.races) db.races = [];
     if (!db.seq.race) db.seq.race = 1;
-    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), createdAt: new Date().toISOString() };
     db.races.push(row); saveDb(db); return row;
   },
   async getRace(id) { return (loadDb().races || []).find(x => x.id === Number(id)) || null; },
@@ -563,7 +565,7 @@ function supabase() {
 }
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
-function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', createdAt: r.created_at } : null; }
+function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
@@ -904,6 +906,23 @@ const supabaseStore = {
     const { data, error } = await supabase().storage.from('photos').download(ev.coverPath);
     if (error || !data) return null;
     return { bytes: Buffer.from(await data.arrayBuffer()), mimeType: String(ev.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' };
+  },
+  async setRaceCover(id, f) {
+    const race = await this.getRace(id);
+    const ext = f.mimeType === 'image/png' ? 'png' : 'jpg';
+    const coverPath = `race-covers/${id}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    const { error: upErr } = await supabase().storage.from('photos').upload(coverPath, f.fileBuffer, { contentType: f.mimeType, upsert: true });
+    if (upErr) throw new Error('No se pudo subir la portada: ' + upErr.message);
+    if (race && race.coverPath) { try { await supabase().storage.from('photos').remove([race.coverPath]); } catch (_) {} }
+    await supabase().from('races').update({ cover_path: coverPath }).eq('id', id);
+    return coverPath;
+  },
+  async getRaceCover(id) {
+    const race = await this.getRace(id);
+    if (!race || !race.coverPath) return null;
+    const { data, error } = await supabase().storage.from('photos').download(race.coverPath);
+    if (error || !data) return null;
+    return { bytes: Buffer.from(await data.arrayBuffer()), mimeType: String(race.coverPath).endsWith('.png') ? 'image/png' : 'image/jpeg' };
   },
   async deleteEvent(id) {
     const ev = await this.getEvent(id);
@@ -1468,6 +1487,7 @@ const supabaseStore = {
     if (patch.startBib !== undefined) p.start_bib = patch.startBib;
     if (patch.registrationDeadline !== undefined) p.registration_deadline = patch.registrationDeadline;
     if (patch.status !== undefined) p.status = patch.status;
+    if (patch.coverPath !== undefined) p.cover_path = patch.coverPath;
     const { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRace(data);
