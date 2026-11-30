@@ -906,13 +906,10 @@ async function handlePayReturn() {
     showView('race');
     await loadRace(raceId);
     if (paid === '1') {
-      try {
-        const s = await api('/api/registration-checkout-status', { method: 'POST', body: JSON.stringify({ raceId }) });
-        if (s.paid) alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.');
-        else if (s.status === 'cancelled' || s.status === 'expired') alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
-        else alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.');
-      } catch (_) { alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.'); }
-      await loadRace(raceId);
+      // El pago puede tardar minutos en reportarlo Clip: se revisa solo
+      // cada minuto (máx. ~10 min) en vez de avisar una sola vez.
+      setRegPollStatus('Tu pago está en proceso, revisando…');
+      await pollRegistrationStatus(raceId, REG_POLL_MAX_ATTEMPTS);
     } else if (pay === 'pending') {
       alert('Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, tu dorsal aparecerá en la página de la carrera.');
     } else if (pay === 'failed') alert('El pago no se completó (cancelado o vencido). No se realizó el cobro. Puedes intentarlo de nuevo.');
@@ -1021,7 +1018,7 @@ async function loadRace(raceId) {
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
   if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p></div>`;
-  else if (my && my.status === 'pending') myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p></div>`;
+  else if (my && my.status === 'pending') myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
   let formHtml = '';
   if (!r.open) {
     formHtml = '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
@@ -1092,13 +1089,70 @@ async function submitRegistration(e) {
     if (btn) btn.disabled = false;
   }
 }
+// Reintento automático de confirmación de pago de inscripción (2026-11-29):
+// Clip tarda minutos en reportar el pago; si se pregunta demasiado pronto
+// dice pendiente aunque el atleta ya pagó. La app revisa sola cada 60 s,
+// máximo 10 intentos (~10 min), y avisa cuando se confirma. Un solo
+// temporizador a nivel de módulo: se limpia antes de arrancar uno nuevo y
+// cuando se confirma, se cancela o se vence.
+const REG_POLL_INTERVAL_MS = 60000;
+const REG_POLL_MAX_ATTEMPTS = 10;
+let regPollTimer = null;
+function stopRegPoll() { if (regPollTimer != null) { clearTimeout(regPollTimer); regPollTimer = null; } }
+function regPollStatusEl() {
+  // Línea de estado visible en la página de la carrera (tarjeta de
+  // inscripción pendiente) o en el formulario; null si no está visible.
+  return document.querySelector('#raceBox .reg-poll-status') || document.querySelector('#regStatus');
+}
+function setRegPollStatus(text) { const el = regPollStatusEl(); if (el) el.textContent = text; }
+function startRegPoll(raceId) {
+  // La revisión inmediata ya se hizo antes de llamar aquí; el primer
+  // reintento va dentro de 60 s.
+  stopRegPoll();
+  regPollTimer = setTimeout(() => { pollRegistrationStatus(raceId, REG_POLL_MAX_ATTEMPTS); }, REG_POLL_INTERVAL_MS);
+}
+async function pollRegistrationStatus(raceId, attemptsLeft) {
+  stopRegPoll();
+  let s = null;
+  try {
+    s = await api('/api/registration-checkout-status', { method: 'POST', body: JSON.stringify({ raceId }) });
+  } catch (_) { s = null; }
+  if (s && s.paid) {
+    stopRegPoll();
+    alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.');
+    await loadRace(raceId);
+    return;
+  }
+  if (s && (s.status === 'cancelled' || s.status === 'expired')) {
+    stopRegPoll();
+    alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
+    await loadRace(raceId);
+    return;
+  }
+  if (attemptsLeft > 1) {
+    setRegPollStatus('Tu pago está en proceso, revisando…');
+    regPollTimer = setTimeout(() => { pollRegistrationStatus(raceId, attemptsLeft - 1); }, REG_POLL_INTERVAL_MS);
+  } else {
+    stopRegPoll();
+    await loadRace(raceId);
+    setRegPollStatus('Sigue sin confirmarse, vuelve a intentarlo más tarde.');
+  }
+}
 async function verifyMyRegistration(raceId) {
   try {
     const s = await api('/api/registration-checkout-status', { method: 'POST', body: JSON.stringify({ raceId }) });
-    if (s.paid) { alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.'); }
-    else if (s.status === 'cancelled' || s.status === 'expired') alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
-    else alert('Tu pago todavía no está confirmado. Si ya pagaste, espera unos minutos y vuelve a intentarlo.');
-    await loadRace(raceId);
+    if (s.paid) {
+      stopRegPoll();
+      alert('¡Inscripción confirmada! Tu dorsal es el ' + s.bib + '.');
+      await loadRace(raceId);
+    } else if (s.status === 'cancelled' || s.status === 'expired') {
+      stopRegPoll();
+      alert('El pago no se completó (cancelado o vencido). Puedes intentarlo de nuevo.');
+      await loadRace(raceId);
+    } else {
+      setRegPollStatus('Tu pago está en proceso, revisando…');
+      startRegPoll(raceId);
+    }
   } catch (e) { alert(e.message); }
 }
 
