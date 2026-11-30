@@ -284,6 +284,41 @@ const fileStore = {
     db.announcements.push(row); saveDb(db); return row;
   },
   async listAnnouncements() { return (loadDb().announcements || []).slice().sort((a, b) => b.id - a.id); },
+  // ---- Suscripciones push web (2026-11-30) ----
+  // Una fila por endpoint de navegador: el mismo teléfono puede tener
+  // varias (Chrome + app instalada). Idempotente por endpoint: si el
+  // endpoint ya existe, se actualiza (llaves nuevas / otro usuario) y
+  // no se duplica. La fila solo guarda el endpoint y las llaves del
+  // navegador, nada personal.
+  async savePushSubscription(userId, sub) {
+    const db = loadDb();
+    if (!db.pushSubscriptions) db.pushSubscriptions = [];
+    if (!db.seq.pushSubscription) db.seq.pushSubscription = 1;
+    const endpoint = String(sub.endpoint || '');
+    let row = db.pushSubscriptions.find(x => x.endpoint === endpoint);
+    if (row) { row.userId = Number(userId); row.p256dh = String(sub.p256dh || ''); row.auth = String(sub.auth || ''); saveDb(db); return row; }
+    row = { id: nextId(db, 'pushSubscription'), userId: Number(userId), endpoint, p256dh: String(sub.p256dh || ''), auth: String(sub.auth || ''), createdAt: new Date().toISOString() };
+    db.pushSubscriptions.push(row); saveDb(db); return row;
+  },
+  async listPushSubscriptions(userId) { return (loadDb().pushSubscriptions || []).filter(x => Number(x.userId) === Number(userId)); },
+  async deletePushSubscription(userId, endpoint) {
+    const db = loadDb();
+    const before = (db.pushSubscriptions || []).length;
+    db.pushSubscriptions = (db.pushSubscriptions || []).filter(x => !(Number(x.userId) === Number(userId) && x.endpoint === String(endpoint)));
+    const n = before - db.pushSubscriptions.length;
+    if (n) saveDb(db);
+    return n;
+  },
+  // Limpieza de suscripciones muertas: el push server responde 410/404
+  // cuando el navegador ya no existe (app desinstalada, permiso quitado).
+  async deletePushSubscriptionByEndpoint(endpoint) {
+    const db = loadDb();
+    const before = (db.pushSubscriptions || []).length;
+    db.pushSubscriptions = (db.pushSubscriptions || []).filter(x => x.endpoint !== String(endpoint));
+    const n = before - db.pushSubscriptions.length;
+    if (n) saveDb(db);
+    return n;
+  },
   // ---- Códigos de descuento (2026-11-18) ----
   // Un código = un evento + un % + maxUses usos. maxUses=1 es el código
   // de un solo uso de antes; maxUses=N (hasta 1000) es el código
@@ -586,6 +621,8 @@ function mapPayout(r) { return r ? { id: r.id, photographerId: r.photographer_id
 function mapView(r) { return r ? { id: r.id, kind: r.kind, photoId: r.photo_id, eventId: r.event_id, bib: r.bib || '', viewerKey: r.viewer_key, createdAt: r.created_at } : null; }
 function mapApplication(r) { return r ? { id: r.id, name: r.name, city: r.city, phone: r.phone, events: r.events, camera: r.camera || '', sampleLink: r.sample_link, specialty: r.specialty || '', dorsalExp: r.dorsal_exp || '', availability: r.availability || '', clabe: r.clabe || '', message: r.message || '', status: r.status, inviteToken: r.invite_token || null, inviteExpiresAt: r.invite_expires_at || null, photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, createdAt: r.created_at } : null; }
 function mapAnnouncement(r) { return r ? { id: r.id, title: r.title, body: r.body, audience: r.audience || 'photographers', userId: r.user_id != null ? Number(r.user_id) : null, createdBy: r.created_by != null ? Number(r.created_by) : null, createdAt: r.created_at } : null; }
+// Suscripción push web (tabla push_subscriptions): snake_case → camelCase.
+function mapPushSubscription(r) { return r ? { id: r.id, userId: r.user_id != null ? Number(r.user_id) : null, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth, createdAt: r.created_at } : null; }
 // Código de descuento: un evento, un % y maxUses usos (1 = un solo uso,
 // como antes). uses cuenta los pagos confirmados. Si la tabla aún no
 // existe en vivo (falta correr el SQL), las lecturas devuelven vacío/null.
@@ -1190,6 +1227,40 @@ const supabaseStore = {
       if (error) return [];
       return (data || []).map(mapAnnouncement);
     } catch (_) { return []; }
+  },
+  // ---- Suscripciones push web (2026-11-30) ----
+  // Idempotente por endpoint (unique en la tabla): si ya existe se
+  // actualiza. Lectura tolerante (tabla sin crear → vacío, como
+  // listAnnouncements); escrituras sí fallan y avisan.
+  async savePushSubscription(userId, sub) {
+    const endpoint = String(sub.endpoint || '');
+    const row = { user_id: Number(userId), p256dh: String(sub.p256dh || ''), auth: String(sub.auth || '') };
+    const found = await supabase().from('push_subscriptions').select('id').eq('endpoint', endpoint).maybeSingle();
+    if (found.data) {
+      const { data, error } = await supabase().from('push_subscriptions').update(row).eq('endpoint', endpoint).select().single();
+      if (error) throw new Error(error.message);
+      return mapPushSubscription(data);
+    }
+    const { data, error } = await supabase().from('push_subscriptions').insert({ ...row, endpoint }).select().single();
+    if (error) throw new Error(error.message);
+    return mapPushSubscription(data);
+  },
+  async listPushSubscriptions(userId) {
+    try {
+      const { data, error } = await supabase().from('push_subscriptions').select().eq('user_id', Number(userId)).order('id');
+      if (error) return [];
+      return (data || []).map(mapPushSubscription);
+    } catch (_) { return []; }
+  },
+  async deletePushSubscription(userId, endpoint) {
+    const { error } = await supabase().from('push_subscriptions').delete().eq('user_id', Number(userId)).eq('endpoint', String(endpoint));
+    if (error) throw new Error(error.message);
+    return 1;
+  },
+  async deletePushSubscriptionByEndpoint(endpoint) {
+    const { error } = await supabase().from('push_subscriptions').delete().eq('endpoint', String(endpoint));
+    if (error) throw new Error(error.message);
+    return 1;
   },
   // ---- Códigos de descuento (2026-11-18) ----
   // Lecturas tolerantes (tabla sin crear → vacío/null, como

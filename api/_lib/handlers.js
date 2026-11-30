@@ -11,6 +11,9 @@ const { sendResetEmail, sendSaleEmail, sendEmail } = require('./mailer');
 // Clip se usa por objeto de módulo (clip.getCheckout) y no desestructurado,
 // para que los tests puedan cambiar el simulado a mitad de la corrida.
 const clip = require('./clip');
+// Push web igual: por objeto de módulo (push.sendPushToUser), para que
+// los tests puedan simular el envío sin tocar handlers.js.
+const push = require('./push');
 // Rekognition igual: por objeto de módulo (rekognition.searchFacesByImage),
 // para que los tests puedan cambiar el simulado sin tocar handlers.js.
 const rekognition = require('./rekognition');
@@ -2588,6 +2591,10 @@ async function notifyBuyer(store, newlyPaid) {
 // dispara: si crear el aviso falla o tarda, se registra y se sigue. El
 // dueño se resuelve por isOwner (no por id fijo); si no se encuentra,
 // se usa el id 1.
+// Push (2026-11-30): DESPUÉS de crear el aviso, se manda el mismo
+// título/cuerpo como push al teléfono del dueño (fire-and-forget: no
+// se espera y no puede romper el aviso). El ownerId se resuelve una
+// sola vez y se reusa para ambos.
 async function notifyOwner(store, title, body) {
   try {
     const owner = (await store.listPhotographers()).find(u => u.isOwner) || null;
@@ -2596,7 +2603,29 @@ async function notifyOwner(store, title, body) {
       store.createAnnouncement({ title, body, userId: ownerId, createdBy: null }),
       new Promise(r => setTimeout(r, 4000)),
     ]);
+    push.sendPushToUser(store, ownerId, { title, body, url: '/' }).catch(() => {});
   } catch (e) { console.error('[aviso-dueño] ' + (e.message || e)); }
+}
+
+// Aviso al DUEÑO cuando se confirma una venta (2026-11-30): un solo
+// resumen por pago (total + quién vendió + cuántas fotos). El dueño
+// antes no recibía NADA de las ventas (el correo solo iba al fotógrafo
+// que vendió). Va por notifyOwner: campanita + push. Nunca rompe el
+// pago: el llamado va dentro de try/catch en refreshPaymentsByClipId.
+async function notifyOwnerSale(store, newlyPaid) {
+  const total = newlyPaid.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const sellers = new Map();
+  for (const p of newlyPaid) {
+    const photo = await store.getPhoto(p.photoId);
+    const ev = photo ? await store.getEvent(photo.eventId || p.eventId) : await store.getEvent(p.eventId);
+    const ownerId = photoOwnerId(photo, ev);
+    if (ownerId == null || sellers.has(ownerId)) continue;
+    const ph = await store.findUserById(ownerId);
+    sellers.set(ownerId, displayNameFor(ph) || 'Fotógrafo');
+  }
+  const names = [...sellers.values()].join(', ') || 'un fotógrafo';
+  const n = newlyPaid.length;
+  await notifyOwner(store, 'Venta nueva: $' + total.toFixed(2) + ' MXN', names + ' vendió ' + (n === 1 ? '1 foto' : n + ' fotos') + ' por $' + total.toFixed(2) + ' MXN.');
 }
 
 async function refreshPaymentsByClipId(store, clipId) {
@@ -2614,6 +2643,9 @@ async function refreshPaymentsByClipId(store, clipId) {
       // Avisos (nunca rompen el pago): al fotógrafo por correo y al
       // comprador a su campanita. Máximo 4 s entre los dos.
       try { await Promise.race([Promise.allSettled([notifySale(store, newlyPaid), notifyBuyer(store, newlyPaid)]), new Promise(r => setTimeout(r, 4000))]); } catch (_) { /* el aviso nunca rompe el pago */ }
+      // Aviso al DUEÑO de la venta (2026-11-30): UN solo resumen por
+      // pago confirmado. Nunca rompe el pago.
+      try { await notifyOwnerSale(store, newlyPaid); } catch (_) {}
       // Recompensas de fotógrafos (2026-11-20): cada venta confirmada
       // puede completar un hito (50 fotos) del que vendió, o la
       // primera venta de un fotógrafo referido (que da la estrella a
@@ -3608,6 +3640,47 @@ async function markAnnouncementsRead(store, user) {
   return { status: 200, data: { ok: true } };
 }
 
+// ---- Notificaciones push web (2026-11-30) ----
+// El navegador se suscribe solo cuando el usuario lo pide (el botón
+// del panel del dueño); el permiso NUNCA se pide automático al cargar.
+// La suscripción se guarda por endpoint (idempotente: volver a
+// suscribir el mismo teléfono no duplica la fila).
+function validPushSubscription(b) {
+  const sub = (b && b.subscription) || b || {};
+  const keys = sub.keys || {};
+  const endpoint = String(sub.endpoint || '').trim();
+  const p256dh = String(keys.p256dh || sub.p256dh || '').trim();
+  const auth = String(keys.auth || sub.auth || '').trim();
+  if (!endpoint || !p256dh || !auth) throw err(400, 'Falta la suscripción push (endpoint, p256dh y auth).');
+  if (!/^https:\/\//.test(endpoint)) throw err(400, 'Endpoint push inválido.');
+  return { endpoint, p256dh, auth };
+}
+async function pushSubscribe(store, user, body) {
+  requireUser(user);
+  const sub = validPushSubscription(body);
+  const row = await store.savePushSubscription(user.id, sub);
+  return { status: 200, data: { ok: true, subscriptionId: row.id } };
+}
+async function pushUnsubscribe(store, user, body) {
+  requireUser(user);
+  const endpoint = String((body || {}).endpoint || '').trim();
+  if (!endpoint) throw err(400, 'Falta el endpoint push.');
+  await store.deletePushSubscription(user.id, endpoint);
+  return { status: 200, data: { ok: true } };
+}
+// Prueba manual (solo dueño): manda un push a TODAS sus suscripciones.
+// Sirve para comprobar en su teléfono que las notificaciones llegan.
+async function pushTest(store, user) {
+  requireOwner(user);
+  const r = await push.sendPushToUser(store, user.id, { title: 'OnlyClick: prueba de notificación', body: 'Si ves esto en tu teléfono, las notificaciones push ya funcionan.', url: '/' });
+  return { status: 200, data: { ok: true, sent: r.sent, failed: r.failed, removed: r.removed, disabled: !!r.disabled } };
+}
+async function pushStatus(store, user) {
+  requireUser(user);
+  const subs = await store.listPushSubscriptions(user.id);
+  return { status: 200, data: { subscribed: (subs || []).length > 0, count: (subs || []).length } };
+}
+
 // POST /api/submit-application — cualquiera manda su solicitud desde
 // el inicio. Queda 'pending' hasta que Orlan la revise.
 async function submitApplication(store, body) {
@@ -4506,6 +4579,11 @@ async function dispatch(route, req) {
     case 'create-announcement': return createAnnouncement(store, user, b);
     case 'list-announcements': return listAnnouncements(store, user);
     case 'mark-announcements-read': return markAnnouncementsRead(store, user);
+    // Notificaciones push web (2026-11-30).
+    case 'push-subscribe': return pushSubscribe(store, user, b);
+    case 'push-unsubscribe': return pushUnsubscribe(store, user, b);
+    case 'push-test': return pushTest(store, user);
+    case 'push-status': return pushStatus(store, user);
     case 'submit-application': return submitApplication(store, b);
     case 'list-applications': return listApplications(store, user);
     case 'review-application': return reviewApplication(store, user, b);
