@@ -8,7 +8,7 @@
 // de un caché viejo. La cáscara se pide a la red primero y solo si no
 // hay conexión se usa la copia guardada, así cada despliegue llega
 // solo; los íconos sí se guardan directo porque no cambian.
-const CACHE = 'onlyclick-shell-v3';
+const CACHE = 'onlyclick-shell-v4';
 const SHELL_CACHE_FIRST = ['/manifest.json', '/icon-192.png', '/icon-512.png', '/favicon.png', '/apple-touch-icon.png'];
 const SHELL_NETWORK_FIRST = ['/', '/index.html', '/app.js'];
 
@@ -53,4 +53,37 @@ self.addEventListener('fetch', (event) => {
         .catch(() => caches.match(event.request))
     );
   }
+});
+
+// ---- Notificaciones push web (2026-11-30) ----
+// El servidor manda el push cifrado (VAPID); aquí solo se muestra.
+// El payload lleva { title, body, url }: al picar la notificación se
+// abre (o se enfoca) la app en esa URL, o en el inicio si no trae una.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) { data = {}; }
+  const title = data.title || 'OnlyClick';
+  const body = data.body || '';
+  const url = data.url || '/';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      badge: '/favicon.png',
+      data: { url },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) { c.navigate(url); return c.focus(); }
+      }
+      return self.clients.openWindow(url);
+    })
+  );
 });

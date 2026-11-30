@@ -11,6 +11,10 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
+// Llave pública VAPID para las notificaciones push (2026-11-30): es
+// pública por diseño (el navegador la usa para suscribirse). La
+// privada vive SOLO en Vercel como variable de entorno, nunca en el repo.
+const VAPID_PUBLIC_KEY = 'BNEil5aJiQ15Xl4PJhOIuMo66K25PWPL236vONJMBjTpo4Ns_F4AhID3h2-zhD4pDagvabM3V3F9TwJRUTgiymc';
 let token = localStorage.getItem('onlyclick_token') || '';
 // Las etiquetas <img> NO mandan el header Authorization: el token de
 // sesión va en la URL para que el dueño sí vea las fotos y portadas de
@@ -568,6 +572,7 @@ async function refreshAuth() {
       updateNotificationsNav();
       refreshNotifBadge();
       checkRewardsOnce();
+      syncPushSubscription();
     } else {
       updateNotificationsNav();
       updateNotifBadge(0);
@@ -3179,6 +3184,12 @@ async function loadPhotographer() {
     ${(payoutHistory && payoutHistory.payouts && payoutHistory.payouts.length) ? `<div class="panel-sec">Historial de pagos enviados</div><div data-pg="history">` + payoutHistory.payouts.map(h => `<div class="sec-kv"><span>${esc(h.photographerName)}</span><span class="sec-val">${fmtMxn(h.amountMxn)} · ${String(h.paidAt || h.createdAt || '').slice(0, 10)}</span></div>`).join('') + `</div><div data-pg-controls="history"></div>` : ''}
     </div>
     ${solicitudesHtml}
+    <div class="panel-sec">Notificaciones en tu teléfono</div>
+    <div class="sec-card">
+    <p class="muted">Que te suene el teléfono cuando pase algo en la plataforma: fotógrafo nuevo, venta, pago de plan o solicitud de pago. Solo se activa en este teléfono; si lo activas en otro, también suena ahí.</p>
+    <div class="row"><button id="pushEnableBtn" class="primary sec-btn-gold">Activar notificaciones en este teléfono</button><button id="pushTestBtn" class="secondary">Mandar prueba</button></div>
+    <p id="pushStatus" class="muted"></p>
+    </div>
     <div class="panel-sec">Fotógrafos</div>
     <div class="sec-card">
     <p class="muted">Aprueba a los fotógrafos nuevos para que puedan crear eventos y vender. Solo tú ves esta lista.</p>
@@ -3387,6 +3398,13 @@ async function loadPhotographer() {
   if (paySaveBtn) paySaveBtn.onclick = async () => {
     try { const r = await api('/api/set-payout-clabe', { method: 'POST', body: JSON.stringify({ clabe: $('#payClabe').value }) }); me.payoutClabe = r.payoutClabe || ''; $('#payStatus').textContent = 'CLABE guardada.'; } catch (e) { $('#payStatus').textContent = e.message; }
   };
+  // Notificaciones push (solo el dueño, sección en Fotógrafos): el
+  // botón pide el permiso y suscribe este teléfono; el de prueba manda
+  // un push para comprobar que suena.
+  const pushBtn = $('#pushEnableBtn');
+  if (pushBtn) { pushBtn.onclick = togglePushNotifications; refreshPushButton(); }
+  const pushTestBtn = $('#pushTestBtn');
+  if (pushTestBtn) pushTestBtn.onclick = sendPushTest;
   // Dueño: copiar la CLABE del fotógrafo para pagarle.
   document.querySelectorAll('[data-copyclabe]').forEach(b => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copyclabe); b.textContent = 'Copiado ✓'; setTimeout(() => { b.textContent = 'Copiar CLABE'; }, 2000); }
@@ -3918,6 +3936,101 @@ function audienceLabel(aud) {
   if (aud === 'photographers') return 'Para fotógrafos';
   if (aud === 'all') return 'Para todos';
   return 'Para fotógrafos';
+}
+
+// ---- Notificaciones push web (2026-11-30, solo el dueño) ----
+// El permiso se pide SOLO al picar el botón del panel: los navegadores
+// castigan el auto-prompt al cargar. Si el navegador no soporta push,
+// el botón simplemente explica que no se puede en ese teléfono.
+// La suscripción de ESTE navegador se re-sincroniza con el servidor
+// en cada arranque con sesión de dueño (idempotente: el mismo endpoint
+// no se duplica en el servidor).
+function pushSupported() {
+  return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
+}
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function syncPushSubscription() {
+  try {
+    if (!me || !me.isOwner || !pushSupported()) return;
+    if (Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await api('/api/push-subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
+  } catch (_) { /* la suscripción es opcional: la app sigue igual */ }
+}
+// Estado del botón en el panel del dueño: activado (este teléfono ya
+// está suscrito), desactivado, o no soportado en este navegador.
+async function refreshPushButton() {
+  const btn = $('#pushEnableBtn'), st = $('#pushStatus'), testBtn = $('#pushTestBtn');
+  if (!btn) return;
+  if (!pushSupported()) {
+    btn.disabled = true;
+    btn.textContent = 'Este navegador no soporta notificaciones';
+    if (st) st.textContent = 'En este teléfono o navegador no se pueden activar. Prueba en Chrome de Android.';
+    if (testBtn) testBtn.disabled = true;
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      btn.textContent = 'Desactivar notificaciones en este teléfono';
+      btn.dataset.pushOn = '1';
+      if (st) st.textContent = 'Activadas en este teléfono: te suena cuando haya un fotógrafo nuevo, una venta o un pago pendiente.';
+      if (testBtn) testBtn.disabled = false;
+    } else {
+      btn.textContent = 'Activar notificaciones en este teléfono';
+      delete btn.dataset.pushOn;
+      if (st) st.textContent = Notification.permission === 'denied' ? 'Las bloqueaste en el navegador: actívalas en los ajustes del sitio para poder usarlas.' : 'Te va a pedir permiso el navegador; solo se activa en este teléfono.';
+      if (testBtn) testBtn.disabled = true;
+    }
+  } catch (_) {
+    if (st) st.textContent = 'No se pudo revisar el estado de las notificaciones.';
+  }
+}
+async function togglePushNotifications() {
+  const btn = $('#pushEnableBtn'), st = $('#pushStatus');
+  if (!btn || !pushSupported()) return;
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      // Desactivar: borra la suscripción del navegador y del servidor.
+      try { await api('/api/push-unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch (_) {}
+      await sub.unsubscribe();
+      if (st) st.textContent = 'Desactivadas en este teléfono.';
+    } else {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        if (st) st.textContent = 'Sin tu permiso no se pueden activar. Si las bloqueaste, actívalas en los ajustes del sitio.';
+        return;
+      }
+      const newSub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) });
+      await api('/api/push-subscribe', { method: 'POST', body: JSON.stringify({ subscription: newSub.toJSON() }) });
+      if (st) st.textContent = 'Activadas en este teléfono. Te va a sonar cuando pase algo en la plataforma.';
+    }
+  } catch (e) {
+    if (st) st.textContent = 'No se pudieron activar: ' + (e.message || 'error del navegador.');
+  } finally {
+    btn.disabled = false;
+    refreshPushButton();
+  }
+}
+async function sendPushTest() {
+  const st = $('#pushStatus');
+  try {
+    const r = await api('/api/push-test', { method: 'POST', body: JSON.stringify({}) });
+    if (st) st.textContent = r.disabled ? 'El servidor aún no tiene las llaves VAPID: falta ponerlas en Vercel.' : ('Prueba enviada a ' + (r.sent || 0) + ' suscripción(es). Si no te suena, revisa el permiso del navegador.');
+  } catch (e) { if (st) st.textContent = e.message; }
 }
 async function publishAnnouncement() {
   const st = $('#notifFormStatus');
