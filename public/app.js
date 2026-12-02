@@ -4029,7 +4029,14 @@ async function sendPushTest() {
   const st = $('#pushStatus');
   try {
     const r = await api('/api/push-test', { method: 'POST', body: JSON.stringify({}) });
-    if (st) st.textContent = r.disabled ? 'El servidor aún no tiene las llaves VAPID: falta ponerlas en Vercel.' : ('Prueba enviada a ' + (r.sent || 0) + ' suscripción(es). Si no te suena, revisa el permiso del navegador.');
+    if (st) {
+      if (r.disabled) { st.textContent = 'El servidor aún no tiene las llaves VAPID: falta ponerlas en Vercel.'; }
+      else {
+        let msg = 'Prueba enviada a ' + (r.sent || 0) + ' suscripción(es). Si no te suena, revisa el permiso del navegador.';
+        if ((r.failed || 0) > 0) msg += ' Fallidas: ' + r.failed + ' (Google no las aceptó' + ((r.removed || 0) > 0 ? '; se borraron ' + r.removed + ' suscripción(es) muerta(s)' : '') + '). Desactiva y vuelve a activar las notificaciones, luego prueba de nuevo.';
+        st.textContent = msg;
+      }
+    }
   } catch (e) { if (st) st.textContent = e.message; }
 }
 async function publishAnnouncement() {
