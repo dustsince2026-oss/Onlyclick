@@ -211,7 +211,26 @@ async function sendPushToSubscription(subscription, payload) {
   } catch (e) {
     return { ok: false, status: 0, gone: false, error: e.message || String(e) };
   }
-  if (res.ok || (res.status >= 200 && res.status < 300)) return { ok: true, status: res.status };
+  // FCM (endpoint legacy /fcm/send) contesta HTTP 200 aunque el mensaje
+  // NO se haya entregado: el éxito real va en el cuerpo JSON
+  // {success:1,failure:0} o {success:0,failure:1,results:[{error:'...'}]}.
+  // Sin leer el cuerpo, un rechazo se contaba como "enviado" (2026-12-01:
+  // el teléfono decía "enviada a 1 suscripción" y nunca sonaba, y la
+  // tablet tampoco, con 2 suscripciones frescas).
+  let bodyText = '';
+  try { bodyText = await res.text(); } catch (_) { bodyText = ''; }
+  if (res.ok || (res.status >= 200 && res.status < 300)) {
+    let fcm = null;
+    try { fcm = JSON.parse(bodyText); } catch (_) { fcm = null; }
+    if (fcm && typeof fcm.failure === 'number' && fcm.failure > 0) {
+      const errStr = (fcm.results && fcm.results[0] && fcm.results[0].error) || 'rechazado por FCM';
+      const gone = /InvalidRegistration|NotRegistered|MismatchSenderId/i.test(String(errStr));
+      console.error('[push] FCM rechazó el envío (' + res.status + '): ' + String(errStr).slice(0, 120) + ' — endpoint ' + String(endpoint).slice(0, 60));
+      return { ok: false, status: res.status, gone, error: String(errStr) };
+    }
+    return { ok: true, status: res.status };
+  }
+  console.error('[push] envío fallido (' + res.status + '): ' + String(bodyText).slice(0, 200) + ' — endpoint ' + String(endpoint).slice(0, 60));
   return { ok: false, status: res.status, gone: res.status === 410 || res.status === 404 };
 }
 
