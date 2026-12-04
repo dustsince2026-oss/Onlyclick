@@ -886,6 +886,12 @@ async function handleSharedCart(ids) {
 // (foto compartida). No se procesan si la URL viene de un regreso de
 // pago de Clip (eso lo maneja handlePayReturn).
 async function handleDeepLinks() {
+  // Rutas directas a los documentos legales (/privacidad y /terminos):
+  // el enlace de la política que pide Play Store debe mostrar el texto
+  // al abrirse, no el inicio. Se abre el modal del documento.
+  const legalPath = location.pathname.replace(/\/+$/, '') || '/';
+  if (legalPath === '/privacidad') { openLegalDoc('privacy'); return; }
+  if (legalPath === '/terminos') { openLegalDoc('terms'); return; }
   // Link de referido (?ref=...): se revisa primero, antes que el
   // carrito compartido o la foto.
   await checkReferral();
