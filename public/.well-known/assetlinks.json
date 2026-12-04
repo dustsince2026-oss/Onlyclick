@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "mx.com.onlyclick",
+      "sha256_cert_fingerprints": [
+        "24:85:3A:45:8B:C2:F6:B1:4D:5C:59:5F:64:D7:E0:D6:C5:84:CB:79:CC:46:E3:8E:20:EE:0D:76:6F:C7:07:00",
+        "41:8C:C0:DA:3A:76:7C:3C:EF:D2:8B:3C:96:16:91:D3:42:D2:B1:02:53:E8:B6:50:15:AB:53:F8:66:7B:63:4C"
+      ]
+    }
+  }
+]
