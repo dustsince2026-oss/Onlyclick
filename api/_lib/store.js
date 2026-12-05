@@ -45,6 +45,20 @@ const fileStore = {
   async setPayoutClabe(userId, clabe) { const db = loadDb(); const u = db.users.find(x => x.id === Number(userId)); if (!u) return null; u.payoutClabe = clabe; saveDb(db); return u; },
   // Todos los fotógrafos (dueño incluido) con sus datos de aprobación.
   async listPhotographers() { return loadDb().users.filter(u => u.role === 'photographer').sort((a, b) => a.id - b.id); },
+  // Conteo de cuentas por rol (panel del dueño, 2026-12-05): total +
+  // desglose. "otros" agrupa cualquier rol distinto de los tres
+  // conocidos, así el total siempre es la suma del desglose.
+  async countUsersByRole() {
+    const c = { total: 0, fotografos: 0, atletas: 0, organizadores: 0, otros: 0 };
+    for (const u of loadDb().users) {
+      c.total++;
+      if (u.role === 'photographer') c.fotografos++;
+      else if (u.role === 'athlete') c.atletas++;
+      else if (u.role === 'organizer') c.organizadores++;
+      else c.otros++;
+    }
+    return c;
+  },
   async updateUser(id, patch) { const db = loadDb(); const u = db.users.find(x => x.id === Number(id)); if (!u) return null; Object.assign(u, patch); saveDb(db); return u; },
   // ---- Recompensas (2026-11-20) ----
   async getUserByReferralCode(code) {
@@ -718,6 +732,18 @@ const supabaseStore = {
     return mapUser(data);
   },
   async listPhotographers() { const { data } = await supabase().from('users').select().eq('role', 'photographer').order('id'); return (data || []).map(mapUser); },
+  // Conteo exacto de cuentas por rol (panel del dueño, 2026-12-05):
+  // 4 conteos head en paralelo, sin traer filas. "otros" = total menos
+  // los tres roles conocidos, así el total siempre es la suma del
+  // desglose. Si un conteo falla, se avisa (el panel oculta la tarjeta
+  // en vez de mostrar un cero falso).
+  async countUsersByRole() {
+    const q = (role) => role ? supabase().from('users').select('id', { count: 'exact', head: true }).eq('role', role) : supabase().from('users').select('id', { count: 'exact', head: true });
+    const [totalRes, phRes, atRes, orgRes] = await Promise.all([q(null), q('photographer'), q('athlete'), q('organizer')]);
+    for (const r of [totalRes, phRes, atRes, orgRes]) if (r.error) throw new Error(r.error.message);
+    const total = totalRes.count || 0, fotografos = phRes.count || 0, atletas = atRes.count || 0, organizadores = orgRes.count || 0;
+    return { total, fotografos, atletas, organizadores, otros: Math.max(0, total - fotografos - atletas - organizadores) };
+  },
   async updateUser(id, patch) {
     const p = {};
     if (patch.approved !== undefined) p.approved = !!patch.approved;

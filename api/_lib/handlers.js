@@ -4470,6 +4470,15 @@ async function listOrganizers(store, user) {
   return { status: 200, data: { organizers: rows } };
 }
 
+// GET /api/count-users — solo el dueño: total de cuentas registradas
+// con desglose por rol, para el panel (Gestión). Conteos exactos del
+// store, no estimaciones ni IDs máximos.
+async function countUsers(store, user) {
+  requireOwner(user);
+  const counts = await store.countUsersByRole();
+  return { status: 200, data: counts };
+}
+
 // POST /api/approve-organizer { userId, approve } — solo el dueño.
 async function approveOrganizer(store, user, body) {
   requireOwner(user);
@@ -4607,6 +4616,7 @@ async function dispatch(route, req) {
     case 'approve-organizer': return approveOrganizer(store, user, b);
     case 'set-organizer-whatsapp': return setOrganizerWhatsapp(store, user, b);
     case 'list-organizers': return listOrganizers(store, user);
+    case 'count-users': return countUsers(store, user);
     case 'race-create': return createRace(store, user, b);
     case 'race-update': return updateRace(store, user, b);
     case 'race-cover-upload': return uploadRaceCover(store, user, b);
