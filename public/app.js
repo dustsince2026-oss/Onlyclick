@@ -2941,6 +2941,7 @@ async function loadPhotographer() {
     me.isOwner ? panelApi('/api/plan-payments', { planPayments: [] }, 'planPayments') : Promise.resolve({ planPayments: [] }),
     me.isOwner ? panelApi('/api/list-organizers', { organizers: [] }, 'organizers') : Promise.resolve({ organizers: [] }),
     me.isOwner ? panelApi('/api/organizer-payout-requests', { requests: [] }, 'orgPayouts') : Promise.resolve({ requests: [] }),
+    me.isOwner ? panelApi('/api/count-users', null, 'userCounts') : Promise.resolve(null),
   ]).catch(() => null);
   const panelFailedAny = Object.keys(panelFailed).length > 0;
   if (!panelResults) {
@@ -2949,7 +2950,7 @@ async function loadPhotographer() {
       '<p class="error">No se pudo cargar el panel. Revisa tu conexión.</p><button class="primary" onclick="loadPhotographer()">Reintentar</button>';
     return;
   }
-  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts] = panelResults;
+  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, userCounts] = panelResults;
   const events = eventsRes.events;
   // Cada fotógrafo ve solo SUS eventos en el panel; el dueño ve todos.
   const myEvents = me.isOwner ? events : events.filter(e => e.photographerId === me.id);
@@ -3169,6 +3170,10 @@ async function loadPhotographer() {
     </section>`}
     ${me.isOwner && payouts ? `<section data-tabpanel="fotografos">
     <h2 class="sec-title">Fotógrafos</h2>
+    ${userCounts ? `<div class="panel-sec">Cuentas registradas</div>
+    <div class="sec-card">
+    ${kv('Total de cuentas', userCounts.total, true)}${kv('Fotógrafos', userCounts.fotografos)}${kv('Atletas', userCounts.atletas)}${kv('Organizadores', userCounts.organizadores)}${userCounts.otros ? kv('Otros roles', userCounts.otros) : ''}
+    </div>` : ''}
     <div class="panel-sec">Mis ganancias</div>
     <div class="sec-card">
     ${earningsHtml}
