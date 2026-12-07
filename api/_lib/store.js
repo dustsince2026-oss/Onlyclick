@@ -165,6 +165,10 @@ const fileStore = {
   async setOrganizerPayoutReceipt(id, f) { const db = loadDb(); const p = (db.organizerPayouts || []).find(x => x.id === Number(id)); if (!p) return null; fs.mkdirSync(UPLOAD_DIR, { recursive: true }); if (p.receiptPath) { try { fs.unlinkSync(p.receiptPath); } catch (_) {} } const ext = f.mimeType === 'image/png' ? 'png' : 'jpg'; const receiptPath = path.join(UPLOAD_DIR, `payout-receipt-${id}-${Date.now()}.${ext}`); fs.writeFileSync(receiptPath, f.fileBuffer); p.receiptPath = receiptPath; saveDb(db); return receiptPath; },
   async getOrganizerPayoutReceipt(id) { const p = await this.getOrganizerPayout(id); if (!p || !p.receiptPath) return null; try { return { bytes: fs.readFileSync(p.receiptPath), mimeType: String(p.receiptPath).endsWith('.png') ? 'image/png' : 'image/jpeg' }; } catch (_) { return null; } },
   async listPhotos(eventId) { return loadDb().photos.filter(p => p.eventId === Number(eventId)); },
+  // Lista TODOS los ids de fotos de un evento (sin tope): el adaptador de
+  // Supabase pagina con .range() porque PostgREST limita a 1,000 filas y
+  // listPhotos() se queda en las primeras 1,000 (maratón >2,000 fotos).
+  async listAllPhotoIds(eventId) { return loadDb().photos.filter(p => p.eventId === Number(eventId)).map(p => p.id); },
   // Lote (panel rápido 2026-11-19): las fotos de varios eventos (o de
   // varias fotos por id) en una sola pasada, en vez de una consulta por
   // evento/foto.
@@ -207,6 +211,9 @@ const fileStore = {
   },
   // ---- Búsqueda por selfie instantánea (Fase 2, Rekognition) ----
   async listFaceIndex(eventId) { return (loadDb().faceIndex || []).filter(x => x.eventId === Number(eventId)).map(mapFaceIndex); },
+  // Índice de caras COMPLETO (sin tope): igual que listAllPhotoIds, el
+  // adaptador de Supabase pagina con .range().
+  async listAllFaceIndex(eventId) { return (loadDb().faceIndex || []).filter(x => x.eventId === Number(eventId)).map(mapFaceIndex); },
   async addFaceIndex(rows) {
     const db = loadDb(); db.faceIndex = db.faceIndex || []; if (!db.seq.face) db.seq.face = 1;
     const out = [];
@@ -1029,6 +1036,21 @@ const supabaseStore = {
     return { photos: photos.length };
   },
   async listPhotos(eventId) { const { data } = await supabase().from('photos').select().eq('event_id', eventId).order('id'); return (data || []).map(mapPhoto); },
+  // Lista TODOS los ids de fotos de un evento, paginando con .range():
+  // PostgREST limita a 1,000 filas por defecto y listPhotos() se queda
+  // en las primeras 1,000 (el maratón pasó de 2,000 fotos el 2026-12-07).
+  // El backfill de caras lo usa para recorrer el evento completo.
+  async listAllPhotoIds(eventId) {
+    const ids = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase().from('photos').select('id').eq('event_id', eventId).order('id').range(from, from + PAGE - 1);
+      if (error || !data || !data.length) break;
+      for (const row of data) ids.push(Number(row.id));
+      if (data.length < PAGE) break;
+    }
+    return ids;
+  },
   // Lote (panel rápido 2026-11-19): las fotos de varios eventos (o de
   // varias fotos por id) en una sola consulta .in(), en vez de una
   // consulta por evento/foto.
@@ -1126,6 +1148,22 @@ const supabaseStore = {
       if (error) return [];
       return (data || []).map(mapFaceIndex);
     } catch (_) { return []; }
+  },
+  // Índice de caras COMPLETO, paginado igual que listAllPhotoIds: con
+  // más de 1,000 caras el .select() sin .range() también se corta y el
+  // backfill re-indexaría fotos ya indexadas (duplicados en Rekognition).
+  async listAllFaceIndex(eventId) {
+    const out = [];
+    const PAGE = 1000;
+    try {
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase().from('photo_faces').select().eq('event_id', eventId).order('id').range(from, from + PAGE - 1);
+        if (error || !data || !data.length) break;
+        out.push(...data.map(mapFaceIndex));
+        if (data.length < PAGE) break;
+      }
+    } catch (_) { /* devuelve lo acumulado */ }
+    return out;
   },
   async addFaceIndex(rows) {
     const list = (rows || []).map(r => ({ event_id: Number(r.eventId), photo_id: Number(r.photoId), face_id: String(r.faceId), collection_id: String(r.collectionId || '') }));

@@ -1992,12 +1992,22 @@ async function indexPhotoFaces(store, user, body) {
     // orden (no solo las pendientes): así el offset es estable entre
     // llamadas aunque las fotos se vayan indexando. Dentro de cada tanda
     // se saltan las que ya tienen cara indexada.
-    const all = await store.listPhotos(eventId);
-    const indexed = new Set((await store.listFaceIndex(eventId).catch(() => [])).map(r => r.photoId));
+    // OJO (2026-12-07, maratón >2,000 fotos): listPhotos() se queda en
+    // las primeras 1,000 (tope PostgREST sin .range()), así que el
+    // backfill usa listAllPhotoIds()/listAllFaceIndex() paginados; con
+    // el método viejo el botón nunca llegaba a las fotos 1001+.
+    const allIds = typeof store.listAllPhotoIds === 'function'
+      ? await store.listAllPhotoIds(eventId)
+      : (await store.listPhotos(eventId)).map(p => p.id);
+    const indexedRows = typeof store.listAllFaceIndex === 'function'
+      ? await store.listAllFaceIndex(eventId).catch(() => [])
+      : await store.listFaceIndex(eventId).catch(() => []);
+    const indexed = new Set(indexedRows.map(r => r.photoId));
     const offset = Math.max(0, Number(body.offset) || 0);
-    const slice = all.slice(offset, offset + limit);
-    photos = slice.filter(p => !indexed.has(p.id));
-    total = all.length; nextOffset = offset + slice.length; done = nextOffset >= all.length;
+    const sliceIds = allIds.slice(offset, offset + limit);
+    photos = [];
+    for (const id of sliceIds) { const p = await store.getPhoto(id); if (p && !indexed.has(p.id)) photos.push(p); }
+    total = allIds.length; nextOffset = offset + sliceIds.length; done = nextOffset >= allIds.length;
   }
   const collectionId = rekognition.collectionIdFor(eventId);
   try { await rekognition.createCollection(collectionId); }
