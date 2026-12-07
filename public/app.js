@@ -179,6 +179,9 @@ function applyPanelPagination() {
   panel.addEventListener('click', (e) => {
     const tabBtn = e.target.closest('[data-panel-tabbtn]');
     if (tabBtn) { showPanelTab(tabBtn.dataset.panelTabbtn); return; }
+    // Venta picada: abre la foto vendida en la vista ampliada.
+    const saleRow = e.target.closest('.sec-sale[data-photo-id]');
+    if (saleRow) { openSoldPhoto(Number(saleRow.dataset.photoId), Number(saleRow.dataset.eventId)); return; }
     const pgBtn = e.target.closest('[data-pg-goto]');
     if (pgBtn && !pgBtn.disabled) {
       const parts = pgBtn.dataset.pgGoto.split('|');
@@ -1680,12 +1683,27 @@ function photoCard(p, opts) {
     </div></div>`;
 }
 
+// Foto vendida: al picar una venta se abre la foto en la vista
+// ampliada (lightbox), igual que al picarla en el álbum. Se busca en
+// el evento porque /api/sales solo trae el id de la foto.
+async function openSoldPhoto(photoId, eventId) {
+  if (!Number.isInteger(photoId) || !Number.isInteger(eventId)) return;
+  try {
+    const r = await api('/api/event-get?eventId=' + eventId);
+    const photo = (r.photos || []).find(p => Number(p.id) === photoId);
+    if (photo) openLightbox(photo);
+  } catch (_) { /* si no cargó, no pasa nada */ }
+}
+
 // Vista ampliada (lightbox): se abre al picar una foto de la cuadrícula
 // o al entrar con un link compartido (/?event=..&photo=..). Aquí vive
 // todo lo de la foto ampliada: qué incluye, detalles (archivo,
 // resolución, tamaño), compartir, y el botón del carrito con su precio.
 function openLightbox(p) {
   lightboxPhoto = p;
+  // El fotógrafo de la foto (o el dueño) siempre la tiene: el botón
+  // dice "Guardar" y no "Pagar y descargar" (2026-12-06, ventas).
+  if (me && (me.isOwner || (p.photographerId != null && Number(p.photographerId) === me.id))) p.owned = true;
   trackView('photo', p.id, p.eventId || null);
   const freeMode = p.freeMode !== false;
   const price = Number(p.priceMxn || p.price || 0);
@@ -3153,7 +3171,7 @@ async function loadPhotographer() {
     </div>
     <div class="panel-sec">Ventas</div>
     <div class="sec-card">
-    <div data-pg="sales">${sales.sales.map(s => `<div class="sec-sale"><span><strong>${esc(s.eventName)}</strong><br><span class="muted">Dorsal ${esc((s.bibs || []).join(', '))} · ${esc(s.buyerName)}</span></span><span class="sec-val gold">$${s.amount}</span></div>`).join('') || '<p class="muted">Sin ventas todavía.</p>'}</div>
+    <div data-pg="sales">${sales.sales.map(s => `<div class="sec-sale" data-photo-id="${s.photoId}" data-event-id="${s.eventId}" title="Toca para ver la foto"><span><strong>${esc(s.eventName)}</strong><br><span class="muted">Dorsal ${esc((s.bibs || []).join(', '))} · ${esc(s.buyerName)}</span></span><span style="text-align:right"><span class="sec-val gold">$${s.amount}</span><br><span class="muted" style="font-size:12px">Ver foto ›</span></span></div>`).join('') || '<p class="muted">Sin ventas todavía.</p>'}</div>
     <div data-pg-controls="sales"></div>
     </div>
     </section>
