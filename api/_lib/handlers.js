@@ -1391,7 +1391,7 @@ async function listSales(store, user) {
     const ph = photos.get(d.photoId); const ev = eventById.get(d.eventId);
     const buyer = buyerById.get(d.userId);
     revenue += Number(d.amount || 0); if (!d.amount) freeCount += 1;
-    rows.push({ id: d.id, photoId: d.photoId, eventName: ev ? ev.name : '', bibs: ph ? ph.bibs : [], buyerName: buyer ? buyer.name : '', amount: d.amount, createdAt: d.createdAt });
+    rows.push({ id: d.id, photoId: d.photoId, eventId: d.eventId, eventName: ev ? ev.name : '', bibs: ph ? ph.bibs : [], buyerName: buyer ? buyer.name : '', amount: d.amount, createdAt: d.createdAt });
   }
   return { status: 200, data: { sales: rows, totalDownloads: rows.length, freeDownloads: freeCount, revenue } };
 }
