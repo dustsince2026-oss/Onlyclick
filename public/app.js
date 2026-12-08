@@ -577,6 +577,7 @@ async function refreshAuth() {
       checkRewardsOnce();
       syncPushSubscription();
       wireAccountPushButton();
+      maybeShowPushFirstRun();
     } else {
       updateNotificationsNav();
       updateNotifBadge(0);
@@ -4087,13 +4088,60 @@ async function wireAccountPushButton() {
   card.style.display = '';
   await wirePushButton('#pushEnableBtnAcct', '#pushStatusAcct', PUSH_ON_TEXT_ATHLETE);
 }
+// ---- Aviso de notificaciones al abrir la app (2026-12-07) ----
+// Como app web (TWA), Chrome NO permite activar notificaciones solo:
+// el permiso del navegador solo se pide tras un toque del usuario, por
+// eso existe el botón de Mi cuenta. Lo más cerca de una app normal es
+// preguntar UNA sola vez al abrir la app: Sí o Ahora no. La respuesta
+// (acepte o rechace) se guarda en este teléfono y el aviso NO vuelve
+// a salir jamás; el botón de Mi cuenta queda como única forma de
+// activarlo después. Si el usuario pica Sí, Chrome muestra SU propio
+// diálogo ("¿Permitir notificaciones de onlyclick.com.mx?"); si ahí
+// dice que no, Chrome bloquea futuros intentos hasta reactivarlo a
+// mano en los ajustes del sitio.
+const PUSH_FIRST_RUN_KEY = 'oc-push-asked';
+function pushFirstRunAnswered() {
+  try { return localStorage.getItem(PUSH_FIRST_RUN_KEY) === '1'; } catch (_) { return false; }
+}
+function markPushFirstRunAnswered() {
+  try { localStorage.setItem(PUSH_FIRST_RUN_KEY, '1'); } catch (_) {}
+}
+function hidePushFirstRun() {
+  const card = $('#pushFirstRun');
+  if (card) card.style.display = 'none';
+}
+let pushFirstRunWired = false;
+async function maybeShowPushFirstRun() {
+  const card = $('#pushFirstRun');
+  if (!card) return;
+  if (!me || me.role === 'organizer' || pushFirstRunAnswered()) { hidePushFirstRun(); return; }
+  if (!pushSupported()) { hidePushFirstRun(); return; }
+  if (Notification.permission === 'denied') { markPushFirstRunAnswered(); hidePushFirstRun(); return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (await reg.pushManager.getSubscription()) { markPushFirstRunAnswered(); hidePushFirstRun(); return; }
+  } catch (_) { /* si no se puede revisar la suscripción, preguntar igual */ }
+  card.style.display = '';
+  if (pushFirstRunWired) return;
+  pushFirstRunWired = true;
+  const yesBtn = $('#pushFirstRunYes'), noBtn = $('#pushFirstRunNo');
+  if (yesBtn) yesBtn.onclick = async () => {
+    markPushFirstRunAnswered();
+    await togglePushNotifications('#pushFirstRunYes', '#pushFirstRunStatus', null, PUSH_ON_TEXT_ATHLETE);
+    hidePushFirstRun();
+  };
+  if (noBtn) noBtn.onclick = () => { markPushFirstRunAnswered(); hidePushFirstRun(); };
+}
 // Aviso suave en Notificaciones (2026-12-07): pregunta si quieren que
 // les suene cuando llegue un mensaje; solo pide el permiso al picar el
-// botón. Se esconde solo cuando ya está suscrito.
+// botón. Se esconde solo cuando ya está suscrito, y también cuando el
+// usuario ya contestó el aviso de primer arranque (Sí o Ahora no):
+// una respuesta basta, no se le vuelve a preguntar jamás.
 async function wireNotifPushNudge() {
   const nudge = $('#pushNudge');
   if (!nudge) return;
   if (!me || me.role === 'organizer') { nudge.style.display = 'none'; return; }
+  if (pushFirstRunAnswered()) { nudge.style.display = 'none'; return; }
   nudge.style.display = '';
   await wirePushButton('#pushEnableBtnNotif', '#pushStatusNotif', PUSH_ON_TEXT_ATHLETE, '#pushNudge');
 }
