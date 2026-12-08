@@ -1,0 +1,476 @@
+// Pruebas del sistema de INSCRIPCIONES a carreras (v1, 2026-11-29).
+// Decidido por Orlan 2026-11-29:
+//  1. Gross-up: OnlyClick NO cobra comisión por ahora; la comisión de
+//     Clip (4.06%) la paga el ATLETA: total = precio / 0.9594,
+//     redondeado a centavos; el organizador recibe el precio íntegro.
+//     $200 -> total $208.46, Clip $8.46.
+//  2. Categorías: derivan de fecha de nacimiento + género, a la fecha
+//     de la carrera.
+//  3. Dorsales: en orden de pago confirmado, desde el dorsal inicial
+//     que eligió el organizador.
+//  4. Rol organizador: registro entra PENDIENTE (approved=false); Orlan
+//     lo aprueba en su panel; solo aprobado crea carreras.
+//  5. Inscripción: requiere cuenta; el link de Clip se crea ANTES de
+//     guardar la fila; un pendiente con link vigente se reutiliza.
+//  6. Totales del organizador: neto = suma de priceMxn de las
+//     inscripciones confirmadas; "Solicitar pago" (a pedido, sin 72 h)
+//     marca las inscripciones con el payout; el dueño marca pagado.
+//  7. Webhook y retorno de Clip confirman la inscripción y asignan el
+//     dorsal; la confirmación es idempotente (no reasigna dorsal).
+//  8. Frontend (app.js real, sin jsdom): página pública de carrera,
+//     formulario con desglose, panel organizador, sección del dueño.
+//  9. Portada (v1.1, 2026-11-29): la carrera puede llevar portada
+//     (races.cover_path), como los álbumes; el organizador la sube al
+//     crear o la cambia después; se sirve pública por /api/race-cover.
+// 10. Comprobante de pago (2026-11-29): el dueño sube la captura de su
+//     transferencia al pagarle a un organizador (organizer_payouts.
+//     receipt_path, bucket photos/payout-receipts/); el archivo es
+//     PRIVADO: solo el dueño o el organizador dueño de ese pago lo ven
+//     (terceros → 403, sin sesión → 401, sin comprobante → 404).
+// 11. WhatsApp del organizador (2026-11-29): obligatorio al registrarse
+//     como organizador (users.whatsapp, 10 dígitos normalizados); el
+//     dueño lo edita en su panel (POST /api/set-organizer-whatsapp).
+//     El botón "Compartir por WhatsApp" del comprobante abre DIRECTO
+//     el chat wa.me/52 + número; sin número guardado, selector genérico.
+// Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
+// require.cache, fileStore real, dispatch, contadores manuales.
+// No toca la red ni usa credenciales reales. Al final borra data/db.json.
+'use strict';
+const path = require('path');
+const fs = require('fs');
+
+process.env.AUTH_SECRET = 'test-secret-onlyclick';
+process.env.CLIP_API_KEY = 'test-clip-key';
+process.env.CLIP_API_SECRET = 'test-clip-secret';
+process.env.SUPABASE_URL = 'https://test.supabase.co';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-key';
+
+const libDir = path.join(__dirname, '..', 'api', '_lib');
+const handlersPath = path.join(libDir, 'handlers.js');
+const storePath = path.join(libDir, 'store.js');
+const mailerPath = path.join(libDir, 'mailer.js');
+const clipPath = path.join(libDir, 'clip.js');
+
+// ---- Mocks: Clip (con captura de llamadas) y mailer. ----
+let clipStatus = 'CHECKOUT_COMPLETED';
+let clipCalls = [];
+let clipFail = false;
+require.cache[clipPath] = { exports: {
+  createCheckoutLink: async (opts) => { if (clipFail) throw new Error('Clip no disponible'); clipCalls.push(opts); return { payment_request_id: 'clip-test-' + clipCalls.length, payment_request_url: 'https://clip.test/pay/' + clipCalls.length }; },
+  getCheckout: async () => ({ status: clipStatus, receipt_no: 'TEST123' }),
+} };
+require.cache[mailerPath] = { exports: {
+  sendResetEmail: async () => {},
+  sendSaleEmail: async () => {},
+  sendEmail: async () => {},
+} };
+
+// El adaptador local REAL se carga ANTES de instalar el mock del store.
+const { fileStore: realFileStore } = require(storePath);
+require.cache[storePath] = { exports: { getStore: () => realFileStore } };
+
+const H = require(handlersPath);
+const { dispatch } = H;
+const { signToken } = require(path.join(libDir, 'auth.js'));
+
+const OWNER = { id: 1, name: 'Ricardo Orlan López Velázquez', email: 'dust.since2026@gmail.com', role: 'photographer', isOwner: true, approved: true, displayName: 'Only Dust' };
+const ATHLETE1 = { id: 2, name: 'Atleta Uno', email: 'atleta1@test.mx', role: 'athlete', isOwner: false, approved: true, displayName: '' };
+const ATHLETE2 = { id: 3, name: 'Atleta Dos', email: 'atleta2@test.mx', role: 'athlete', isOwner: false, approved: true, displayName: '' };
+
+let pass = 0, fail = 0;
+const sectionCounts = {};
+let section = '';
+function check(name, cond, extra) {
+  sectionCounts[section] = sectionCounts[section] || { pass: 0, fail: 0 };
+  if (cond) { pass++; sectionCounts[section].pass++; console.log('  ✓ ' + name); }
+  else { fail++; sectionCounts[section].fail++; console.log('  ✗ FAIL: ' + name + (extra !== undefined ? ' — ' + JSON.stringify(extra) : '')); }
+}
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+function seedDb(db) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+}
+function readDb() { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+function baseDb(overrides) {
+  const db = {
+    users: [OWNER, ATHLETE1, ATHLETE2],
+    events: [], photos: [], payments: [], downloads: [],
+    views: [], payouts: [], announcements: [], discountCodes: [],
+    eventPhotographers: [], planPayments: [],
+    races: [], registrations: [], organizerPayouts: [],
+    seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1, race: 1, registration: 1, organizerPayout: 1 },
+  };
+  if (overrides) Object.assign(db, overrides);
+  return db;
+}
+
+async function call(route, body, userId, query) {
+  return dispatch(route, { body: body || {}, query: query || {}, token: userId === null ? null : signToken(userId === undefined ? 2 : userId) });
+}
+async function callErr(route, body, userId, query) {
+  try { const r = await call(route, body, userId, query); return { ok: true, result: r }; }
+  catch (e) { return { ok: false, status: e.status, message: e.message }; }
+}
+function cleanup() {
+  try { fs.unlinkSync(DB_FILE); } catch (_) {}
+}
+
+const REG_BODY = (over) => Object.assign({
+  fullName: 'Atleta Uno', birthDate: '1990-05-01', gender: 'M',
+  distanceLabel: '10K', shirtSize: 'M', whatsapp: '6461234567',
+  emergencyName: 'Mamá', emergencyPhone: '6467654321',
+}, over || {});
+
+(async () => {
+  // ================= 1. Gross-up =================
+  section = '1-grossup';
+  console.log('\n[1] Gross-up: el atleta paga la comisión de Clip (4.06%)');
+  check('gross-up: función exportada', typeof H.grossUpRegTotal === 'function');
+  const g200 = H.grossUpRegTotal(200);
+  check('gross-up: $200 → total $208.46, Clip $8.46, precio $200', g200.total === 208.46 && g200.clipFee === 8.46 && g200.price === 200, g200);
+  const g100 = H.grossUpRegTotal(100);
+  check('gross-up: $100 → total $104.23, Clip $4.23', g100.total === 104.23 && g100.clipFee === 4.23, g100);
+  const g350 = H.grossUpRegTotal(350);
+  check('gross-up: $350 → total $364.81, Clip $14.81', g350.total === 364.81 && g350.clipFee === 14.81, g350);
+  const g400 = H.grossUpRegTotal(400);
+  check('gross-up: $400 → total $416.93, Clip $16.93', g400.total === 416.93 && g400.clipFee === 16.93, g400);
+  check('gross-up: total = precio + comisión exacto a centavos', [100, 200, 350, 400].every(p => { const g = H.grossUpRegTotal(p); return Math.round((g.price + g.clipFee) * 100) / 100 === g.total; }));
+  check('gross-up: el organizador recibe el precio íntegro (sin descuento)', H.grossUpRegTotal(200).price === 200);
+  check('gross-up: CLIP_FEE_RATE sigue siendo 0.0406', H.CLIP_FEE_RATE === 0.0406, H.CLIP_FEE_RATE);
+
+  // ================= 2. Categorías =================
+  section = '2-categorias';
+  console.log('\n[2] Categorías por edad y rama');
+  check('categoría: exportada', typeof H.raceCategory === 'function');
+  check('categoría: M 36 años → Varonil Máster', H.raceCategory('1990-05-01', 'M', '2026-12-06') === 'Varonil Máster', H.raceCategory('1990-05-01', 'M', '2026-12-06'));
+  check('categoría: F 14 años → Femenil Infantil', H.raceCategory('2012-03-01', 'F', '2026-12-06') === 'Femenil Infantil');
+  check('categoría: M 25 años → Varonil Libre', H.raceCategory('2001-01-01', 'M', '2026-12-06') === 'Varonil Libre');
+  check('categoría: F 45 años → Femenil Veteranos', H.raceCategory('1981-01-01', 'F', '2026-12-06') === 'Femenil Veteranos');
+  check('categoría: F 65 años → Femenil 60 y más', H.raceCategory('1961-01-01', 'F', '2026-12-06') === 'Femenil 60 y más');
+  check('categoría: M 17 años → Varonil Juvenil', H.raceCategory('2009-01-01', 'M', '2026-12-06') === 'Varonil Juvenil');
+  check('categoría: sin fecha válida → General', H.raceCategory('', 'M', '2026-12-06') === 'General');
+  check('edad: cumpleaños aún no llegado resta un año', H.ageAtDate('1990-12-10', '2026-12-06') === 35, H.ageAtDate('1990-12-10', '2026-12-06'));
+  check('edad: cumpleaños ya pasado no resta', H.ageAtDate('1990-05-01', '2026-12-06') === 36);
+
+  // ================= 3. Dorsales =================
+  section = '3-dorsales';
+  console.log('\n[3] Dorsales en orden de pago');
+  check('dorsal: exportado', typeof H.nextBib === 'function');
+  check('dorsal: sin confirmados → dorsal inicial 1', H.nextBib({ startBib: 1 }, []) === 1);
+  check('dorsal: confirmados 1,2 → 3', H.nextBib({ startBib: 1 }, [{ bib: 1 }, { bib: 2 }]) === 3);
+  check('dorsal: inicial 100 sin confirmados → 100', H.nextBib({ startBib: 100 }, []) === 100);
+  check('dorsal: con hueco (1,5) → 6, no rellena huecos', H.nextBib({ startBib: 1 }, [{ bib: 1 }, { bib: 5 }]) === 6);
+  check('dorsal: sin carrera → inicial 1', H.nextBib(null, []) === 1);
+
+  // ================= 4. Rol organizador =================
+  section = '4-rol';
+  console.log('\n[4] Rol organizador: registro pendiente, aprobación del dueño');
+  seedDb(baseDb());
+  const regNoWa = await callErr('register', { name: 'Org Sin Wa', email: 'orgsinwa@test.mx', password: 'secreto1', role: 'organizer' }, null);
+  check('rol: registro como organizador SIN WhatsApp → 400', !regNoWa.ok && regNoWa.status === 400, regNoWa);
+  const regBadWa = await callErr('register', { name: 'Org Mal Wa', email: 'orgmalwa@test.mx', password: 'secreto1', role: 'organizer', whatsapp: '646123456' }, null);
+  check('rol: registro como organizador con WhatsApp de 9 dígitos → 400', !regBadWa.ok && regBadWa.status === 400, regBadWa);
+  const reg = await callErr('register', { name: 'Org Prueba', email: 'org@test.mx', password: 'secreto1', role: 'organizer', whatsapp: '646 123-4567' }, null);
+  check('rol: registro como organizador → 201', reg.ok && reg.result.status === 201, reg);
+  const orgId = reg.ok ? reg.result.data.user.id : null;
+  check('rol: el WhatsApp se guarda normalizado a 10 dígitos', reg.ok && readDb().users.find(u => u.id === orgId).whatsapp === '6461234567', reg.result && reg.result.data.user);
+  check('rol: el organizador nuevo entra PENDIENTE (approved=false)', reg.ok && reg.result.data.user.approved === false, reg.result && reg.result.data.user);
+  check('rol: register con rol organizador NO aprueba solo', readDb().users.find(u => u.id === orgId).approved === false);
+  const createPending = await callErr('race-create', { name: 'Carrera X', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
+  check('rol: organizador pendiente NO puede crear carrera (403)', !createPending.ok && createPending.status === 403, createPending);
+  const athleteCreate = await callErr('race-create', { name: 'Carrera X', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, 2);
+  check('rol: un atleta NO puede crear carrera (403)', !athleteCreate.ok && athleteCreate.status === 403, athleteCreate);
+  const approveAthlete = await callErr('approve-organizer', { userId: 2, approve: true }, 1);
+  check('rol: aprobar a un atleta como organizador → 400', !approveAthlete.ok && approveAthlete.status === 400, approveAthlete);
+  const approveOrg = await callErr('approve-organizer', { userId: orgId, approve: true }, 1);
+  check('rol: el dueño aprueba al organizador', approveOrg.ok && approveOrg.result.data.organizer.approved === true, approveOrg.result && approveOrg.result.data);
+  const approveByAthlete = await callErr('approve-organizer', { userId: orgId, approve: true }, 2);
+  check('rol: un atleta NO puede aprobar organizadores (403)', !approveByAthlete.ok && approveByAthlete.status === 403, approveByAthlete);
+  const listByAthlete = await callErr('list-organizers', {}, 2);
+  check('rol: list-organizers solo el dueño (403 para atleta)', !listByAthlete.ok && listByAthlete.status === 403, listByAthlete);
+  const listByOwner = await callErr('list-organizers', {}, 1);
+  check('rol: el dueño lista organizadores con su estado', listByOwner.ok && (listByOwner.result.data.organizers || []).some(o => o.id === orgId && o.approved === true), listByOwner.result && listByOwner.result.data);
+
+  // ================= 5. Crear carrera =================
+  section = '5-carrera';
+  console.log('\n[5] Crear carrera: validación y valores');
+  const noDist = await callErr('race-create', { name: 'Sin distancias', eventDate: '2026-12-20', location: 'Ensenada', distances: [] }, orgId);
+  check('carrera: sin distancias → 400', !noDist.ok && noDist.status === 400, noDist);
+  const dupDist = await callErr('race-create', { name: 'Dup', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }, { label: '5k', priceMxn: 400 }] }, orgId);
+  check('carrera: distancia repetida (sin importar mayúsculas) → 400', !dupDist.ok && dupDist.status === 400, dupDist);
+  const badPrice = await callErr('race-create', { name: 'Precio', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 0 }] }, orgId);
+  check('carrera: precio $0 → 400', !badPrice.ok && badPrice.status === 400, badPrice);
+  const badBib = await callErr('race-create', { name: 'Dorsal', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], startBib: 0 }, orgId);
+  check('carrera: dorsal inicial 0 → 400', !badBib.ok && badBib.status === 400, badBib);
+  const created = await callErr('race-create', { name: 'Medio Maratón Prueba', eventDate: '2026-12-20', location: 'Ensenada, B.C.', description: 'Carrera de prueba', distances: [{ label: '5K', priceMxn: 350 }, { label: '10K', priceMxn: 400 }], maxRunners: 2, startBib: 1, registrationDeadline: '2026-12-15' }, orgId);
+  check('carrera: creada → 201 con distancias y dorsal inicial', created.ok && created.result.status === 201 && created.result.data.race.distances.length === 2 && created.result.data.race.startBib === 1, created.result && created.result.data);
+  const raceId = created.ok ? created.result.data.race.id : null;
+  check('carrera: tallas por defecto CH, M, G, XG', created.ok && JSON.stringify(created.result.data.race.shirtSizes) === JSON.stringify(['CH', 'M', 'G', 'XG']), created.result && created.result.data.race);
+  check('carrera: el dueño recibe aviso (campanita) al crearla', (readDb().announcements || []).some(a => String(a.title || '').includes('Medio Maratón Prueba')));
+  const racesPub = await callErr('races', {}, null);
+  check('carrera: lista pública sin sesión, abierta', racesPub.ok && (racesPub.result.data.races || []).some(r => r.id === raceId && r.open === true), racesPub.result && racesPub.result.data);
+  const otherUpdate = await callErr('race-update', { raceId, description: 'Cambio ajeno' }, 2);
+  check('carrera: un atleta no puede editar la carrera (403)', !otherUpdate.ok && otherUpdate.status === 403, otherUpdate);
+  const closeIt = await callErr('race-update', { raceId, status: 'closed' }, orgId);
+  check('carrera: el organizador puede cerrarla', closeIt.ok && closeIt.result.data.race.status === 'closed', closeIt.result && closeIt.result.data);
+  const openIt = await callErr('race-update', { raceId, status: 'open' }, orgId);
+  check('carrera: el organizador puede reabrirla', openIt.ok && openIt.result.data.race.status === 'open');
+
+  // ================= 6. Inscripción y checkout =================
+  section = '6-inscripcion';
+  console.log('\n[6] Inscripción del atleta: checkout con gross-up');
+  const anon = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY()), null);
+  check('inscripción: sin sesión → 401', !anon.ok && anon.status === 401, anon);
+  const missing = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ whatsapp: '' })), 2);
+  check('inscripción: falta WhatsApp → 400 con la lista de campos', !missing.ok && missing.status === 400 && /WhatsApp/.test(missing.message || ''), missing);
+  const badDist = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ distanceLabel: '21K' })), 2);
+  check('inscripción: distancia que no existe → 400', !badDist.ok && badDist.status === 400, badDist);
+  const badGender = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ gender: 'X' })), 2);
+  check('inscripción: género inválido → 400', !badGender.ok && badGender.status === 400, badGender);
+  clipCalls = [];
+  const co1 = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY()), 2);
+  check('inscripción: checkout creado → 201 con desglose $400 / $16.93 / $416.93', co1.ok && co1.result.status === 201 && co1.result.data.price === 400 && co1.result.data.clipFee === 16.93 && co1.result.data.total === 416.93 && co1.result.data.checkoutUrl, co1.result && co1.result.data);
+  const regId1 = co1.ok ? co1.result.data.registrationId : null;
+  check('inscripción: el link de Clip se creó con el total gross-up', clipCalls.length === 1 && clipCalls[0].amount === 416.93, clipCalls[0]);
+  check('inscripción: la fila queda pending, sin dorsal todavía', (() => { const r = readDb().registrations.find(x => x.id === regId1); return r && r.status === 'pending' && r.bib == null && r.category === 'Varonil Máster'; })());
+  const reuse = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY()), 2);
+  check('inscripción: segundo intento con pendiente vigente reutiliza el link', reuse.ok && reuse.result.data.reused === true && reuse.result.data.registrationId === regId1 && reuse.result.data.checkoutUrl === co1.result.data.checkoutUrl, reuse.result && reuse.result.data);
+  check('inscripción: el reuso NO crea otra fila', readDb().registrations.filter(x => x.userId === 2).length === 1);
+  clipFail = true;
+  const coFail = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ distanceLabel: '5K' })), 3);
+  check('inscripción: Clip caído → 502 y NO deja fila huérfana', !coFail.ok && coFail.status === 502 && readDb().registrations.filter(x => x.userId === 3).length === 0, coFail);
+  clipFail = false;
+  const co2 = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ distanceLabel: '5K', birthDate: '2012-03-01', gender: 'F', fullName: 'Atleta Dos' })), 3);
+  check('inscripción: segundo atleta (5K $350) → total $364.81', co2.ok && co2.result.data.total === 364.81 && co2.result.data.clipFee === 14.81, co2.result && co2.result.data);
+  const regId2 = co2.ok ? co2.result.data.registrationId : null;
+
+  // ================= 7. Confirmación y dorsales =================
+  section = '7-confirmacion';
+  console.log('\n[7] Confirmación por webhook: dorsal en orden de pago');
+  clipStatus = 'CHECKOUT_COMPLETED';
+  const wh1 = await callErr('clip-webhook', { id: 'clip-test-1' }, null);
+  check('confirmación: webhook confirma la inscripción 1', wh1.ok && wh1.result.data.paid === true && wh1.result.data.bib === 1, wh1.result && wh1.result.data);
+  check('confirmación: dorsal 1 asignado a la inscripción 1', readDb().registrations.find(x => x.id === regId1).bib === 1 && readDb().registrations.find(x => x.id === regId1).status === 'completed');
+  const wh1again = await callErr('clip-webhook', { id: 'clip-test-1' }, null);
+  check('confirmación: webhook repetido es idempotente (already)', wh1again.ok && wh1again.result.data.already === true && readDb().registrations.find(x => x.id === regId1).bib === 1, wh1again.result && wh1again.result.data);
+  const wh2 = await callErr('clip-webhook', { id: 'clip-test-2' }, null);
+  check('confirmación: webhook confirma la inscripción 2 con dorsal 2', wh2.ok && wh2.result.data.paid === true && wh2.result.data.bib === 2, wh2.result && wh2.result.data);
+  const dupAfter = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY()), 2);
+  check('confirmación: atleta ya confirmado no puede inscribirse de nuevo (400)', !dupAfter.ok && dupAfter.status === 400 && /dorsal 1/.test(dupAfter.message || ''), dupAfter);
+  const myReg = await callErr('race-get', {}, 2, { raceId });
+  check('confirmación: race-get trae mi inscripción con dorsal', myReg.ok && myReg.result.data.myRegistration && myReg.result.data.myRegistration.bib === 1, myReg.result && myReg.result.data);
+  const status1 = await callErr('registration-checkout-status', { registrationId: regId1 }, 2);
+  check('confirmación: checkout-status de una confirmada → paid + bib', status1.ok && status1.result.data.paid === true && status1.result.data.bib === 1, status1.result && status1.result.data);
+  const statusOther = await callErr('registration-checkout-status', { registrationId: regId1 }, 3);
+  check('confirmación: otro atleta no puede consultar mi inscripción (403)', !statusOther.ok && statusOther.status === 403, statusOther);
+
+  // ================= 8. Totales y pago al organizador =================
+  section = '8-pagos';
+  console.log('\n[8] Totales: neto = suma de inscripciones; pago a pedido');
+  const regs = await callErr('race-registrations', {}, orgId, { raceId });
+  check('totales: tabla con 2 inscritos confirmados', regs.ok && regs.result.data.registrations.length === 2 && regs.result.data.totals.confirmed === 2, regs.result && regs.result.data.totals);
+  check('totales: neto $750 (400 + 350) = suma de inscripciones', regs.ok && regs.result.data.totals.net === 750, regs.result && regs.result.data.totals);
+  check('totales: Clip $31.74 (16.93 + 14.81)', regs.ok && regs.result.data.totals.clipFees === 31.74, regs.result && regs.result.data.totals);
+  check('totales: cobrado bruto $781.74 (416.93 + 364.81)', regs.ok && regs.result.data.totals.grossCollected === 781.74, regs.result && regs.result.data.totals);
+  check('totales: pendiente por cobrar $750 antes de pedir el pago', regs.ok && regs.result.data.totals.pendingPayout === 750, regs.result && regs.result.data.totals);
+  const regsAthlete = await callErr('race-registrations', {}, 2, { raceId });
+  check('totales: un atleta no ve la tabla de inscritos (403)', !regsAthlete.ok && regsAthlete.status === 403, regsAthlete);
+  const reqByAthlete = await callErr('organizer-payout-request', { raceId }, 2);
+  check('pagos: un atleta no puede pedir el pago (403)', !reqByAthlete.ok && reqByAthlete.status === 403, reqByAthlete);
+  const payout = await callErr('organizer-payout-request', { raceId }, orgId);
+  check('pagos: "Solicitar pago" → 201, $750, 2 inscripciones', payout.ok && payout.result.status === 201 && payout.result.data.payout.amountMxn === 750 && payout.result.data.payout.registrationsCount === 2 && payout.result.data.registrationsSettled === 2, payout.result && payout.result.data);
+  const payoutId = payout.ok ? payout.result.data.payout.id : null;
+  check('pagos: las inscripciones quedan marcadas con el payout', readDb().registrations.every(r => r.payoutId === payoutId));
+  const regsAfter = await callErr('race-registrations', {}, orgId, { raceId });
+  check('pagos: pendiente por cobrar $0 después de pedir el pago', regsAfter.ok && regsAfter.result.data.totals.pendingPayout === 0 && regsAfter.result.data.totals.paidOut === 750, regsAfter.result && regsAfter.result.data.totals);
+  const reqAgain = await callErr('organizer-payout-request', { raceId }, orgId);
+  check('pagos: segunda solicitud sin pendientes → 400 (no se paga dos veces)', !reqAgain.ok && reqAgain.status === 400, reqAgain);
+  const ownerList = await callErr('organizer-payout-requests', {}, 1);
+  check('pagos: el dueño lista la solicitud con organizador y carrera', ownerList.ok && (ownerList.result.data.requests || []).some(r => r.id === payoutId && r.amountMxn === 750 && r.raceName === 'Medio Maratón Prueba'), ownerList.result && ownerList.result.data);
+  const markByOrg = await callErr('organizer-payout-mark-paid', { payoutId }, orgId);
+  check('pagos: el organizador NO puede marcarse pagado (403)', !markByOrg.ok && markByOrg.status === 403, markByOrg);
+  const mark = await callErr('organizer-payout-mark-paid', { payoutId }, 1);
+  check('pagos: el dueño marca pagado', mark.ok && mark.result.data.payout.status === 'paid' && mark.result.data.payout.paidAt, mark.result && mark.result.data);
+  check('pagos: el organizador recibe aviso de pago (campanita)', (readDb().announcements || []).some(a => a.userId === orgId && String(a.title || '').includes('pago')));
+  const markAgain = await callErr('organizer-payout-mark-paid', { payoutId }, 1);
+  check('pagos: marcar pagado dos veces → 400', !markAgain.ok && markAgain.status === 400, markAgain);
+  const orgPayouts = await callErr('organizer-payouts', {}, orgId);
+  check('pagos: el organizador ve su historial de pagos', orgPayouts.ok && (orgPayouts.result.data.payouts || []).some(p => p.id === payoutId && p.status === 'paid'), orgPayouts.result && orgPayouts.result.data);
+  const clabe = await callErr('set-payout-clabe', { clabe: '012345678901234567' }, orgId);
+  check('pagos: el organizador puede guardar su CLABE (18 dígitos)', clabe.ok && clabe.result.data.payoutClabe === '012345678901234567', clabe.result && clabe.result.data);
+  const clabeBad = await callErr('set-payout-clabe', { clabe: '123' }, orgId);
+  check('pagos: CLABE inválida → 400', !clabeBad.ok && clabeBad.status === 400, clabeBad);
+
+  // ================= 9. Cupo y cierre =================
+  section = '9-cupo';
+  console.log('\n[9] Cupo y cierre de inscripciones');
+  check('cupo: raceIsOpen con cupo lleno → false', H.raceIsOpen({ status: 'open', maxRunners: 2 }, 2) === false);
+  check('cupo: raceIsOpen con lugar → true', H.raceIsOpen({ status: 'open', maxRunners: 2 }, 1) === true);
+  check('cupo: raceIsOpen cerrada → false', H.raceIsOpen({ status: 'closed', maxRunners: null }, 0) === false);
+  check('cupo: raceIsOpen con fecha límite pasada → false', H.raceIsOpen({ status: 'open', registrationDeadline: '2020-01-01', maxRunners: null }, 0) === false);
+  check('cupo: raceIsOpen con fecha límite futura → true', H.raceIsOpen({ status: 'open', registrationDeadline: '2999-01-01', maxRunners: null }, 0) === true);
+  // Carrera de cupo 2 ya llena (2 confirmados): un tercer atleta no entra.
+  const full = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ fullName: 'Tercero', birthDate: '1995-01-01' })), 1);
+  check('cupo: tercer atleta con cupo lleno → 400', !full.ok && full.status === 400, full);
+  // Carrera cerrada por el organizador: nadie se inscribe.
+  await callErr('race-update', { raceId, status: 'closed' }, orgId);
+  const closedReg = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ fullName: 'Cuarto' })), 1);
+  check('cupo: carrera cerrada → 400', !closedReg.ok && closedReg.status === 400, closedReg);
+  // Pausa: temporal, se puede reanudar; distinta de cerrar.
+  const badStatus = await callErr('race-update', { raceId, status: 'bogus' }, orgId);
+  check('pausa: race-update rechaza un estado inválido (400)', !badStatus.ok && badStatus.status === 400, badStatus);
+  const pauseOk = await callErr('race-update', { raceId, status: 'paused' }, orgId);
+  check('pausa: race-update acepta paused y lo guarda', pauseOk.ok && pauseOk.result.data.race.status === 'paused', pauseOk.result && pauseOk.result.data);
+  check('pausa: raceIsOpen en pausa → false', H.raceIsOpen({ status: 'paused', maxRunners: null }, 0) === false);
+  const pausedReg = await callErr('registration-checkout-create', Object.assign({ raceId }, REG_BODY({ fullName: 'Quinto' })), 1);
+  check('pausa: inscribirse en carrera en pausa → 400 con mensaje de pausa', !pausedReg.ok && pausedReg.status === 400 && /en pausa/i.test(pausedReg.message || ''), pausedReg);
+  await callErr('race-update', { raceId, status: 'open' }, orgId);
+
+  // ================= 10. Frontend =================
+  section = '10-frontend';
+  console.log('\n[10] Frontend: página de carrera y paneles');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  check('frontend: index.html usa /app.js?v=20261207a', html.includes('/app.js?v=20261207a'));
+  check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
+  check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
+  check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
+  check('frontend: existe el panel organizador (view-organizer)', html.includes('id="view-organizer"'));
+  check('frontend: el inicio tiene sección de carreras', html.includes('id="homeRaces"'));
+  check('frontend: app.js carga la página de carrera', appJs.includes('function loadRace') && appJs.includes('/api/race-get'));
+  check('frontend: el formulario muestra el desglose (inscripción + Clip = total)', appJs.includes('Inscripción $') && appJs.includes('comisión Clip $') && appJs.includes('regGrossUp'));
+  check('frontend: el inicio lista inscripciones abiertas', appJs.includes('Inscripciones abiertas') && appJs.includes('/api/races'));
+  check('frontend: el panel organizador crea carreras y pide el pago', appJs.includes('function loadOrganizer') && appJs.includes('/api/race-create') && appJs.includes('Solicitar pago'));
+  check('frontend: el panel organizador exporta CSV', appJs.includes('Exportar CSV') && appJs.includes('downloadRaceCsv'));
+  check('frontend: el dueño ve organizadores y sus pagos en Gestión', appJs.includes('organizersHtml') && appJs.includes('/api/list-organizers') && appJs.includes('/api/organizer-payout-requests'));
+  check('frontend: el regreso de Clip de una inscripción muestra el dorsal', appJs.includes('Tu dorsal es el') && appJs.includes('/api/registration-checkout-status'));
+  check('frontend: el link ?race= abre la página de la carrera', appJs.includes("q.get('race')") && appJs.includes('loadRace('));
+  check('frontend: el organizador comparte el link de su carrera', appJs.includes('function shareRace') && appJs.includes('onclick="shareRace(') && appJs.includes("/?race=' + r.id"));
+  check('frontend: la CLABE del organizador se guarda por /api/set-payout-clabe', appJs.includes('saveOrgClabe') && appJs.includes('/api/set-payout-clabe'));
+  check('frontend: la confirmación de inscripción se reintenta sola cada minuto', appJs.includes('function pollRegistrationStatus') && appJs.includes('REG_POLL_INTERVAL_MS = 60000') && appJs.includes("api('/api/registration-checkout-status'"));
+  check('frontend: el reintento tiene tope de 10 intentos y un solo temporizador', appJs.includes('REG_POLL_MAX_ATTEMPTS = 10') && appJs.includes('let regPollTimer = null') && appJs.includes('function stopRegPoll'));
+  check('frontend: el regreso de Clip y Verificar pago arrancan el reintento', appJs.includes('pollRegistrationStatus(raceId, REG_POLL_MAX_ATTEMPTS)') && appJs.includes('startRegPoll(raceId)'));
+  check('frontend: al agotarse los intentos se avisa en la página', appJs.includes('Sigue sin confirmarse, vuelve a intentarlo más tarde.') && appJs.includes('reg-poll-status'));
+  check('frontend: el formulario de crear carrera tiene campo de portada', appJs.includes('id="rcCover"') && appJs.includes("'/api/race-cover-upload'"));
+  check('frontend: el panel organizador tiene botón Cambiar portada', appJs.includes('Cambiar portada') && appJs.includes('function uploadRaceCoverFile'));
+  check('frontend: la portada se sirve por /api/race-cover', appJs.includes('function raceCoverUrl') && appJs.includes("'/api/race-cover?raceId=' + raceId"));
+  check('frontend: tarjeta, página pública y panel muestran la portada', (appJs.split('raceCoverUrl(r.id)').length - 1) >= 3);
+  check('frontend: el panel organizador tiene botón Editar por carrera', appJs.includes('onclick="toggleRaceEdit(') && appJs.includes('function toggleRaceEdit') && appJs.includes('function saveRaceEdit'));
+  check('frontend: editar carrera cambia descripción, fecha límite, cupo y estado', appJs.includes("'/api/race-update'") && appJs.includes('reDesc-') && appJs.includes('reDeadline-') && appJs.includes('reMax-') && appJs.includes('reStatus-'));
+  check('frontend: el formulario de editar viene prellenado con los valores actuales', appJs.includes('id="raceEdit-') && appJs.includes('${esc(r.description') && appJs.includes('${esc(r.registrationDeadline'));
+  check('frontend: el panel organizador tiene pestañas Mis eventos y Crear evento', appJs.includes("setOrgTab('mis-eventos')") && appJs.includes("setOrgTab('crear')") && appJs.includes('>Mis eventos<') && appJs.includes('>Crear evento<'));
+  check('frontend: la pestaña activa por defecto es Mis eventos', appJs.includes("let orgTab = 'mis-eventos'"));
+  check('frontend: cambiar de pestaña re-renderiza sin volver a pedir los datos', appJs.includes('function setOrgTab') && appJs.includes('loadOrganizer(true)'));
+  check('frontend: al crear una carrera se muestra la pestaña Mis eventos', appJs.includes("orgTab = 'mis-eventos'"));
+  check('frontend: el select de editar tiene las 3 opciones (abiertas, pausa, cerrada)', appJs.includes('value="paused"') && appJs.includes('>En pausa<') && appJs.includes('value="closed"'));
+  check('frontend: el select de editar preselecciona el estado actual', appJs.includes("r.status === 'paused' ? ' selected'") && appJs.includes("r.status === 'closed' ? ' selected'"));
+  check('frontend: la lista de carreras muestra En pausa para carreras pausadas', appJs.includes("r.status === 'paused'") && appJs.includes('badge warn'));
+  check('frontend: la página pública avisa Inscripciones en pausa', appJs.includes('están en pausa por el momento') && appJs.includes("r.status === 'paused'"));
+
+  // ================= 11. Portada de carrera =================
+  section = '11-portada';
+  console.log('\n[11] Portada de la carrera: subida, lectura y permisos');
+  const noCoverYet = await callErr('race-cover-file', {}, null, { raceId });
+  check('portada: carrera sin portada → 404', !noCoverYet.ok && noCoverYet.status === 404, noCoverYet);
+  const tinyJpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const coverAthlete = await callErr('race-cover-upload', { raceId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, 2);
+  check('portada: un atleta NO puede subir portada (403)', !coverAthlete.ok && coverAthlete.status === 403, coverAthlete);
+  const coverAnon = await callErr('race-cover-upload', { raceId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, null);
+  check('portada: sin sesión → 401', !coverAnon.ok && coverAnon.status === 401, coverAnon);
+  const coverEmpty = await callErr('race-cover-upload', { raceId, dataBase64: '', mimeType: 'image/jpeg' }, orgId);
+  check('portada: sin foto → 400', !coverEmpty.ok && coverEmpty.status === 400, coverEmpty);
+  const coverBadType = await callErr('race-cover-upload', { raceId, dataBase64: tinyJpegB64, mimeType: 'text/plain' }, orgId);
+  check('portada: archivo que no es imagen → 400', !coverBadType.ok && coverBadType.status === 400, coverBadType);
+  const coverOk = await callErr('race-cover-upload', { raceId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, orgId);
+  check('portada: el organizador dueño sube la portada → 200', coverOk.ok && coverOk.result.status === 200, coverOk);
+  const afterCover = await callErr('race-get', {}, null, { raceId });
+  check('portada: race-get devuelve coverPath', afterCover.ok && !!afterCover.result.data.race.coverPath, afterCover.result && afterCover.result.data.race);
+  const racesWithCover = await callErr('races', {}, null);
+  check('portada: races devuelve coverPath', racesWithCover.ok && (racesWithCover.result.data.races || []).some(r => r.id === raceId && !!r.coverPath), racesWithCover.result && racesWithCover.result.data);
+  const coverFile = await callErr('race-cover-file', {}, null, { raceId });
+  check('portada: /api/race-cover sirve los bytes subidos', coverFile.ok && coverFile.result.file && Buffer.from(coverFile.result.file.bytes).equals(Buffer.from([0xff, 0xd8, 0xff, 0xd9])), coverFile.result && coverFile.result.file && coverFile.result.file.bytes && coverFile.result.file.bytes.length);
+  const coverAgain = await callErr('race-cover-upload', { raceId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, orgId);
+  check('portada: subir otra portada reemplaza sin error', coverAgain.ok && coverAgain.result.status === 200, coverAgain);
+  // Limpieza: borrar el archivo de portada que escribió el fileStore.
+  try { const row = readDb().races.find(x => x.id === raceId); if (row && row.coverPath) fs.unlinkSync(row.coverPath); } catch (_) {}
+
+  // ================= 12. Comprobante de pago =================
+  section = '12-comprobante';
+  console.log('\n[12] Comprobante de pago: subida solo el dueño, lectura privada');
+  const noReceiptYet = await callErr('organizer-payout-receipt-file', {}, 1, { payoutId });
+  check('comprobante: pago sin comprobante → 404', !noReceiptYet.ok && noReceiptYet.status === 404, noReceiptYet);
+  const recAthlete = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, 2);
+  check('comprobante: un atleta NO puede subir comprobante (403)', !recAthlete.ok && recAthlete.status === 403, recAthlete);
+  const recAnon = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, null);
+  check('comprobante: sin sesión → 401', !recAnon.ok && recAnon.status === 401, recAnon);
+  const recOrg = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, orgId);
+  check('comprobante: el organizador NO puede subir su propio comprobante (403, solo el dueño)', !recOrg.ok && recOrg.status === 403, recOrg);
+  const recEmpty = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: '', mimeType: 'image/jpeg' }, 1);
+  check('comprobante: sin foto → 400', !recEmpty.ok && recEmpty.status === 400, recEmpty);
+  const recBadType = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'text/plain' }, 1);
+  check('comprobante: archivo que no es imagen → 400', !recBadType.ok && recBadType.status === 400, recBadType);
+  const recMissing = await callErr('organizer-payout-receipt-upload', { payoutId: 99999, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, 1);
+  check('comprobante: pago inexistente → 404', !recMissing.ok && recMissing.status === 404, recMissing);
+  const recOk = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, 1);
+  check('comprobante: el dueño sube la captura → 200 con receiptPath', recOk.ok && recOk.result.status === 200 && !!recOk.result.data.receiptPath, recOk.result && recOk.result.data);
+  const orgWithRec = await callErr('organizer-payouts', {}, orgId);
+  check('comprobante: organizer-payouts incluye receiptPath', orgWithRec.ok && (orgWithRec.result.data.payouts || []).some(p => p.id === payoutId && !!p.receiptPath), orgWithRec.result && orgWithRec.result.data);
+  const reqsWithRec = await callErr('organizer-payout-requests', {}, 1);
+  check('comprobante: organizer-payout-requests incluye receiptPath', reqsWithRec.ok && (reqsWithRec.result.data.requests || []).some(r => r.id === payoutId && !!r.receiptPath), reqsWithRec.result && reqsWithRec.result.data);
+  const fileOwner = await callErr('organizer-payout-receipt-file', {}, 1, { payoutId });
+  check('comprobante: el dueño ve el comprobante (bytes iguales)', fileOwner.ok && fileOwner.result.file && Buffer.from(fileOwner.result.file.bytes).equals(Buffer.from([0xff, 0xd8, 0xff, 0xd9])), fileOwner.result && fileOwner.result.file && fileOwner.result.file.bytes && fileOwner.result.file.bytes.length);
+  const fileOrg = await callErr('organizer-payout-receipt-file', {}, orgId, { payoutId });
+  check('comprobante: el organizador dueño ve su comprobante', fileOrg.ok && fileOrg.result.file && Buffer.from(fileOrg.result.file.bytes).equals(Buffer.from([0xff, 0xd8, 0xff, 0xd9])), fileOrg.result && fileOrg.result.file && fileOrg.result.file.bytes && fileOrg.result.file.bytes.length);
+  const fileAthlete = await callErr('organizer-payout-receipt-file', {}, 2, { payoutId });
+  check('comprobante: un atleta NO ve el comprobante (403)', !fileAthlete.ok && fileAthlete.status === 403, fileAthlete);
+  const fileAnon = await callErr('organizer-payout-receipt-file', {}, null, { payoutId });
+  check('comprobante: sin sesión NO se ve el comprobante (401)', !fileAnon.ok && fileAnon.status === 401, fileAnon);
+  const reg2 = await callErr('register', { name: 'Org Dos', email: 'org2@test.mx', password: 'secreto1', role: 'organizer', whatsapp: '6469998877' }, null);
+  const orgId2 = reg2.ok ? reg2.result.data.user.id : null;
+  const fileOtherOrg = await callErr('organizer-payout-receipt-file', {}, orgId2, { payoutId });
+  check('comprobante: otro organizador NO ve el comprobante (403)', !fileOtherOrg.ok && fileOtherOrg.status === 403, fileOtherOrg);
+  const recAgain = await callErr('organizer-payout-receipt-upload', { payoutId, dataBase64: tinyJpegB64, mimeType: 'image/jpeg' }, 1);
+  check('comprobante: subir otro comprobante reemplaza sin error', recAgain.ok && recAgain.result.status === 200, recAgain);
+  check('frontend: el panel del dueño tiene Adjuntar comprobante', appJs.includes('Adjuntar comprobante') && appJs.includes('function uploadOrgPayoutReceipt') && appJs.includes("'/api/organizer-payout-receipt-upload'"));
+  check('frontend: el comprobante se sirve por /api/organizer-payout-receipt', appJs.includes('function payoutReceiptUrl') && appJs.includes("'/api/organizer-payout-receipt?payoutId=' + payoutId"));
+  check('frontend: el organizador ve su comprobante en Mis pagos', appJs.includes('Ver comprobante') && appJs.includes('payoutReceiptUrl(p.id)'));
+  check('frontend: el comprobante se comparte por WhatsApp', appJs.includes('Compartir por WhatsApp') && appJs.includes('function shareOrgPayoutReceipt') && appJs.includes('https://wa.me/?text='));
+  // ================= 13. WhatsApp del organizador =================
+  section = '13-whatsapp';
+  console.log('\n[13] WhatsApp del organizador: edición del dueño y compartir directo');
+  const regAth = await callErr('register', { name: 'Atleta Nuevo', email: 'atletanuevo@test.mx', password: 'secreto1', role: 'athlete' }, null);
+  check('whatsapp: un atleta se registra sin WhatsApp → 201', regAth.ok && regAth.result.status === 201, regAth);
+  const setByAthlete = await callErr('set-organizer-whatsapp', { userId: orgId, whatsapp: '6461112233' }, 2);
+  check('whatsapp: un atleta NO puede cambiar el WhatsApp de un organizador (403)', !setByAthlete.ok && setByAthlete.status === 403, setByAthlete);
+  const setByOrg = await callErr('set-organizer-whatsapp', { userId: orgId, whatsapp: '6461112233' }, orgId);
+  check('whatsapp: el propio organizador NO puede cambiarse el WhatsApp (403, solo el dueño)', !setByOrg.ok && setByOrg.status === 403, setByOrg);
+  const setAnon = await callErr('set-organizer-whatsapp', { userId: orgId, whatsapp: '6461112233' }, null);
+  check('whatsapp: sin sesión → 401', !setAnon.ok && setAnon.status === 401, setAnon);
+  const setBad = await callErr('set-organizer-whatsapp', { userId: orgId, whatsapp: '64611122' }, 1);
+  check('whatsapp: número de 8 dígitos → 400', !setBad.ok && setBad.status === 400, setBad);
+  const setAthleteTarget = await callErr('set-organizer-whatsapp', { userId: 2, whatsapp: '6461112233' }, 1);
+  check('whatsapp: ponerle WhatsApp a un atleta → 400', !setAthleteTarget.ok && setAthleteTarget.status === 400, setAthleteTarget);
+  const setMissing = await callErr('set-organizer-whatsapp', { userId: 99999, whatsapp: '6461112233' }, 1);
+  check('whatsapp: cuenta inexistente → 404', !setMissing.ok && setMissing.status === 404, setMissing);
+  const setOk = await callErr('set-organizer-whatsapp', { userId: orgId, whatsapp: '646 111-2233' }, 1);
+  check('whatsapp: el dueño guarda el WhatsApp → 200 normalizado', setOk.ok && setOk.result.status === 200 && setOk.result.data.whatsapp === '6461112233', setOk.result && setOk.result.data);
+  check('whatsapp: el número quedó guardado en la cuenta', readDb().users.find(u => u.id === orgId).whatsapp === '6461112233');
+  const listWa = await callErr('list-organizers', {}, 1);
+  check('whatsapp: list-organizers incluye el WhatsApp', listWa.ok && (listWa.result.data.organizers || []).some(o => o.id === orgId && o.whatsapp === '6461112233'), listWa.result && listWa.result.data);
+  const reqsWa = await callErr('organizer-payout-requests', {}, 1);
+  check('whatsapp: organizer-payout-requests incluye organizerWhatsapp', reqsWa.ok && (reqsWa.result.data.requests || []).some(r => r.id === payoutId && r.organizerWhatsapp === '6461112233'), reqsWa.result && reqsWa.result.data);
+  check('frontend: el registro de organizador tiene campo WhatsApp', html.includes('id="authWhatsapp"') && html.includes('WhatsApp (10 dígitos'));
+  check('frontend: el registro valida 10 dígitos antes de enviar', appJs.includes('authWhatsapp') && appJs.includes('El WhatsApp debe tener 10 dígitos.'));
+  check('frontend: el panel del dueño muestra y edita el WhatsApp del organizador', appJs.includes('Guardar WhatsApp') && appJs.includes("'/api/set-organizer-whatsapp'") && appJs.includes('orgWa-'));
+  check('frontend: compartir abre directo el chat con 52 + número cuando hay WhatsApp', appJs.includes("'https://wa.me/52' + digits") && appJs.includes('organizerWhatsapp'));
+  check('frontend: compartir usa el selector genérico cuando no hay número', appJs.includes("'https://wa.me/?text=' + encodeURIComponent(text)"));
+  // Limpieza: borrar el archivo de comprobante que escribió el fileStore.
+  try { const row = (readDb().organizerPayouts || []).find(x => x.id === payoutId); if (row && row.receiptPath) fs.unlinkSync(row.receiptPath); } catch (_) {}
+
+  cleanup();
+  console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
+  for (const [s, c] of Object.entries(sectionCounts)) console.log('  ' + s + ': ' + c.pass + '/' + (c.pass + c.fail));
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); try { cleanup(); } catch (_) {} process.exit(1); });

@@ -455,7 +455,11 @@ function cleanup() {
   check('frontend: al tope de subida hay botón "Ver mi plan"', appJs.includes('Ver mi plan'));
   check('frontend: pago pendiente trae botón "Verificar pago" (data-plan-verify, uno por pendiente)', appJs.includes('Verificar pago') && appJs.includes('data-plan-verify'));
   check('frontend: los precios de fotógrafo llevan "Mínimo $50 por foto" (no dueño)', appJs.includes('Mínimo $50 por foto'));
-  check('frontend: index.html usa /app.js?v=20261124d', html.includes('/app.js?v=20261124d'));
+  check('frontend: index.html usa /app.js?v=20261207a', html.includes('/app.js?v=20261207a'));
+  check('frontend: el panel tiene botón Compartir por evento', appJs.includes('data-share') && appJs.includes('shareEvent'));
+  check('frontend: el panel ya NO tiene botón Copiar mensaje (Orlan 2026-11-28: solo Compartir)', !appJs.includes('data-copyshare'));
+  check('frontend: el link ?event= de un próximo evento muestra el inicio con su tarjeta', appJs.includes('Las fotos estarán disponibles después de la carrera.') && appJs.includes("e.isUpcoming")); 
+  check('frontend: el inicio separa Próximos eventos de Eventos recientes', appJs.includes('Próximos eventos') && appJs.includes('evs.filter(e => e.isUpcoming)') && appJs.includes('evs.filter(e => !e.isUpcoming)'));
   check('frontend: la tarjeta de plan muestra solo el tope de fotos, sin GB', appJs.includes('fotos subidas por mes') && !appJs.includes('storageGb'));
   const joinSeg = appJs.slice(Math.max(0, appJs.indexOf('joinPrice') - 200), appJs.indexOf('joinPrice') + 600);
   check('frontend: el input de unirse lleva min=50 para no-dueño', /min="\$\{me && me\.isOwner \? 1 : 50\}"/.test(joinSeg) || /id=\\"joinPrice\\"[^>]*min=\\"50\\"/.test(joinSeg), joinSeg.slice(0, 400));
