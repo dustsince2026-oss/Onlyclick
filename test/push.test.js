@@ -296,7 +296,7 @@ function decryptPushCall(c, priv) {
   check('fuente sw: evento push con showNotification', /addEventListener\('push'/.test(swJs) && /showNotification\(title/.test(swJs));
   check('fuente sw: notificationclick abre o enfoca la URL', /addEventListener\('notificationclick'/.test(swJs) && /clients\.openWindow\(url\)/.test(swJs));
   check('fuente sw: el caché subió a onlyclick-shell-v4', /onlyclick-shell-v4/.test(swJs) && !/onlyclick-shell-v3/.test(swJs));
-  check('fuente index: usa /app.js?v=20261207a', html.includes('/app.js?v=20261207a'));
+  check('fuente index: usa /app.js?v=20261207b', html.includes('/app.js?v=20261207b'));
 
   // ---- K) Frontend con jsdom: el botón sale en el panel del dueño ----
   async function makeDom(role) {
@@ -367,6 +367,61 @@ function decryptPushCall(c, priv) {
     } else { check('frontend atleta: loadPhotographer accesible', false); }
     domAthlete.window.close();
   } catch (e) { console.error('Error en K atleta:', e); fail++; try { domAthlete.window.close(); } catch (_) {} }
+
+  // ---- L) Aviso de primer arranque (2026-12-07): se pregunta UNA vez
+  // al abrir la app (Sí o Ahora no) y jamás se vuelve a preguntar en
+  // ese teléfono. El permiso del navegador solo se pide al picar Sí.
+  check('fuente index: aviso de primer arranque en el inicio', html.includes('pushFirstRun') && html.includes('pushFirstRunYes') && html.includes('pushFirstRunNo') && html.includes('Ahora no'));
+  check('fuente app: decisión guardada en localStorage (oc-push-asked)', /PUSH_FIRST_RUN_KEY = 'oc-push-asked'/.test(appJs) && /localStorage\.getItem\(PUSH_FIRST_RUN_KEY\)/.test(appJs) && /localStorage\.setItem\(PUSH_FIRST_RUN_KEY, '1'\)/.test(appJs));
+  check('fuente app: maybeShowPushFirstRun se llama al arrancar con sesión', /wireAccountPushButton\(\);\s*\n\s*maybeShowPushFirstRun\(\);/.test(appJs));
+  check('fuente app: el aviso de primer arranque no pide el permiso solo (sin requestPermission)', (() => { const m = appJs.match(/async function maybeShowPushFirstRun\(\) \{[\s\S]*?\n\}/); return !!m && !m[0].includes('requestPermission'); })());
+  check('fuente app: el Sí reusa el toggle y el No solo guarda la decisión', /pushFirstRunYes/.test(appJs) && /togglePushNotifications\('#pushFirstRunYes'/.test(appJs) && /pushFirstRunNo/.test(appJs) && /markPushFirstRunAnswered\(\)/.test(appJs));
+  check('fuente app: tras contestar, el aviso de Notificaciones tampoco vuelve a salir', /if \(pushFirstRunAnswered\(\)\) \{ nudge\.style\.display = 'none'; return; \}/.test(appJs));
+
+  // jsdom con soporte push simulado: el aviso sale, el "Ahora no" lo
+  // guarda y no vuelve a salir; el "Sí" suscribe y también lo guarda.
+  function stubPushSupport(dom) {
+    const { window } = dom;
+    window.Notification = { permission: 'default', requestPermission: async () => 'granted' };
+    window.PushManager = function () {};
+    const reg = { pushManager: { getSubscription: async () => null, subscribe: async () => ({ toJSON: () => ({ endpoint: 'https://fcm.test/first-run', keys: { p256dh: 'x', auth: 'y' } }), unsubscribe: async () => {} }) } };
+    Object.defineProperty(window.navigator, 'serviceWorker', { value: { ready: Promise.resolve(reg) }, configurable: true });
+    return reg;
+  }
+  const domNo = await makeDom('athlete');
+  try {
+    const card = domNo.d.getElementById('pushFirstRun');
+    check('frontend atleta: el aviso de primer arranque existe pero sale oculto sin soporte push (jsdom)', !!card && card.style.display === 'none', card ? card.style.display : 'sin tarjeta');
+    check('frontend atleta: sin soporte no se guarda decisión (se preguntará en un navegador que sí soporte)', domNo.window.localStorage.getItem('oc-push-asked') === null, domNo.window.localStorage.getItem('oc-push-asked'));
+    stubPushSupport(domNo);
+    await domNo.window.maybeShowPushFirstRun();
+    await sleep(300);
+    check('frontend atleta: con soporte, el aviso sale al abrir la app', card.style.display === '', card.style.display);
+    domNo.d.getElementById('pushFirstRunNo').click();
+    await sleep(100);
+    check('frontend atleta: "Ahora no" guarda la decisión y esconde el aviso', domNo.window.localStorage.getItem('oc-push-asked') === '1' && card.style.display === 'none', domNo.window.localStorage.getItem('oc-push-asked'));
+    await domNo.window.maybeShowPushFirstRun();
+    await sleep(200);
+    check('frontend atleta: tras contestar, el aviso NO vuelve a salir jamás', card.style.display === 'none', card.style.display);
+    await domNo.window.wireNotifPushNudge();
+    await sleep(100);
+    check('frontend atleta: tras contestar "Ahora no", el aviso de Notificaciones tampoco sale', domNo.d.getElementById('pushNudge').style.display === 'none', domNo.d.getElementById('pushNudge').style.display);
+    domNo.window.close();
+  } catch (e) { console.error('Error en L (No):', e); fail++; try { domNo.window.close(); } catch (_) {} }
+
+  const domYes = await makeDom('athlete');
+  try {
+    const card = domYes.d.getElementById('pushFirstRun');
+    stubPushSupport(domYes);
+    await domYes.window.maybeShowPushFirstRun();
+    await sleep(300);
+    check('frontend atleta (Sí): el aviso sale al abrir la app', card.style.display === '', card.style.display);
+    domYes.d.getElementById('pushFirstRunYes').click();
+    await sleep(600);
+    check('frontend atleta (Sí): al picar Sí se guarda la decisión y el aviso se esconde', domYes.window.localStorage.getItem('oc-push-asked') === '1' && card.style.display === 'none', domYes.window.localStorage.getItem('oc-push-asked'));
+    check('frontend atleta (Sí): el botón de Mi cuenta sigue existiendo para reactivar después', !!domYes.d.getElementById('pushEnableBtnAcct'));
+    domYes.window.close();
+  } catch (e) { console.error('Error en L (Sí):', e); fail++; try { domYes.window.close(); } catch (_) {} }
 
   global.fetch = realFetch;
   try { fs.unlinkSync(DB_FILE); } catch (_) {}
