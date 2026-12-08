@@ -475,6 +475,12 @@
       <p id="notifFormStatus" class="muted"></p>
     </div>
     <p id="notifStatus" class="muted"></p>
+    <div id="pushNudge" class="card">
+      <p><strong>¿Quieres que te avisemos cuando lleguen tus fotos o te llegue un mensaje?</strong></p>
+      <p class="muted">Activa las notificaciones en este teléfono y te suena arriba cuando haya algo nuevo.</p>
+      <div class="row"><button id="pushEnableBtnNotif" class="primary">Activar notificaciones en este teléfono</button></div>
+      <p id="pushStatusNotif" class="muted"></p>
+    </div>
     <div id="notifList"></div>
   </section>
 
@@ -531,6 +537,12 @@
         <h2 id="profileTitle">Mi cuenta</h2>
         <p id="profileInfo" class="muted"></p>
         <button id="profileLogout" class="secondary">Cerrar sesión</button>
+      </div>
+      <div class="card" id="pushAcctCard">
+        <h3>Notificaciones en este teléfono</h3>
+        <p class="muted">¿Quieres que te avisemos cuando lleguen tus fotos o te llegue un mensaje de OnlyClick? Actívalas y te suena arriba en el teléfono.</p>
+        <div class="row"><button id="pushEnableBtnAcct" class="primary sec-btn-gold">Activar notificaciones en este teléfono</button></div>
+        <p id="pushStatusAcct" class="muted"></p>
       </div>
       <button id="rewardsBtn" class="primary" style="width:100%;margin:0 0 16px">🎁 Recompensas</button>
       <section id="view-photographer" class="card" style="display:none">
@@ -641,6 +653,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261205a"></script>
+<script src="/app.js?v=20261207a"></script>
 </body>
 </html>

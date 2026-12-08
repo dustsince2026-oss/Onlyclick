@@ -576,6 +576,7 @@ async function refreshAuth() {
       refreshNotifBadge();
       checkRewardsOnce();
       syncPushSubscription();
+      wireAccountPushButton();
     } else {
       updateNotificationsNav();
       updateNotifBadge(0);
@@ -3431,7 +3432,7 @@ async function loadPhotographer() {
   // botón pide el permiso y suscribe este teléfono; el de prueba manda
   // un push para comprobar que suena.
   const pushBtn = $('#pushEnableBtn');
-  if (pushBtn) { pushBtn.onclick = togglePushNotifications; refreshPushButton(); }
+  if (pushBtn) { pushBtn.onclick = () => togglePushNotifications(); refreshPushButton(); }
   const pushTestBtn = $('#pushTestBtn');
   if (pushTestBtn) pushTestBtn.onclick = sendPushTest;
   // Dueño: copiar la CLABE del fotógrafo para pagarle.
@@ -3942,6 +3943,7 @@ function checkRewardsOnce() {
 async function loadNotifications() {
   const list = $('#notifList'), status = $('#notifStatus'), form = $('#notifForm');
   if (form) form.style.display = (me && me.isOwner) ? '' : 'none';
+  wireNotifPushNudge();
   try {
     const r = await api('/api/list-announcements');
     const items = r.announcements || [];
@@ -3967,13 +3969,14 @@ function audienceLabel(aud) {
   return 'Para fotógrafos';
 }
 
-// ---- Notificaciones push web (2026-11-30, solo el dueño) ----
-// El permiso se pide SOLO al picar el botón del panel: los navegadores
-// castigan el auto-prompt al cargar. Si el navegador no soporta push,
-// el botón simplemente explica que no se puede en ese teléfono.
-// La suscripción de ESTE navegador se re-sincroniza con el servidor
-// en cada arranque con sesión de dueño (idempotente: el mismo endpoint
-// no se duplica en el servidor).
+// ---- Notificaciones push web (2026-11-30; desde 2026-12-07 también
+// para atletas y fotógrafos, no solo el dueño) ----
+// El permiso se pide SOLO al picar el botón de activar: los
+// navegadores castigan el auto-prompt al cargar. Si el navegador no
+// soporta push, el botón simplemente explica que no se puede en ese
+// teléfono. La suscripción de ESTE navegador se re-sincroniza con el
+// servidor en cada arranque con sesión (idempotente: el mismo
+// endpoint no se duplica en el servidor).
 function pushSupported() {
   return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
 }
@@ -3987,7 +3990,7 @@ function urlBase64ToUint8Array(base64String) {
 }
 async function syncPushSubscription() {
   try {
-    if (!me || !me.isOwner || !pushSupported()) return;
+    if (!me || !pushSupported()) return;
     if (Notification.permission !== 'granted') return;
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
@@ -3995,10 +3998,14 @@ async function syncPushSubscription() {
     await api('/api/push-subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
   } catch (_) { /* la suscripción es opcional: la app sigue igual */ }
 }
-// Estado del botón en el panel del dueño: activado (este teléfono ya
-// está suscrito), desactivado, o no soportado en este navegador.
-async function refreshPushButton() {
-  const btn = $('#pushEnableBtn'), st = $('#pushStatus'), testBtn = $('#pushTestBtn');
+// Estado del botón de push: activado (este teléfono ya está
+// suscrito), desactivado, o no soportado en este navegador. Sin
+// argumentos usa el botón del panel del dueño; los botones de Mi
+// cuenta y de Notificaciones pasan sus propios ids y su texto (el de
+// prueba solo existe en el panel del dueño: testBtnId null = no hay).
+const PUSH_ON_TEXT_ATHLETE = 'Activadas en este teléfono: te suena cuando lleguen tus fotos o te llegue un mensaje de OnlyClick.';
+async function refreshPushButton(btnId, statusId, testBtnId, onText) {
+  const btn = $(btnId || '#pushEnableBtn'), st = $(statusId || '#pushStatus'), testBtn = testBtnId === undefined ? $('#pushTestBtn') : (testBtnId ? $(testBtnId) : null);
   if (!btn) return;
   if (!pushSupported()) {
     btn.disabled = true;
@@ -4013,7 +4020,7 @@ async function refreshPushButton() {
     if (sub) {
       btn.textContent = 'Desactivar notificaciones en este teléfono';
       btn.dataset.pushOn = '1';
-      if (st) st.textContent = 'Activadas en este teléfono: te suena cuando haya un fotógrafo nuevo, una venta o un pago pendiente.';
+      if (st) st.textContent = onText || 'Activadas en este teléfono: te suena cuando haya un fotógrafo nuevo, una venta o un pago pendiente.';
       if (testBtn) testBtn.disabled = false;
     } else {
       btn.textContent = 'Activar notificaciones en este teléfono';
@@ -4025,8 +4032,8 @@ async function refreshPushButton() {
     if (st) st.textContent = 'No se pudo revisar el estado de las notificaciones.';
   }
 }
-async function togglePushNotifications() {
-  const btn = $('#pushEnableBtn'), st = $('#pushStatus');
+async function togglePushNotifications(btnId, statusId, testBtnId, onText) {
+  const btn = $(btnId || '#pushEnableBtn'), st = $(statusId || '#pushStatus');
   if (!btn || !pushSupported()) return;
   btn.disabled = true;
   try {
@@ -4051,8 +4058,44 @@ async function togglePushNotifications() {
     if (st) st.textContent = 'No se pudieron activar: ' + (e.message || 'error del navegador.');
   } finally {
     btn.disabled = false;
-    refreshPushButton();
+    await refreshPushButton(btnId, statusId, testBtnId, onText);
   }
+}
+// Conecta un botón de push (Mi cuenta o Notificaciones) con el
+// mismo toggle del panel del dueño. Si se pasa nudgeId, el aviso
+// suave se esconde solo cuando ya está suscrito.
+async function wirePushButton(btnId, statusId, onText, nudgeId) {
+  const btn = $(btnId);
+  if (!btn) return;
+  const updateNudge = () => {
+    if (!nudgeId) return;
+    const n = $(nudgeId);
+    if (n) n.style.display = (btn.dataset.pushOn === '1') ? 'none' : '';
+  };
+  btn.onclick = async () => { await togglePushNotifications(btnId, statusId, null, onText); updateNudge(); };
+  await refreshPushButton(btnId, statusId, null, onText);
+  updateNudge();
+}
+// Botón de push en Mi cuenta (atletas y fotógrafos, 2026-12-07). Para
+// el organizador no hay avisos, así que la tarjeta se esconde. El
+// aviso suave es la propia tarjeta: pregunta si quieren que les suene
+// y solo pide el permiso al picar el botón.
+async function wireAccountPushButton() {
+  const card = $('#pushAcctCard');
+  if (!card) return;
+  if (!me || me.role === 'organizer') { card.style.display = 'none'; return; }
+  card.style.display = '';
+  await wirePushButton('#pushEnableBtnAcct', '#pushStatusAcct', PUSH_ON_TEXT_ATHLETE);
+}
+// Aviso suave en Notificaciones (2026-12-07): pregunta si quieren que
+// les suene cuando llegue un mensaje; solo pide el permiso al picar el
+// botón. Se esconde solo cuando ya está suscrito.
+async function wireNotifPushNudge() {
+  const nudge = $('#pushNudge');
+  if (!nudge) return;
+  if (!me || me.role === 'organizer') { nudge.style.display = 'none'; return; }
+  nudge.style.display = '';
+  await wirePushButton('#pushEnableBtnNotif', '#pushStatusNotif', PUSH_ON_TEXT_ATHLETE, '#pushNudge');
 }
 async function sendPushTest() {
   const st = $('#pushStatus');
