@@ -2048,45 +2048,67 @@ async function photoFile(store, user, photoId, req) {
   // cover-file y no se bloquea).
   if (ev.isUpcoming && !(user && user.isOwner)) throw err(404, 'Foto no encontrada.');
   const inline = req && req.query && req.query.inline === '1';
+  const thumbRequested = req && req.query && req.query.thumb === '1';
   if (!ev.freeMode && !inline) {
     // Evento de pago: la vista previa (inline) se permite para ver la foto,
     // pero la descarga del archivo original exige haberla comprado.
-    // Nota: esta versión no añade marca de agua a la vista previa; si el
-    // fotógrafo vende fotos, conviene añadirla antes de cobrar de verdad.
     if (!user) throw err(401, 'Inicia sesión para descargar esta foto.');
     // Solo el fotógrafo DE ESTA FOTO (o el dueño) descarga gratis: los
     // demás fotógrafos son corredores como cualquier otro y deben comprar.
     if (!(await isPhotoOwner(user, photo, ev)) && !(await store.hasDownload(user.id, photo.id))) throw err(403, 'Esta foto es de pago. Cómprala primero.');
+  }
+  // ¿Quién ve el original limpio? El dueño, el fotógrafo de esta foto o
+  // quien ya la compró. Los demás solo ven vista previa con marca quemada
+  // (en evento gratis no hay marca: privileged es true para todos).
+  // Sin sesión, nadie es privileged en evento de pago.
+  let privileged = true;
+  if (!ev.freeMode) {
+    privileged = !!user && ((await isPhotoOwner(user, photo, ev)) || (await store.hasDownload(user.id, photo.id)));
   }
   // Miniatura para la galería (?thumb=1): si la foto tiene miniatura se
   // sirve esa (~30-50 KB en vez de ~300 KB); si no tiene (fotos subidas
   // antes de las miniaturas) se cae a la foto completa sin error.
   let bytes = null;
   let mimeType = photo.mimeType;
-  if (req && req.query && req.query.thumb === '1') {
+  if (thumbRequested) {
     bytes = await store.readThumbBytes(photo);
     if (bytes) mimeType = 'image/jpeg';
   }
-  // Vista previa con marca de agua (evento de pago, sin compra): la vista
-  // previa (inline) de quien no ha comprado sirve la miniatura de 400px
-  // en vez del original, y el frontend le pone encima el texto
-  // "ONLYCLICK • VISTA PREVIA". Si no hay miniatura (fotos viejas), cae
-  // al original, pero el texto del frontend sigue visible. El original
-  // solo se descarga con compra (o siendo el fotógrafo).
-  if (!bytes && inline && !ev.freeMode && !(user && ((await isPhotoOwner(user, photo, ev)) || await store.hasDownload(user.id, photo.id)))) {
+  // Vista previa con marca de agua quemada (evento de pago, sin compra):
+  // la vista previa (inline) de quien no ha comprado sirve la miniatura
+  // de 400px en vez del original. Si no hay miniatura (fotos viejas),
+  // se baja el original a 400px dentro de watermarkPreview y se marca
+  // igual: la vista previa nunca sale sin marca ni en grande. El
+  // original solo se descarga con compra (o siendo el fotógrafo).
+  // El frontend sigue poniendo encima el texto "ONLYCLICK • VISTA
+  // PREVIA" (public/app.js), que no estorba.
+  if (!bytes && inline && !ev.freeMode && !privileged) {
     bytes = await store.readThumbBytes(photo);
     if (bytes) mimeType = 'image/jpeg';
   }
   if (!bytes) bytes = await store.readPhotoBytes(photo);
+  // Marca quemada en los bytes (api/_lib/watermark.js, jpeg-js puro):
+  // vista previa (miniatura o inline) de evento de pago para quien no
+  // compró. Si el marcado falla por cualquier motivo, la vista previa
+  // se sirve sin marca en vez de romperse: nunca se bloquea la foto.
+  let watermarked = false;
+  if (!ev.freeMode && !privileged && (inline || thumbRequested)) {
+    try {
+      const { watermarkPreview } = require('./watermark');
+      const wm = watermarkPreview(bytes, mimeType);
+      if (wm) { bytes = wm.buffer; mimeType = 'image/jpeg'; watermarked = true; }
+    } catch (_) { /* sin marca, la vista previa sigue sirviéndose */ }
+  }
   // ¿Se puede guardar en el caché del edge de Vercel? Solo cuando los
   // bytes NO dependen de quién pide: la miniatura es siempre la misma, y
   // la foto completa de un evento gratis también. En un evento de pago la
   // misma URL devuelve la miniatura (sin comprar) o el original
   // (comprado): si el edge la guardara, quien compró podría recibir la
   // miniatura o quien no compró el original. La descarga (sin inline)
-  // nunca se cachea: exige sesión y compra. (El wrapper api/photo.js
+  // nunca se cachea: exige sesión y compra. La vista previa MARCADA
+  // tampoco se cachea: depende de quién pide. (El wrapper api/photo.js
   // traduce este flag a s-maxage o a no-store.)
-  const cacheable = (req && req.query && req.query.thumb === '1') || (inline && ev.freeMode);
+  const cacheable = !watermarked && (thumbRequested || (inline && ev.freeMode));
   return { status: 200, file: { bytes, mimeType, filename: `onlyclick-foto-${photo.id}.${(photo.filename || 'foto.jpg').split('.').pop() || 'jpg'}`, inline: req && req.query && req.query.inline === '1', cacheable } };
 }
 
