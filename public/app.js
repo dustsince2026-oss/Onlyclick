@@ -30,7 +30,10 @@ let token = localStorage.getItem('onlyclick_token') || '';
 // (comportamiento viejo, seguro); solo los sitios que SABEN que el
 // evento es visible pasan needsToken=false.
 function imgToken() { return token ? '&token=' + encodeURIComponent(token) : ''; }
-function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1' + (needsToken === false ? '' : imgToken()); }
+// &wm=1: versión de la marca de agua quemada (2026-12-08). Cambia la URL
+// para que los teléfonos que guardaron la miniatura LIMPIA de antes del
+// deploy la vuelvan a bajar, esta vez marcada (la marcada es no-store).
+function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1&wm=1' + (needsToken === false ? '' : imgToken()); }
 function coverImgUrl(eventId, needsToken) { return '/api/cover?eventId=' + eventId + (needsToken === false ? '' : imgToken()); }
 function raceCoverUrl(raceId) { return '/api/race-cover?raceId=' + raceId; }
 // URL del comprobante de un pago a organizador (privada: el token va en
