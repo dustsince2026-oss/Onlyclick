@@ -282,6 +282,15 @@
 <main>
   <!-- INICIO: hero nuevo + eventos recientes -->
   <section id="view-home">
+    <!-- Aviso de notificaciones al abrir la app (2026-12-07): se pregunta
+         UNA sola vez (Sí o Ahora no) y no se vuelve a preguntar jamás en
+         este teléfono; el permiso del navegador solo se pide al picar Sí. -->
+    <div id="pushFirstRun" class="card" style="display:none">
+      <p><strong>¿Quieres que te avisemos cuando lleguen tus fotos o te llegue un mensaje?</strong></p>
+      <p class="muted">Activa las notificaciones en este teléfono y te suena arriba cuando haya algo nuevo.</p>
+      <div class="row"><button id="pushFirstRunYes" class="primary">Sí, activar notificaciones</button><button id="pushFirstRunNo" class="secondary">Ahora no</button></div>
+      <p id="pushFirstRunStatus" class="muted"></p>
+    </div>
     <div class="hero" id="hero">
       <div class="hero-content">
         <p class="hero-kicker">FOTOS DE CARRERA CON IA</p>
@@ -653,6 +662,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261207a"></script>
+<script src="/app.js?v=20261207b"></script>
 </body>
 </html>
