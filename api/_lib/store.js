@@ -45,6 +45,8 @@ const fileStore = {
   async setPayoutClabe(userId, clabe) { const db = loadDb(); const u = db.users.find(x => x.id === Number(userId)); if (!u) return null; u.payoutClabe = clabe; saveDb(db); return u; },
   // Todos los fotógrafos (dueño incluido) con sus datos de aprobación.
   async listPhotographers() { return loadDb().users.filter(u => u.role === 'photographer').sort((a, b) => a.id - b.id); },
+  // Usuarios por rol (fan-out push de avisos, 2026-12-07): solo ids.
+  async listUsersByRole(role) { return loadDb().users.filter(u => u.role === role).sort((a, b) => a.id - b.id).map(u => ({ id: u.id })); },
   // Conteo de cuentas por rol (panel del dueño, 2026-12-05): total +
   // desglose. "otros" agrupa cualquier rol distinto de los tres
   // conocidos, así el total siempre es la suma del desglose.
@@ -739,6 +741,22 @@ const supabaseStore = {
     return mapUser(data);
   },
   async listPhotographers() { const { data } = await supabase().from('users').select().eq('role', 'photographer').order('id'); return (data || []).map(mapUser); },
+  // Usuarios por rol (fan-out push de avisos, 2026-12-07): solo ids,
+  // paginado para no toparse con el tope de 1000 filas de PostgREST.
+  async listUsersByRole(role) {
+    try {
+      const ids = [];
+      const PAGE = 1000, MAX = 20000;
+      for (let from = 0; from < MAX; from += PAGE) {
+        const { data, error } = await supabase().from('users').select('id').eq('role', role).order('id').range(from, from + PAGE - 1);
+        if (error) throw new Error(error.message);
+        const r = data || [];
+        ids.push(...r.map(x => ({ id: x.id })));
+        if (r.length < PAGE) break;
+      }
+      return ids;
+    } catch (_) { return []; }
+  },
   // Conteo exacto de cuentas por rol (panel del dueño, 2026-12-05):
   // 4 conteos head en paralelo, sin traer filas. "otros" = total menos
   // los tres roles conocidos, así el total siempre es la suma del

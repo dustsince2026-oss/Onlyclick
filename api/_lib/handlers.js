@@ -3611,7 +3611,36 @@ async function createAnnouncement(store, user, body) {
   if (!bodyText) throw err(400, 'La noticia necesita un mensaje.');
   if (bodyText.length > 500) throw err(400, 'El mensaje no puede tener más de 500 caracteres.');
   const a = await store.createAnnouncement({ title, body: bodyText, audience, createdBy: user.id });
+  // Push a la audiencia (2026-12-07): el aviso también suena arriba
+  // en el teléfono de cada atleta/fotógrafo que haya activado las
+  // notificaciones. Fire-and-forget: nunca rompe la publicación.
+  sendAnnouncementPush(store, audience, user.id, title, bodyText).catch(() => {});
   return { status: 201, data: { announcement: { id: a.id, title: a.title, body: a.body, audience: a.audience || 'photographers', createdAt: a.createdAt } } };
+}
+
+// Fan-out push de un aviso del dueño (2026-12-07): resuelve los
+// userId de la audiencia (atletas / fotógrafos / todos) y manda el
+// mismo título/cuerpo como push a cada uno. El autor nunca se avisa
+// a sí mismo. En lotes de 10 en paralelo para no tardar con ~120
+// usuarios. Nunca lanza: sendPushToUser ya es tolerante a fallos y
+// aquí se traga cualquier error. Sin suscripción push, el usuario
+// solo ve la campanita (eso ya existe).
+async function resolveAnnouncementAudience(store, audience) {
+  const ids = new Set();
+  const add = (rows) => { for (const u of rows || []) if (u && u.id != null) ids.add(Number(u.id)); };
+  if (typeof store.listUsersByRole !== 'function') return [];
+  if (audience === 'athletes' || audience === 'all') add(await store.listUsersByRole('athlete'));
+  if (audience === 'photographers' || audience === 'all') add(await store.listUsersByRole('photographer'));
+  return [...ids];
+}
+async function sendAnnouncementPush(store, audience, authorId, title, body) {
+  try {
+    const targets = (await resolveAnnouncementAudience(store, audience)).filter(id => Number(id) !== Number(authorId));
+    const BATCH = 10;
+    for (let i = 0; i < targets.length; i += BATCH) {
+      await Promise.allSettled(targets.slice(i, i + BATCH).map(id => push.sendPushToUser(store, id, { title, body, url: '/' })));
+    }
+  } catch (e) { console.error('[push-aviso] ' + (e.message || e)); }
 }
 
 async function listAnnouncements(store, user) {
