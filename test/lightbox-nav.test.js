@@ -11,6 +11,12 @@
 //  5) En los resultados de la búsqueda por dorsal (5 fotos) se navega
 //     solo dentro de esos 5, no del álbum completo.
 //  6) Con una sola foto no se muestran los botones de navegación.
+//  7) Al cerrar la vista ampliada desde una búsqueda por dorsal se vuelve
+//     a los resultados de esa búsqueda (en el evento y en el inicio), no
+//     al álbum completo ni a la lista de eventos (2026-12-08, Orlan).
+//  8) Arrastrar con el puntero (ratón) también pasa de foto, con el mismo
+//     umbral de 50 px; el arrastre vertical y el gesto con dos dedos no
+//     pasan; con puntero no se duplica el paso con los eventos táctiles.
 const { JSDOM } = require('/home/hatch/workspace/onlyclick-form-fotografos/node_modules/jsdom');
 const fs = require('fs');
 const path = require('path');
@@ -48,10 +54,28 @@ function makeMock() {
   };
 }
 
-async function boot() {
+async function boot(opts) {
   const dom = new JSDOM(html, { url: 'https://onlyclick-zeta.vercel.app/', runScripts: 'dangerously', pretendToBeVisual: true });
   const { window } = dom;
   const d = window.document;
+  // jsdom no trae PointerEvent: con opts.pointer se define uno mínimo
+  // antes de cargar app.js, para probar el camino de puntero (ratón).
+  // Sin opts.pointer se quita a propósito, para probar el camino táctil
+  // de respaldo (este jsdom SÍ lo define; en un navegador viejo sin
+  // PointerEvent el código toma ese mismo camino).
+  if (opts && opts.pointer) {
+    window.PointerEvent = class extends window.Event {
+      constructor(type, init) {
+        super(type, init);
+        this.pointerId = (init && init.pointerId) || 0;
+        this.isPrimary = init ? init.isPrimary !== false : true;
+        this.clientX = (init && init.clientX) || 0;
+        this.clientY = (init && init.clientY) || 0;
+      }
+    };
+  } else {
+    window.PointerEvent = undefined;
+  }
   window.fetch = makeMock();
   window.URL.createObjectURL = () => 'blob:fake';
   window.URL.revokeObjectURL = () => {};
@@ -81,6 +105,12 @@ function swipe(d, lbEl, x0, y0, x1, y1, touches) {
 }
 function key(d, k) {
   d.dispatchEvent(new d.defaultView.KeyboardEvent('keydown', { key: k, bubbles: true }));
+}
+function pointerSwipe(d, lbEl, x0, y0, x1, y1, second) {
+  const PE = d.defaultView.PointerEvent;
+  lbEl.dispatchEvent(new PE('pointerdown', { bubbles: true, pointerId: 1, isPrimary: true, clientX: x0, clientY: y0 }));
+  if (second) lbEl.dispatchEvent(new PE('pointerdown', { bubbles: true, pointerId: 2, isPrimary: false, clientX: x0 + 20, clientY: y0 + 20 }));
+  lbEl.dispatchEvent(new PE('pointerup', { bubbles: true, pointerId: 1, isPrimary: true, clientX: x1, clientY: y1 }));
 }
 
 (async () => {
@@ -172,6 +202,70 @@ function key(d, k) {
   await sleep(20);
   check('una foto: botones ‹ › ocultos', d.querySelector('#lbPrev').style.display === 'none' && d.querySelector('#lbNext').style.display === 'none');
   check('una foto: contador oculto', d.querySelector('#lbCounter').style.display === 'none');
+
+  // I) Cerrar desde una búsqueda por dorsal DENTRO del evento vuelve a
+  // los resultados, no al álbum completo (el bug reportado por Orlan).
+  const b2 = await boot();
+  const d2 = b2.d, w2 = b2.window;
+  const lbEl2 = d2.querySelector('#lightbox');
+  await w2.loadEventDetail(3);
+  await sleep(50);
+  await w2.runBibSearch('058');
+  await sleep(50);
+  check('cerrar en evento: la búsqueda muestra 5 fotos en la cuadrícula', d2.querySelectorAll('#evGrid img[data-open]').length === 5, d2.querySelectorAll('#evGrid img[data-open]').length);
+  d2.querySelector('#evGrid img[data-open="202"]').click();
+  await sleep(20);
+  check('cerrar en evento: se abre la 202 con contador 2 / 5', lbImgId(d2) === 202 && d2.querySelector('#lbCounter').textContent === '2 / 5', { img: lbImgId(d2), contador: d2.querySelector('#lbCounter').textContent });
+  w2.closeLightbox();
+  await sleep(80);
+  check('cerrar en evento: la vista ampliada se cierra', d2.querySelector('#lightbox').style.display === 'none', d2.querySelector('#lightbox').style.display);
+  check('cerrar en evento: vuelven los 5 resultados del dorsal 058', d2.querySelectorAll('#evGrid img[data-open]').length === 5, d2.querySelectorAll('#evGrid img[data-open]').length);
+  check('cerrar en evento: el título del dorsal sigue visible', (d2.querySelector('#evGrid').textContent || '').includes('dorsal 058'), d2.querySelector('#evGrid').textContent);
+
+  // J) Cerrar desde una búsqueda por dorsal en el INICIO vuelve a los
+  // resultados, no a la lista de eventos.
+  const b3 = await boot();
+  const d3 = b3.d, w3 = b3.window;
+  await w3.runBibSearch('058');
+  await sleep(50);
+  check('cerrar en inicio: la búsqueda muestra 5 fotos', d3.querySelectorAll('#searchResults img[data-open]').length === 5, d3.querySelectorAll('#searchResults img[data-open]').length);
+  d3.querySelector('#searchResults img[data-open="203"]').click();
+  await sleep(20);
+  check('cerrar en inicio: se abre la 203 con contador 3 / 5', lbImgId(d3) === 203 && d3.querySelector('#lbCounter').textContent === '3 / 5', { img: lbImgId(d3), contador: d3.querySelector('#lbCounter').textContent });
+  w3.closeLightbox();
+  await sleep(80);
+  check('cerrar en inicio: la vista ampliada se cierra', d3.querySelector('#lightbox').style.display === 'none', d3.querySelector('#lightbox').style.display);
+  check('cerrar en inicio: vuelven los 5 resultados del dorsal 058', d3.querySelectorAll('#searchResults img[data-open]').length === 5, d3.querySelectorAll('#searchResults img[data-open]').length);
+  check('cerrar en inicio: el título del dorsal sigue visible', (d3.querySelector('#searchResults').textContent || '').includes('dorsal 058'), d3.querySelector('#searchResults').textContent);
+
+  // K) Arrastrar con el puntero (ratón) pasa de foto; vertical, corto y
+  // con dos dedos no pasan; el táctil no duplica el paso con puntero.
+  const b4 = await boot({ pointer: true });
+  const d4 = b4.d, w4 = b4.window;
+  const lbEl4 = d4.querySelector('#lightbox');
+  await w4.loadEventDetail(3);
+  await sleep(50);
+  d4.querySelector('img[data-open="102"]').click();
+  await sleep(20);
+  check('puntero: se abre la foto 102', lbImgId(d4) === 102, lbImgId(d4));
+  pointerSwipe(d4, lbEl4, 300, 200, 200, 200);
+  await sleep(20);
+  check('puntero ←: pasa a la foto 103', lbImgId(d4) === 103, lbImgId(d4));
+  pointerSwipe(d4, lbEl4, 200, 200, 300, 200);
+  await sleep(20);
+  check('puntero →: vuelve a la foto 102', lbImgId(d4) === 102, lbImgId(d4));
+  pointerSwipe(d4, lbEl4, 200, 200, 210, 320);
+  await sleep(20);
+  check('puntero vertical: no cambia de foto', lbImgId(d4) === 102, lbImgId(d4));
+  pointerSwipe(d4, lbEl4, 200, 200, 230, 200);
+  await sleep(20);
+  check('puntero corto (<50 px): no cambia de foto', lbImgId(d4) === 102, lbImgId(d4));
+  pointerSwipe(d4, lbEl4, 300, 200, 200, 200, true);
+  await sleep(20);
+  check('puntero con dos dedos: no cambia de foto', lbImgId(d4) === 102, lbImgId(d4));
+  swipe(d4, lbEl4, 300, 200, 200, 200);
+  await sleep(20);
+  check('puntero: el gesto táctil no duplica el paso', lbImgId(d4) === 102, lbImgId(d4));
 
   console.log(`\nlightbox-nav.test.js: ${pass} pasaron, ${fail} fallaron.`);
   process.exit(fail ? 1 : 0);
