@@ -52,6 +52,9 @@ let homeEvents = []; // eventos CON fotos para el selector de carrera del modal 
 let lightboxPhoto = null;
 let lightboxFreeMode = true;
 let lightboxPriceMxn = 0;
+let lightboxList = []; // fotos entre las que se navega en la vista ampliada
+let lightboxIndex = -1; // posición de la foto abierta dentro de lightboxList
+let lightboxReplacing = false; // al pasar de foto no se apila historial: se reemplaza la entrada
 let currentEventHidden = false; // ¿el evento abierto es oculto? (para el token de la foto ampliada)
 let payReturnHandled = false; // regreso desde Clip ya procesado (no abrir links profundos encima)
 let pendingCapError = ''; // error de tope de subida: se muestra al terminar de redibujar el panel
@@ -1693,7 +1696,7 @@ async function openSoldPhoto(photoId, eventId) {
   try {
     const r = await api('/api/event-get?eventId=' + eventId);
     const photo = (r.photos || []).find(p => Number(p.id) === photoId);
-    if (photo) openLightbox(photo);
+    if (photo) openLightbox(photo, r.photos || []);
   } catch (_) { /* si no cargó, no pasa nada */ }
 }
 
@@ -1701,8 +1704,18 @@ async function openSoldPhoto(photoId, eventId) {
 // o al entrar con un link compartido (/?event=..&photo=..). Aquí vive
 // todo lo de la foto ampliada: qué incluye, detalles (archivo,
 // resolución, tamaño), compartir, y el botón del carrito con su precio.
-function openLightbox(p) {
+// Navegación (2026-12-08, Orlan): dentro de la vista ampliada se pasa
+// a la foto anterior/siguiente de la misma lista de la que se vino
+// (resultados de la búsqueda por dorsal, fotos del álbum, etc.) con los
+// botones ‹ ›, deslizando con el dedo o con las flechas del teclado, sin
+// salirse. `list` es esa lista; si no se pasa, se usa currentPhotos
+// cuando la foto está ahí, y si no, solo esa foto.
+function openLightbox(p, list) {
   lightboxPhoto = p;
+  if (Array.isArray(list) && list.length) lightboxList = list;
+  else if (currentPhotos.some(x => x.id === p.id)) lightboxList = currentPhotos;
+  else lightboxList = [p];
+  lightboxIndex = lightboxList.findIndex(x => x.id === p.id);
   // El fotógrafo de la foto (o el dueño) siempre la tiene: el botón
   // dice "Guardar" y no "Pagar y descargar" (2026-12-06, ventas).
   if (me && (me.isOwner || (p.photographerId != null && Number(p.photographerId) === me.id))) p.owned = true;
@@ -1793,7 +1806,53 @@ function openLightbox(p) {
   $('#lightbox').style.display = 'flex';
   lightboxPushed = true;
   lastBackAtHome = 0;
-  pushNav({ view: currentView, lightbox: p.id });
+  // Al pasar de foto no se apila historial: se reemplaza la entrada, así
+  // la flecha de atrás sigue cerrando la vista ampliada y no retrocede
+  // foto por foto.
+  if (lightboxReplacing) {
+    lightboxReplacing = false;
+    replaceNav({ view: currentView, lightbox: p.id });
+  } else {
+    pushNav({ view: currentView, lightbox: p.id });
+  }
+  updateLightboxNav();
+}
+
+// ---- Navegación dentro de la vista ampliada (2026-12-08) ----
+// La lista visible puede crecer por paginación ("Ver más fotos" concatena
+// en currentPhotos): si la lista actual contiene la foto abierta y es más
+// larga que la guardada, se usa la actual para no quedarse corta.
+function lightboxListNow() {
+  if (lightboxPhoto && currentPhotos.length > lightboxList.length && currentPhotos.some(x => x.id === lightboxPhoto.id)) {
+    lightboxList = currentPhotos;
+  }
+  return lightboxList;
+}
+function lightboxStep(dir) {
+  if (!lightboxPhoto) return;
+  const list = lightboxListNow();
+  const i = list.findIndex(x => x.id === lightboxPhoto.id);
+  if (i < 0) return;
+  const next = i + dir;
+  // En la primera no se va más atrás y en la última no más adelante.
+  if (next < 0 || next >= list.length) return;
+  lightboxReplacing = true;
+  openLightbox(list[next], list);
+}
+function updateLightboxNav() {
+  const prev = $('#lbPrev'), next = $('#lbNext'), counter = $('#lbCounter');
+  if (!prev || !next) return;
+  const list = lightboxListNow();
+  const i = lightboxPhoto ? list.findIndex(x => x.id === lightboxPhoto.id) : -1;
+  const show = list.length > 1 && i >= 0;
+  prev.style.display = show ? '' : 'none';
+  next.style.display = show ? '' : 'none';
+  prev.disabled = i <= 0;
+  next.disabled = i < 0 || i >= list.length - 1;
+  if (counter) {
+    counter.style.display = show ? '' : 'none';
+    counter.textContent = show ? (i + 1) + ' / ' + list.length : '';
+  }
 }
 
 // Borrar una foto del álbum: pregunta primero y, si se confirma, la
@@ -1825,7 +1884,7 @@ function bindPhotos(photos) {
   });
   document.querySelectorAll('[data-open]').forEach(img => img.onclick = () => {
     const p = photos.find(x => x.id === Number(img.dataset.open));
-    if (p) openLightbox(p);
+    if (p) openLightbox(p, photos);
   });
   document.querySelectorAll('[data-delete]').forEach(b => b.onclick = () => deletePhotoFlow(Number(b.dataset.delete)));
   document.querySelectorAll('[data-verify]').forEach(b => b.onclick = () => verifyPhotoPayment(Number(b.dataset.verify), b));
@@ -4185,9 +4244,17 @@ function pushNav(state) {
   if (suppressPush) return;
   try { history.pushState(state, ''); } catch (_) {}
 }
+// Igual que pushNav pero reemplaza la entrada actual en vez de apilar
+// otra (al pasar de foto dentro de la vista ampliada).
+function replaceNav(state) {
+  if (suppressPush) return;
+  try { history.replaceState(state, ''); } catch (_) {}
+}
 function hideLightbox() {
   $('#lightbox').style.display = 'none';
   lightboxPhoto = null;
+  lightboxList = [];
+  lightboxIndex = -1;
   lightboxPushed = false;
 }
 function closeLightbox() {
@@ -4268,6 +4335,37 @@ $('#brandHome').onclick = () => showView('home');
 $('#cartTopBtn').onclick = () => showView('cart');
 $('#lbCart').onclick = () => { if (lightboxPhoto) addToCart(lightboxPhoto); };
 $('#lbClose').onclick = () => closeLightbox();
+// Navegación dentro de la vista ampliada: botones ‹ ›, deslizar con el
+// dedo y flechas del teclado. El deslizamiento ignora el gesto con dos
+// dedos (pellizco para zoom) y el deslizamiento vertical (scroll).
+const lbPrevBtn = $('#lbPrev'), lbNextBtn = $('#lbNext');
+if (lbPrevBtn) lbPrevBtn.onclick = () => lightboxStep(-1);
+if (lbNextBtn) lbNextBtn.onclick = () => lightboxStep(1);
+const lbEl = $('#lightbox');
+if (lbEl) {
+  let lbTouchX = null, lbTouchY = null;
+  lbEl.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) { lbTouchX = null; return; }
+    lbTouchX = e.touches[0].clientX;
+    lbTouchY = e.touches[0].clientY;
+  }, { passive: true });
+  lbEl.addEventListener('touchend', (e) => {
+    if (lbTouchX == null || !lightboxPhoto) return;
+    const t = (e.changedTouches && e.changedTouches[0]) || null;
+    if (!t) { lbTouchX = null; return; }
+    const dx = t.clientX - lbTouchX, dy = t.clientY - lbTouchY;
+    lbTouchX = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) lightboxStep(dx < 0 ? 1 : -1);
+  }, { passive: true });
+}
+document.addEventListener('keydown', (e) => {
+  if (!lightboxPhoto) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); lightboxStep(1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); lightboxStep(-1); }
+  else if (e.key === 'Escape') { closeLightbox(); }
+});
 // Si la foto tiene un pago en proceso, el botón principal es
 // "Verificar pago": no se crea otro checkout (Orlan, 2026-11-22).
 $('#lbSave').onclick = () => {
