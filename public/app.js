@@ -55,6 +55,7 @@ let lightboxPriceMxn = 0;
 let lightboxList = []; // fotos entre las que se navega en la vista ampliada
 let lightboxIndex = -1; // posición de la foto abierta dentro de lightboxList
 let lightboxReplacing = false; // al pasar de foto no se apila historial: se reemplaza la entrada
+let lastBibSearch = null; // última búsqueda por dorsal con resultados { bib, eventId, photos, scope }: al cerrar la vista ampliada (o picar atrás) se vuelve a ella en vez de al álbum completo
 let currentEventHidden = false; // ¿el evento abierto es oculto? (para el token de la foto ampliada)
 let payReturnHandled = false; // regreso desde Clip ya procesado (no abrir links profundos encima)
 let pendingCapError = ''; // error de tope de subida: se muestra al terminar de redibujar el panel
@@ -2244,6 +2245,56 @@ function emptySearchCtx(eventId, eventName, statusEl, resultsEl) {
   return { eventId, eventName, statusEl, resultsEl, scope };
 }
 
+// Dibuja los resultados de una búsqueda por dorsal en la cuadrícula del
+// evento (#evGrid) o en el inicio (#searchResults). La búsqueda en vivo y
+// la restauración al volver con la flecha de atrás (o cerrar la vista
+// ampliada) usan lo mismo: #evGrid YA es una cuadrícula, no se anida otra
+// dentro (el título ocupaba la primera celda y TODAS las fotos caían en
+// la segunda columna, apiladas a la derecha); en el inicio (#searchResults,
+// un div normal) sí hace falta el grid interno.
+function renderBibResults(bib, photos, ev, scope) {
+  const box = scope === 'event' ? $('#evGrid') : $('#searchResults');
+  if (!box) return false;
+  currentPhotos = photos;
+  // La búsqueda reemplaza la cuadrícula del álbum: esconder "Ver más
+  // fotos" (sus fotos son del álbum completo, no de los resultados).
+  const evMoreWrap = document.getElementById('evMoreWrap'); if (evMoreWrap) evMoreWrap.style.display = 'none';
+  const cards = photos.map(p => photoCard(p)).join('');
+  box.innerHTML = scope === 'event'
+    ? `<p style="grid-column: 1 / -1">${photos.length} foto(s) con el dorsal ${esc(bib)}:</p>${cards}`
+    : `<p>${photos.length} foto(s) con el dorsal ${esc(bib)}:</p><div class="grid">${cards}</div>`;
+  bindPhotos(photos);
+  return true;
+}
+
+// Al volver con la flecha de atrás (o cerrar la vista ampliada) a un
+// estado de búsqueda por dorsal: se vuelven a dibujar esos resultados
+// en vez del álbum completo o del inicio. Desde la memoria si es la
+// última búsqueda; si no, se vuelve a pedir al servidor (p. ej. se
+// buscó otro dorsal después). Si el detalle del evento no está cargado,
+// se carga el álbum y encima se ponen los resultados.
+async function restoreBibSearch(st) {
+  const bib = st.searchBib;
+  const eventId = st.event || null;
+  const scope = (st.view === 'events' && eventId) ? 'event' : 'home';
+  if (scope === 'event') {
+    if (!onEventDetail() || currentEvent !== eventId) await loadEventDetail(eventId);
+  } else if (st.view === 'events') showView('events');
+  else showView('home');
+  if (lastBibSearch && lastBibSearch.bib === bib && lastBibSearch.eventId === eventId) {
+    renderBibResults(bib, lastBibSearch.photos, { id: eventId }, scope);
+    return;
+  }
+  try {
+    const r = await api('/api/search?bib=' + encodeURIComponent(bib) + (eventId ? '&eventId=' + eventId : ''));
+    if (r.photos && r.photos.length) {
+      lastBibSearch = { bib, eventId, photos: r.photos, scope };
+      renderBibResults(bib, r.photos, { id: eventId }, scope);
+    }
+    // Sin resultados (se borraron): queda el álbum / inicio como está.
+  } catch (_) { /* queda la vista como está: álbum o inicio */ }
+}
+
 // Buscar por dorsal desde el formulario del modal. En el inicio busca
 // en la carrera elegida con los botones del modal (por defecto la más
 // reciente con fotos); dentro de un evento, solo en ese evento. Los
@@ -2266,14 +2317,12 @@ async function runBibSearch(bib) {
     const r = await api('/api/search?bib=' + encodeURIComponent(bib) + (ev.id ? '&eventId=' + ev.id : ''));
     currentPhotos = r.photos;
     if (r.photos.length) {
-      // #evGrid YA es una cuadrícula: no anidar otra dentro (el título
-      // ocupaba la primera celda y TODAS las fotos caían en la segunda
-      // columna, apiladas a la derecha). En el inicio (#searchResults,
-      // un div normal) sí hace falta el grid interno.
-      const cards = r.photos.map(p => photoCard(p)).join('');
-      box.innerHTML = t.scope === 'event'
-        ? `<p style="grid-column: 1 / -1">${r.photos.length} foto(s) con el dorsal ${esc(bib)}:</p>${cards}`
-        : `<p>${r.photos.length} foto(s) con el dorsal ${esc(bib)}:</p><div class="grid">${cards}</div>`;
+      renderBibResults(bib, r.photos, ev, t.scope);
+      // La búsqueda queda en el historial: al cerrar la vista ampliada
+      // (o picar atrás) se vuelve a estos resultados, no al álbum
+      // completo ni a la lista de eventos.
+      lastBibSearch = { bib, eventId: ev.id || null, photos: r.photos, scope: t.scope };
+      pushNav({ view: currentView, event: ev.id || null, searchBib: bib });
     } else {
       const ctx = emptySearchCtx(ev.id || latestEventId, ev.name || latestEventName, t.statusEl, box);
       box.innerHTML = emptySearchHtml({ bib, eventName: ev.name || latestEventName, scope: ctx.scope });
@@ -4281,6 +4330,9 @@ function applyNavState(st) {
   suppressPush = true;
   try {
     if (lightboxPhoto) hideLightbox();
+    // Volver a una búsqueda por dorsal: se restauran sus resultados, no
+    // el álbum completo ni el inicio (2026-12-08, Orlan).
+    if (st && st.searchBib) { restoreBibSearch(st); return; }
     if (st && st.event) { showView('events'); loadEventDetail(st.event); }
     else if (st && st.view) {
       if (st.view === 'events') $('#eventDetail').innerHTML = '';
@@ -4336,27 +4388,51 @@ $('#cartTopBtn').onclick = () => showView('cart');
 $('#lbCart').onclick = () => { if (lightboxPhoto) addToCart(lightboxPhoto); };
 $('#lbClose').onclick = () => closeLightbox();
 // Navegación dentro de la vista ampliada: botones ‹ ›, deslizar con el
-// dedo y flechas del teclado. El deslizamiento ignora el gesto con dos
-// dedos (pellizco para zoom) y el deslizamiento vertical (scroll).
+// dedo o arrastrar con el ratón, y flechas del teclado. El arrastre
+// horizontal de más de 50 px (que domine sobre el vertical) pasa de foto;
+// el gesto con dos dedos (pellizco para zoom) y el deslizamiento vertical
+// (scroll) no pasan. Un solo camino según el navegador: eventos de
+// puntero (ratón, dedo o lápiz) cuando existen, para no pasar dos veces
+// con el mismo gesto (el táctil también dispara puntero); táctil solo en
+// navegadores viejos sin PointerEvent.
 const lbPrevBtn = $('#lbPrev'), lbNextBtn = $('#lbNext');
 if (lbPrevBtn) lbPrevBtn.onclick = () => lightboxStep(-1);
 if (lbNextBtn) lbNextBtn.onclick = () => lightboxStep(1);
 const lbEl = $('#lightbox');
 if (lbEl) {
-  let lbTouchX = null, lbTouchY = null;
-  lbEl.addEventListener('touchstart', (e) => {
-    if (!e.touches || e.touches.length !== 1) { lbTouchX = null; return; }
-    lbTouchX = e.touches[0].clientX;
-    lbTouchY = e.touches[0].clientY;
-  }, { passive: true });
-  lbEl.addEventListener('touchend', (e) => {
-    if (lbTouchX == null || !lightboxPhoto) return;
-    const t = (e.changedTouches && e.changedTouches[0]) || null;
-    if (!t) { lbTouchX = null; return; }
-    const dx = t.clientX - lbTouchX, dy = t.clientY - lbTouchY;
-    lbTouchX = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) lightboxStep(dx < 0 ? 1 : -1);
-  }, { passive: true });
+  let lbSwipeX = null, lbSwipeY = null, lbSwipeId = null, lbSwipeCancel = false;
+  const lbSwipeEnd = (x, y) => {
+    if (lbSwipeX == null || !lightboxPhoto) { lbSwipeX = null; lbSwipeY = null; lbSwipeId = null; lbSwipeCancel = false; return; }
+    const dx = x - lbSwipeX, dy = y - lbSwipeY;
+    const cancel = lbSwipeCancel;
+    lbSwipeX = null; lbSwipeY = null; lbSwipeId = null; lbSwipeCancel = false;
+    if (!cancel && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) lightboxStep(dx < 0 ? 1 : -1);
+  };
+  if (window.PointerEvent) {
+    lbEl.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary) { lbSwipeCancel = true; return; } // segundo dedo: pellizco, no swipe
+      if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea')) return;
+      lbSwipeX = e.clientX; lbSwipeY = e.clientY; lbSwipeId = e.pointerId; lbSwipeCancel = false;
+      try { lbEl.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    lbEl.addEventListener('pointerup', (e) => {
+      if (e.pointerId !== lbSwipeId) return;
+      lbSwipeEnd(e.clientX, e.clientY);
+    });
+    lbEl.addEventListener('pointercancel', () => { lbSwipeX = null; lbSwipeY = null; lbSwipeId = null; lbSwipeCancel = false; });
+  } else {
+    lbEl.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) { lbSwipeX = null; return; }
+      lbSwipeX = e.touches[0].clientX;
+      lbSwipeY = e.touches[0].clientY;
+    }, { passive: true });
+    lbEl.addEventListener('touchend', (e) => {
+      if (lbSwipeX == null || !lightboxPhoto) return;
+      const t = (e.changedTouches && e.changedTouches[0]) || null;
+      if (!t) { lbSwipeX = null; lbSwipeY = null; return; }
+      lbSwipeEnd(t.clientX, t.clientY);
+    }, { passive: true });
+  }
 }
 document.addEventListener('keydown', (e) => {
   if (!lightboxPhoto) return;
