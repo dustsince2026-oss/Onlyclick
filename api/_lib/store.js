@@ -555,7 +555,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.registrations) db.registrations = [];
     if (!db.seq.registration) db.seq.registration = 1;
-    const row = { id: nextId(db, 'registration'), raceId: Number(r.raceId), userId: Number(r.userId), fullName: String(r.fullName || ''), birthDate: String(r.birthDate || ''), gender: String(r.gender || ''), distanceLabel: String(r.distanceLabel || ''), priceMxn: Number(r.priceMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), shirtSize: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergencyName: String(r.emergencyName || ''), emergencyPhone: String(r.emergencyPhone || ''), category: String(r.category || ''), bib: r.bib != null ? Number(r.bib) : null, status: r.status || 'pending', clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, externalReference: r.externalReference || null, payoutId: r.payoutId != null ? Number(r.payoutId) : null, paidAt: r.paidAt || null, createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'registration'), raceId: Number(r.raceId), userId: Number(r.userId), fullName: String(r.fullName || ''), birthDate: String(r.birthDate || ''), gender: String(r.gender || ''), distanceLabel: String(r.distanceLabel || ''), priceMxn: Number(r.priceMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), shirtSize: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergencyName: String(r.emergencyName || ''), emergencyPhone: String(r.emergencyPhone || ''), category: String(r.category || ''), bib: r.bib != null ? Number(r.bib) : null, status: r.status || 'pending', clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, externalReference: r.externalReference || null, payoutId: r.payoutId != null ? Number(r.payoutId) : null, paidAt: r.paidAt || null, waiverAccepted: !!r.waiverAccepted, waiverName: String(r.waiverName || ''), waiverAcceptedAt: r.waiverAcceptedAt || null, createdAt: new Date().toISOString() };
     db.registrations.push(row); saveDb(db); return row;
   },
   async getRegistration(id) { return (loadDb().registrations || []).find(x => x.id === Number(id)) || null; },
@@ -629,7 +629,7 @@ function supabase() {
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
 function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
-function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, createdAt: r.created_at } : null; }
+function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
@@ -1679,7 +1679,22 @@ const supabaseStore = {
     if (r.clipPaymentRequestId) row.clip_payment_request_id = r.clipPaymentRequestId;
     if (r.paymentUrl) row.payment_url = r.paymentUrl;
     if (r.externalReference) row.external_reference = r.externalReference;
-    const { data, error } = await supabase().from('registrations').insert(row).select().single();
+    // Deslinde (2026-12-08): solo se mandan si vienen, para no romper
+    // nada si el SQL aún no se ha corrido en vivo.
+    if (r.waiverAccepted) row.waiver_accepted = true;
+    if (r.waiverName) row.waiver_name = String(r.waiverName);
+    if (r.waiverAcceptedAt) row.waiver_accepted_at = r.waiverAcceptedAt;
+    let data, error;
+    ({ data, error } = await supabase().from('registrations').insert(row).select().single());
+    if (error && /waiver/i.test(error.message || '')) {
+      // Las columnas del deslinde aún no existen en vivo (falta correr
+      // migration-deslinde-2026-12-08.sql): se guarda la inscripción SIN
+      // el deslinde para no perder la venta; el deslinde queda pendiente
+      // y el organizador lo ve como "Falta". Corre el SQL cuanto antes.
+      console.error('createRegistration: columnas del deslinde no existen en vivo, se guarda sin deslinde. Corre migration-deslinde-2026-12-08.sql');
+      delete row.waiver_accepted; delete row.waiver_name; delete row.waiver_accepted_at;
+      ({ data, error } = await supabase().from('registrations').insert(row).select().single());
+    }
     if (error) throw new Error(error.message);
     return mapRegistration(data);
   },
@@ -1696,6 +1711,10 @@ const supabaseStore = {
     if (patch.paymentUrl !== undefined) p.payment_url = patch.paymentUrl || null;
     if (patch.paidAt !== undefined) p.paid_at = patch.paidAt || null;
     if (patch.payoutId !== undefined) p.payout_id = patch.payoutId != null ? Number(patch.payoutId) : null;
+    // Deslinde (2026-12-08).
+    if (patch.waiverAccepted !== undefined) p.waiver_accepted = !!patch.waiverAccepted;
+    if (patch.waiverName !== undefined) p.waiver_name = String(patch.waiverName || '');
+    if (patch.waiverAcceptedAt !== undefined) p.waiver_accepted_at = patch.waiverAcceptedAt || null;
     const { data, error } = await supabase().from('registrations').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRegistration(data);

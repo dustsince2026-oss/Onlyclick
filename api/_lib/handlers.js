@@ -4174,7 +4174,7 @@ async function setMyEventPrice(store, user, body) {
 // empezando en el dorsal inicial que eligió el organizador.
 // =================================================================
 function publicRegistration(r) {
-  return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt } : null;
+  return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt, waiverAccepted: !!r.waiverAccepted, waiverName: r.waiverName || '', waiverAcceptedAt: r.waiverAcceptedAt || null } : null;
 }
 function publicRaceRow(race, confirmedCount) {
   return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: race.distances || [], shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
@@ -4281,9 +4281,13 @@ async function getRace(store, user, query) {
 
 // POST /api/registration-checkout-create { raceId, fullName, birthDate,
 //   gender, distanceLabel, shirtSize, whatsapp, emergencyName,
-//   emergencyPhone } — requiere cuenta. Genera el link de Clip con el
-// total gross-up y el desglose; el link se crea ANTES de guardar la
-// inscripción para no dejar pendientes sin link si Clip falla.
+//   emergencyPhone, waiverAccepted, waiverName } — requiere cuenta.
+//   DESLINDE (2026-12-08, Orlan): el corredor acepta la carta
+//   responsiva ANTES de pagar: casilla + nombre completo de quien firma;
+//   se guarda con fecha/hora en la inscripción. Sin deslinde no se
+//   crea la inscripción. Genera el link de Clip con el total gross-up
+//   y el desglose; el link se crea ANTES de guardar la inscripción para
+//   no dejar pendientes sin link si Clip falla.
 async function createRegistrationCheckout(store, user, body) {
   requireUser(user);
   const race = await store.getRace(Number(body.raceId));
@@ -4298,6 +4302,8 @@ async function createRegistrationCheckout(store, user, body) {
   const whatsapp = String(body.whatsapp || '').trim();
   const emergencyName = String(body.emergencyName || '').trim();
   const emergencyPhone = String(body.emergencyPhone || '').trim();
+  const waiverAccepted = body.waiverAccepted === true || body.waiverAccepted === 'true';
+  const waiverName = String(body.waiverName || '').trim();
   const missing = [];
   if (!fullName) missing.push('Nombre completo');
   if (!birthDate) missing.push('Fecha de nacimiento');
@@ -4307,6 +4313,8 @@ async function createRegistrationCheckout(store, user, body) {
   if (!whatsapp) missing.push('WhatsApp');
   if (!emergencyName) missing.push('Nombre del contacto de emergencia');
   if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
+  if (!waiverAccepted) missing.push('Aceptar el deslinde de responsabilidad');
+  if (!waiverName) missing.push('Nombre de quien firma el deslinde');
   if (missing.length) throw err(400, 'Faltan campos: ' + missing.join(', ') + '.');
   const dist = (race.distances || []).find(d => String(d.label).toLowerCase() === distanceLabel.toLowerCase());
   if (!dist) throw err(400, 'Esa distancia no existe en esta carrera.');
@@ -4315,7 +4323,13 @@ async function createRegistrationCheckout(store, user, body) {
   // Si ya tengo un pendiente con link vigente, se reutiliza el link:
   // no se cobra dos veces ni se duplica la fila (y ya tiene su lugar
   // apartado, así que vale aunque la carrera se haya cerrado después).
+  // DESLINDE (2026-12-08): si ese pendiente es de antes del deslinde
+  // y todavía no lo tiene firmado, se le pone el deslinde de este
+  // envío para que ninguna inscripción quede sin firmar.
   if (mine && mine.status === 'pending' && mine.paymentUrl && mine.createdAt && (Date.now() - new Date(mine.createdAt).getTime()) < 7 * 24 * 3600 * 1000) {
+    if (!mine.waiverAccepted) {
+      try { await store.updateRegistration(mine.id, { waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString() }); } catch (_) {}
+    }
     const b = grossUpRegTotal(dist.priceMxn);
     return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
   }
@@ -4344,8 +4358,28 @@ async function createRegistrationCheckout(store, user, body) {
     throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
   }
   if (!link || !link.payment_request_url) throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
-  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref });
+  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString() });
   return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
+}
+
+// POST /api/registration-waiver { registrationId, waiverName } —
+// firma el deslinde de una inscripción PENDIENTE creada antes del
+// deslinde (2026-12-08). El corredor es el dueño de la inscripción;
+// el dueño de la página también puede firmarlo por él si hace falta.
+// Una inscripción confirmada ya no se puede firmar: el deslinde va
+// ANTES del pago. Devuelve la fecha/hora de la firma.
+async function signRegistrationWaiver(store, user, body) {
+  requireUser(user);
+  const reg = await store.getRegistration(Number(body.registrationId));
+  if (!reg) throw err(404, 'Inscripción no encontrada.');
+  if (Number(reg.userId) !== user.id && !(user && user.isOwner)) throw err(403, 'Esa inscripción no es tuya.');
+  if (reg.status === 'completed') throw err(400, 'La inscripción ya está confirmada: el deslinde se firma antes de pagar.');
+  if (reg.waiverAccepted) throw err(400, 'El deslinde de esta inscripción ya está firmado.');
+  const waiverName = String(body.waiverName || '').trim();
+  if (!waiverName) throw err(400, 'Falta el nombre de quien firma el deslinde.');
+  const waiverAcceptedAt = new Date().toISOString();
+  const updated = await store.updateRegistration(reg.id, { waiverAccepted: true, waiverName, waiverAcceptedAt });
+  return { status: 200, data: { registrationId: reg.id, waiverAccepted: true, waiverName, waiverAcceptedAt: updated ? (updated.waiverAcceptedAt || waiverAcceptedAt) : waiverAcceptedAt } };
 }
 
 // POST /api/registration-checkout-status { registrationId | raceId } —
@@ -4686,6 +4720,7 @@ async function dispatch(route, req) {
     case 'race-get': return getRace(store, user, req.query);
     case 'registration-checkout-create': return createRegistrationCheckout(store, user, b);
     case 'registration-checkout-status': return registrationCheckoutStatus(store, user, b);
+    case 'registration-waiver': return signRegistrationWaiver(store, user, b);
     case 'my-registrations': return myRegistrations(store, user);
     case 'organizer-races': return organizerRaces(store, user);
     case 'race-registrations': return raceRegistrations(store, user, req.query);
