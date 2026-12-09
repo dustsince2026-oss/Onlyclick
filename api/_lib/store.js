@@ -428,6 +428,59 @@ const fileStore = {
     if (!row) return null;
     row.used = true; row.usedBy = Number(userId); row.usedAt = new Date().toISOString(); saveDb(db); return row;
   },
+  // ---- Cupones de INSCRIPCIÓN (2026-12-09, Orlan) ----
+  // Igual idea que los códigos de descuento de fotos, pero para
+  // carreras: el ORGANIZADOR define el código, el % y opcionalmente el
+  // tope de usos y la fecha de expiración. Un cupón vale para UNA
+  // carrera (raceId). maxUses null = sin tope. El canje se registra
+  // solo cuando el pago se confirma (confirmRegistration); un
+  // pendiente no quema el cupón.
+  async createRaceCoupon(c) {
+    const db = loadDb();
+    if (!db.raceCoupons) db.raceCoupons = [];
+    if (!db.seq.raceCoupon) db.seq.raceCoupon = 1;
+    const maxUses = c.maxUses != null && c.maxUses !== '' ? Math.min(1000, Math.max(1, Math.floor(Number(c.maxUses)) || 1)) : null;
+    const row = { id: nextId(db, 'raceCoupon'), raceId: Number(c.raceId), code: String(c.code || '').trim().toUpperCase(), discountPercent: Number(c.discountPercent || 0), maxUses, expiresAt: c.expiresAt || null, createdBy: c.createdBy != null ? Number(c.createdBy) : null, active: true, uses: 0, createdAt: new Date().toISOString() };
+    db.raceCoupons.push(row); saveDb(db); return row;
+  },
+  async getRaceCouponById(id) { return (loadDb().raceCoupons || []).find(x => x.id === Number(id)) || null; },
+  async getRaceCouponByCode(code) {
+    const want = String(code || '').trim().toUpperCase();
+    return (loadDb().raceCoupons || []).find(x => String(x.code || '').toUpperCase() === want) || null;
+  },
+  async listRaceCouponsByRace(raceId) {
+    return (loadDb().raceCoupons || []).filter(x => Number(x.raceId) === Number(raceId)).sort((a, b) => b.id - a.id);
+  },
+  async updateRaceCoupon(id, patch) {
+    const db = loadDb();
+    const row = (db.raceCoupons || []).find(x => x.id === Number(id));
+    if (!row) return null;
+    if (patch.active !== undefined) row.active = !!patch.active;
+    if (patch.uses !== undefined) row.uses = Math.max(0, Math.floor(Number(patch.uses)) || 0);
+    saveDb(db); return row;
+  },
+  // ¿Esta cuenta ya usó este cupón? (un solo uso por compra: una
+  // cuenta, un uso del mismo cupón).
+  async hasRaceCouponRedemption(couponId, userId) {
+    const db = loadDb();
+    return (db.raceCouponRedemptions || []).some(r => Number(r.couponId) === Number(couponId) && Number(r.userId) === Number(userId));
+  },
+  // Canje al confirmarse el pago: suma 1 uso y registra la redención.
+  // Idempotente por inscripción: si esta inscripción ya canjeó, no
+  // suma de nuevo. Un pago fallido nunca llega aquí.
+  async redeemRaceCoupon(couponId, userId, registrationId) {
+    const db = loadDb();
+    const coupon = (db.raceCoupons || []).find(x => x.id === Number(couponId));
+    if (!coupon) return { redeemed: false, reason: 'not-found', coupon: null };
+    if (coupon.active === false) return { redeemed: false, reason: 'inactive', coupon };
+    if (coupon.maxUses != null && Number(coupon.uses || 0) >= Number(coupon.maxUses)) return { redeemed: false, reason: 'exhausted', coupon };
+    if (!db.raceCouponRedemptions) db.raceCouponRedemptions = [];
+    if (!db.seq.raceCouponRedemption) db.seq.raceCouponRedemption = 1;
+    if (db.raceCouponRedemptions.some(r => Number(r.registrationId) === Number(registrationId))) return { redeemed: false, reason: 'already', coupon };
+    db.raceCouponRedemptions.push({ id: nextId(db, 'raceCouponRedemption'), couponId: coupon.id, userId: userId != null ? Number(userId) : null, registrationId: Number(registrationId), createdAt: new Date().toISOString() });
+    coupon.uses = Number(coupon.uses || 0) + 1;
+    saveDb(db); return { redeemed: true, reason: null, coupon };
+  },
   // ---- Avisos "Avísame cuando haya fotos" ----
   // Un correo por evento: si ya existe (avisado o no), se devuelve la
   // misma fila con already=true y no se duplica.
@@ -560,7 +613,11 @@ const fileStore = {
     const db = loadDb();
     if (!db.registrations) db.registrations = [];
     if (!db.seq.registration) db.seq.registration = 1;
-    const row = { id: nextId(db, 'registration'), raceId: Number(r.raceId), userId: Number(r.userId), fullName: String(r.fullName || ''), birthDate: String(r.birthDate || ''), gender: String(r.gender || ''), distanceLabel: String(r.distanceLabel || ''), priceMxn: Number(r.priceMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), shirtSize: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergencyName: String(r.emergencyName || ''), emergencyPhone: String(r.emergencyPhone || ''), category: String(r.category || ''), bib: r.bib != null ? Number(r.bib) : null, status: r.status || 'pending', clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, externalReference: r.externalReference || null, payoutId: r.payoutId != null ? Number(r.payoutId) : null, paidAt: r.paidAt || null, waiverAccepted: !!r.waiverAccepted, waiverName: String(r.waiverName || ''), waiverAcceptedAt: r.waiverAcceptedAt || null, createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'registration'), raceId: Number(r.raceId), userId: r.userId != null ? Number(r.userId) : null, fullName: String(r.fullName || ''), birthDate: String(r.birthDate || ''), gender: String(r.gender || ''), distanceLabel: String(r.distanceLabel || ''), priceMxn: Number(r.priceMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), shirtSize: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergencyName: String(r.emergencyName || ''), emergencyPhone: String(r.emergencyPhone || ''), category: String(r.category || ''), bib: r.bib != null ? Number(r.bib) : null, status: r.status || 'pending', clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, externalReference: r.externalReference || null, payoutId: r.payoutId != null ? Number(r.payoutId) : null, paidAt: r.paidAt || null, waiverAccepted: !!r.waiverAccepted, waiverName: String(r.waiverName || ''), waiverAcceptedAt: r.waiverAcceptedAt || null, createdAt: new Date().toISOString(),
+      // Boleto QR y entrega de kits (2026-12-09) + cupones (2026-12-09)
+      // + registro manual (2026-12-09): kitDeliveredAt/By, cupón usado,
+      // correo del corredor manual (athleteEmail) y origen (online/manual).
+      kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: String(r.couponCode || ''), athleteEmail: String(r.athleteEmail || '').trim().toLowerCase(), origin: r.origin === 'manual' ? 'manual' : 'online' };
     db.registrations.push(row); saveDb(db); return row;
   },
   async getRegistration(id) { return (loadDb().registrations || []).find(x => x.id === Number(id)) || null; },
@@ -568,6 +625,13 @@ const fileStore = {
   async getRegistrationByExternalRef(ref) { return (loadDb().registrations || []).find(x => String(x.externalReference || '') === String(ref)) || null; },
   async listRegistrationsByRace(raceId) { return (loadDb().registrations || []).filter(x => Number(x.raceId) === Number(raceId)).sort((a, b) => a.id - b.id); },
   async listRegistrationsByUser(userId) { return (loadDb().registrations || []).filter(x => Number(x.userId) === Number(userId)).sort((a, b) => b.id - a.id); },
+  // Inscripciones manuales ligadas por correo (2026-12-09): el corredor
+  // sin cuenta se liga a su cuenta cuando se registra con ese correo.
+  async listRegistrationsByEmail(email) {
+    const want = String(email || '').trim().toLowerCase();
+    if (!want) return [];
+    return (loadDb().registrations || []).filter(x => String(x.athleteEmail || '').trim().toLowerCase() === want).sort((a, b) => b.id - a.id);
+  },
   async updateRegistration(id, patch) { const db = loadDb(); const r = (db.registrations || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
   async markRegistrationsPayout(ids, payoutId) {
     const db = loadDb();
@@ -634,7 +698,9 @@ function supabase() {
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
 function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
-function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at } : null; }
+function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
+    // Boleto QR / kits / cupones / registro manual (2026-12-09).
+    kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : 'online' } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
@@ -660,6 +726,9 @@ function mapPushSubscription(r) { return r ? { id: r.id, userId: r.user_id != nu
 // isReward = cupón de recompensa (referidos / primeros 100), generado por
 // el sistema, no por el dueño; rewardKind = 'referral' | 'early100'.
 function mapDiscountCode(r) { return r ? { id: r.id, code: r.code, eventId: r.event_id != null ? r.event_id : null, discountPercent: Number(r.discount_percent || 20), note: r.note || '', createdBy: r.created_by != null ? Number(r.created_by) : null, used: !!r.used, usedBy: r.used_by != null ? Number(r.used_by) : null, usedAt: r.used_at || null, paymentRequestId: r.payment_request_id || null, active: r.active !== false, maxUses: Number(r.max_uses || 1), uses: Number(r.uses || 0), isReward: !!r.is_reward, rewardKind: r.reward_kind || null, createdAt: r.created_at } : null; }
+// Cupón de inscripción (2026-12-09): vale para UNA carrera; maxUses
+// null = sin tope; expiresAt null = sin vencimiento.
+function mapRaceCoupon(r) { return r ? { id: r.id, raceId: r.race_id != null ? Number(r.race_id) : null, code: r.code, discountPercent: Number(r.discount_percent || 0), maxUses: r.max_uses != null ? Number(r.max_uses) : null, expiresAt: r.expires_at || null, createdBy: r.created_by != null ? Number(r.created_by) : null, active: r.active !== false, uses: Number(r.uses || 0), createdAt: r.created_at } : null; }
 function mapPayment(r) { return r ? { id: r.id, clipPaymentRequestId: r.clip_payment_request_id, externalReference: r.external_reference, userId: r.user_id, photoId: r.photo_id, eventId: r.event_id, amount: Number(r.amount || 0), baseAmount: r.base_amount != null ? Number(r.base_amount) : null, currency: r.currency || 'MXN', status: r.status, receiptNo: r.receipt_no || '', discountCodeId: r.discount_code_id != null ? Number(r.discount_code_id) : null, commissionFree: !!r.commission_free, commissionRate: r.commission_rate != null ? Number(r.commission_rate) : null, createdAt: r.created_at, updatedAt: r.updated_at } : null; }
 // Pago de mensualidad de plan (tabla plan_payments): snake_case → camelCase.
 function mapPlanPayment(r) { return r ? { id: r.id, photographerId: r.photographer_id, plan: r.plan, amountMxn: Number(r.amount_mxn || 0), clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
@@ -1480,6 +1549,82 @@ const supabaseStore = {
       return mapDiscountCode(data);
     } catch (_) { return null; }
   },
+  // ---- Cupones de INSCRIPCIÓN (2026-12-09, Orlan) ----
+  // Mismo patrón que los códigos de fotos: lecturas tolerantes, el
+  // canje se registra solo al confirmarse el pago.
+  async createRaceCoupon(c) {
+    const row = { race_id: Number(c.raceId), code: String(c.code || '').trim().toUpperCase(), discount_percent: Number(c.discountPercent || 0), created_by: c.createdBy != null ? Number(c.createdBy) : null };
+    if (c.maxUses != null && c.maxUses !== '') row.max_uses = Math.min(1000, Math.max(1, Math.floor(Number(c.maxUses))));
+    if (c.expiresAt) row.expires_at = c.expiresAt;
+    const { data, error } = await supabase().from('race_coupons').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapRaceCoupon(data);
+  },
+  async getRaceCouponById(id) {
+    try {
+      const { data, error } = await supabase().from('race_coupons').select().eq('id', Number(id)).maybeSingle();
+      if (error) return null;
+      return mapRaceCoupon(data);
+    } catch (_) { return null; }
+  },
+  async getRaceCouponByCode(code) {
+    try {
+      const { data, error } = await supabase().from('race_coupons').select().eq('code', String(code || '').trim().toUpperCase()).maybeSingle();
+      if (error) return null;
+      return mapRaceCoupon(data);
+    } catch (_) { return null; }
+  },
+  async listRaceCouponsByRace(raceId) {
+    try {
+      const { data, error } = await supabase().from('race_coupons').select().eq('race_id', Number(raceId)).order('id', { ascending: false });
+      if (error) return [];
+      return (data || []).map(mapRaceCoupon);
+    } catch (_) { return []; }
+  },
+  async updateRaceCoupon(id, patch) {
+    const p = {};
+    if (patch.active !== undefined) p.active = !!patch.active;
+    if (patch.uses !== undefined) p.uses = Math.max(0, Math.floor(Number(patch.uses)) || 0);
+    const { data, error } = await supabase().from('race_coupons').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapRaceCoupon(data);
+  },
+  async hasRaceCouponRedemption(couponId, userId) {
+    try {
+      const { data, error } = await supabase().from('race_coupon_redemptions').select('id').eq('coupon_id', Number(couponId)).eq('user_id', Number(userId)).maybeSingle();
+      if (error) return false;
+      return !!data;
+    } catch (_) { return false; }
+  },
+  // Canje al confirmarse el pago: 1) inserta la redención — UNIQUE
+  // (coupon_id, user_id) y UNIQUE (registration_id) rechazan dobles;
+  // 2) suma el uso con control optimista (como redeemDiscountCode).
+  async redeemRaceCoupon(couponId, userId, registrationId) {
+    try {
+      const coupon = await this.getRaceCouponById(couponId);
+      if (!coupon) return { redeemed: false, reason: 'not-found', coupon: null };
+      if (coupon.active === false) return { redeemed: false, reason: 'inactive', coupon };
+      if (coupon.maxUses != null && Number(coupon.uses || 0) >= Number(coupon.maxUses)) return { redeemed: false, reason: 'exhausted', coupon };
+      const { error: insErr } = await supabase().from('race_coupon_redemptions').insert({ coupon_id: Number(couponId), user_id: userId != null ? Number(userId) : null, registration_id: Number(registrationId) });
+      if (insErr) {
+        if (/duplicate|unique/i.test(insErr.message || '')) return { redeemed: false, reason: 'already', coupon };
+        throw new Error(insErr.message);
+      }
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const cur = await this.getRaceCouponById(couponId);
+        if (!cur) break;
+        if (cur.maxUses != null && Number(cur.uses || 0) >= Number(cur.maxUses)) {
+          await supabase().from('race_coupon_redemptions').delete().eq('coupon_id', Number(couponId)).eq('registration_id', Number(registrationId));
+          return { redeemed: false, reason: 'exhausted', coupon: cur };
+        }
+        const nextUses = Number(cur.uses || 0) + 1;
+        const { data, error } = await supabase().from('race_coupons').update({ uses: nextUses }).eq('id', Number(couponId)).eq('uses', Number(cur.uses || 0)).select().single();
+        if (!error && data) return { redeemed: true, reason: null, coupon: mapRaceCoupon(data) };
+      }
+      await supabase().from('race_coupon_redemptions').delete().eq('coupon_id', Number(couponId)).eq('registration_id', Number(registrationId));
+      return { redeemed: false, reason: 'retry', coupon };
+    } catch (_) { return { redeemed: false, reason: 'error', coupon: null }; }
+  },
   async updateApplication(id, patch) {
     const p = {};
     if (patch.status !== undefined) p.status = patch.status;
@@ -1693,7 +1838,7 @@ const supabaseStore = {
   },
   async listOrganizers() { try { const { data, error } = await supabase().from('users').select().eq('role', 'organizer').order('id'); if (error) return []; return (data || []).map(mapUser); } catch (_) { return []; } },
   async createRegistration(r) {
-    const row = { race_id: Number(r.raceId), user_id: Number(r.userId), full_name: String(r.fullName || ''), birth_date: String(r.birthDate || ''), gender: String(r.gender || ''), distance_label: String(r.distanceLabel || ''), price_mxn: Number(r.priceMxn || 0), clip_fee_mxn: Number(r.clipFeeMxn || 0), total_mxn: Number(r.totalMxn || 0), shirt_size: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergency_name: String(r.emergencyName || ''), emergency_phone: String(r.emergencyPhone || ''), category: String(r.category || ''), status: r.status || 'pending' };
+    const row = { race_id: Number(r.raceId), user_id: r.userId != null ? Number(r.userId) : null, full_name: String(r.fullName || ''), birth_date: String(r.birthDate || ''), gender: String(r.gender || ''), distance_label: String(r.distanceLabel || ''), price_mxn: Number(r.priceMxn || 0), clip_fee_mxn: Number(r.clipFeeMxn || 0), total_mxn: Number(r.totalMxn || 0), shirt_size: String(r.shirtSize || ''), whatsapp: String(r.whatsapp || ''), emergency_name: String(r.emergencyName || ''), emergency_phone: String(r.emergencyPhone || ''), category: String(r.category || ''), status: r.status || 'pending' };
     if (r.bib != null) row.bib = Number(r.bib);
     if (r.clipPaymentRequestId) row.clip_payment_request_id = r.clipPaymentRequestId;
     if (r.paymentUrl) row.payment_url = r.paymentUrl;
@@ -1703,6 +1848,13 @@ const supabaseStore = {
     if (r.waiverAccepted) row.waiver_accepted = true;
     if (r.waiverName) row.waiver_name = String(r.waiverName);
     if (r.waiverAcceptedAt) row.waiver_accepted_at = r.waiverAcceptedAt;
+    // Cupones / registro manual / boleto QR (2026-12-09): igual idea que
+    // el deslinde — si el SQL nuevo no se ha corrido, se guarda la
+    // inscripción sin esos datos para no perder la venta.
+    if (r.athleteEmail) row.athlete_email = String(r.athleteEmail);
+    if (r.raceCouponId != null) row.race_coupon_id = Number(r.raceCouponId);
+    if (r.couponCode) row.coupon_code = String(r.couponCode);
+    row.origin = r.origin === 'manual' ? 'manual' : 'online';
     let data, error;
     ({ data, error } = await supabase().from('registrations').insert(row).select().single());
     if (error && /waiver/i.test(error.message || '')) {
@@ -1714,6 +1866,11 @@ const supabaseStore = {
       delete row.waiver_accepted; delete row.waiver_name; delete row.waiver_accepted_at;
       ({ data, error } = await supabase().from('registrations').insert(row).select().single());
     }
+    if (error && /athlete_email|race_coupon_id|coupon_code|\borigin\b/i.test(error.message || '')) {
+      console.error('createRegistration: columnas nuevas (cupón/correo/origen) no existen en vivo, se guarda sin ellas. Corre migration-cupones-kits-qr-2026-12-09.sql');
+      delete row.athlete_email; delete row.race_coupon_id; delete row.coupon_code; delete row.origin;
+      ({ data, error } = await supabase().from('registrations').insert(row).select().single());
+    }
     if (error) throw new Error(error.message);
     return mapRegistration(data);
   },
@@ -1722,6 +1879,12 @@ const supabaseStore = {
   async getRegistrationByExternalRef(ref) { try { const { data, error } = await supabase().from('registrations').select().eq('external_reference', String(ref)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
   async listRegistrationsByRace(raceId) { try { const { data, error } = await supabase().from('registrations').select().eq('race_id', Number(raceId)).order('id'); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
   async listRegistrationsByUser(userId) { try { const { data, error } = await supabase().from('registrations').select().eq('user_id', Number(userId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
+  // Inscripciones manuales ligadas por correo (2026-12-09).
+  async listRegistrationsByEmail(email) {
+    const want = String(email || '').trim().toLowerCase();
+    if (!want) return [];
+    try { const { data, error } = await supabase().from('registrations').select().eq('athlete_email', want).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; }
+  },
   async updateRegistration(id, patch) {
     const p = {};
     if (patch.status !== undefined) p.status = patch.status;
@@ -1734,6 +1897,14 @@ const supabaseStore = {
     if (patch.waiverAccepted !== undefined) p.waiver_accepted = !!patch.waiverAccepted;
     if (patch.waiverName !== undefined) p.waiver_name = String(patch.waiverName || '');
     if (patch.waiverAcceptedAt !== undefined) p.waiver_accepted_at = patch.waiverAcceptedAt || null;
+    // Kit / cupón / registro manual (2026-12-09).
+    if (patch.kitDeliveredAt !== undefined) p.kit_delivered_at = patch.kitDeliveredAt || null;
+    if (patch.kitDeliveredBy !== undefined) p.kit_delivered_by = patch.kitDeliveredBy != null ? Number(patch.kitDeliveredBy) : null;
+    if (patch.raceCouponId !== undefined) p.race_coupon_id = patch.raceCouponId != null ? Number(patch.raceCouponId) : null;
+    if (patch.couponCode !== undefined) p.coupon_code = String(patch.couponCode || '');
+    if (patch.athleteEmail !== undefined) p.athlete_email = String(patch.athleteEmail || '');
+    if (patch.userId !== undefined) p.user_id = patch.userId != null ? Number(patch.userId) : null;
+    if (patch.origin !== undefined) p.origin = patch.origin === 'manual' ? 'manual' : 'online';
     const { data, error } = await supabase().from('registrations').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRegistration(data);
