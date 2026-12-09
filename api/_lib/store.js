@@ -596,7 +596,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.races) db.races = [];
     if (!db.seq.race) db.seq.race = 1;
-    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), resultsPublished: !!r.resultsPublished, createdAt: new Date().toISOString() };
     db.races.push(row); saveDb(db); return row;
   },
   async getRace(id) { return (loadDb().races || []).find(x => x.id === Number(id)) || null; },
@@ -617,7 +617,7 @@ const fileStore = {
       // Boleto QR y entrega de kits (2026-12-09) + cupones (2026-12-09)
       // + registro manual (2026-12-09): kitDeliveredAt/By, cupón usado,
       // correo del corredor manual (athleteEmail) y origen (online/manual).
-      kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: String(r.couponCode || ''), athleteEmail: String(r.athleteEmail || '').trim().toLowerCase(), origin: r.origin === 'manual' ? 'manual' : 'online' };
+      kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: String(r.couponCode || ''), athleteEmail: String(r.athleteEmail || '').trim().toLowerCase(), origin: r.origin === 'manual' ? 'manual' : 'online', finishTimeMs: r.finishTimeMs != null ? Number(r.finishTimeMs) : null };
     db.registrations.push(row); saveDb(db); return row;
   },
   async getRegistration(id) { return (loadDb().registrations || []).find(x => x.id === Number(id)) || null; },
@@ -697,10 +697,10 @@ function supabase() {
 }
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
-function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', createdAt: r.created_at } : null; }
+function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
-    kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : 'online' } : null; }
+    kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : 'online', finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
@@ -1818,6 +1818,8 @@ const supabaseStore = {
     if (patch.registrationDeadline !== undefined) p.registration_deadline = patch.registrationDeadline;
     if (patch.status !== undefined) p.status = patch.status;
     if (patch.coverPath !== undefined) p.cover_path = patch.coverPath;
+    // Resultados (2026-12-09).
+    if (patch.resultsPublished !== undefined) p.results_published = !!patch.resultsPublished;
     const { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRace(data);
@@ -1905,6 +1907,8 @@ const supabaseStore = {
     if (patch.athleteEmail !== undefined) p.athlete_email = String(patch.athleteEmail || '');
     if (patch.userId !== undefined) p.user_id = patch.userId != null ? Number(patch.userId) : null;
     if (patch.origin !== undefined) p.origin = patch.origin === 'manual' ? 'manual' : 'online';
+    // Resultados (2026-12-09).
+    if (patch.finishTimeMs !== undefined) p.finish_time_ms = patch.finishTimeMs != null ? Number(patch.finishTimeMs) : null;
     const { data, error } = await supabase().from('registrations').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRegistration(data);

@@ -4229,10 +4229,10 @@ async function setMyEventPrice(store, user, body) {
 function publicRegistration(r) {
   return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt, waiverAccepted: !!r.waiverAccepted, waiverName: r.waiverName || '', waiverAcceptedAt: r.waiverAcceptedAt || null,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
-    kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: r.couponCode || '', athleteEmail: r.athleteEmail || '', origin: r.origin === 'manual' ? 'manual' : 'online' } : null;
+    kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: r.couponCode || '', athleteEmail: r.athleteEmail || '', origin: r.origin === 'manual' ? 'manual' : 'online', finishTimeMs: r.finishTimeMs != null ? Number(r.finishTimeMs) : null } : null;
 }
 function publicRaceRow(race, confirmedCount) {
-  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
@@ -4273,6 +4273,81 @@ function registrationBelongsTo(user, reg) {
   if (reg.userId != null && Number(reg.userId) === user.id) return true;
   if (reg.athleteEmail && user.email && String(reg.athleteEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase()) return true;
   return false;
+}
+
+// ---- Resultados y certificados (2026-12-09, Orlan) ----
+// El tiempo final se guarda en milisegundos (registrations.finish_time_ms;
+// null = sin tiempo). La posición se CALCULA en el servidor ordenando por
+// tiempo dentro de cada distancia: no se guarda, así no se desincroniza
+// al editar tiempos. El certificado se genera en el navegador (canvas →
+// PNG) con los datos que devuelve /api/registration-certificate.
+function parseFinishTime(str) {
+  const m = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(str || '').trim());
+  if (!m) return null;
+  if (m[3] !== undefined) {
+    const h = Number(m[1]);
+    if (h > 99) return null;
+    const ms = ((h * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000;
+    return ms > 0 ? ms : null;
+  }
+  const ms = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+  return ms > 0 ? ms : null;
+}
+function formatFinishTime(ms) {
+  const total = Math.floor(Number(ms || 0) / 1000);
+  if (!Number.isFinite(total) || total <= 0) return '';
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const p2 = n => String(n).padStart(2, '0');
+  return p2(h) + ':' + p2(m) + ':' + p2(s);
+}
+// Posiciones por distancia: cada distancia es su propia tabla, ordenada
+// por tiempo (desempate por id, el primero en inscribirse). Devuelve
+// filas { registrationId, position, fullName, bib, distanceLabel,
+// category, finishTimeMs, finishTime }.
+function computeResults(race, confirmedRegs) {
+  const withTime = (confirmedRegs || []).filter(r => r.status === 'completed' && r.finishTimeMs != null);
+  const order = new Map((race.distances || []).map((d, i) => [String(d.label || '').toLowerCase(), i]));
+  const groups = new Map();
+  for (const r of withTime) {
+    const key = String(r.distanceLabel || '');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  const keys = [...groups.keys()].sort((a, b) => {
+    const ia = order.has(a.toLowerCase()) ? order.get(a.toLowerCase()) : 999;
+    const ib = order.has(b.toLowerCase()) ? order.get(b.toLowerCase()) : 999;
+    return (ia - ib) || String(a).localeCompare(String(b));
+  });
+  const rows = [];
+  for (const key of keys) {
+    const list = groups.get(key).slice().sort((a, b) => (Number(a.finishTimeMs) - Number(b.finishTimeMs)) || (a.id - b.id));
+    list.forEach((r, i) => rows.push({ registrationId: r.id, position: i + 1, fullName: r.fullName, bib: r.bib, distanceLabel: r.distanceLabel, category: r.category || '', finishTimeMs: Number(r.finishTimeMs), finishTime: formatFinishTime(Number(r.finishTimeMs)) }));
+  }
+  return rows;
+}
+// Info de resultado para UNA inscripción: tiempo, posición y si los
+// resultados están publicados. Sin tiempo, position es null.
+function resultInfoFor(reg, race, confirmedRegs) {
+  const published = !!(race && race.resultsPublished);
+  const ms = reg && reg.finishTimeMs != null ? Number(reg.finishTimeMs) : null;
+  if (ms == null) return { finishTimeMs: null, finishTime: '', position: null, resultsPublished: published };
+  const row = computeResults(race, confirmedRegs || []).find(x => Number(x.registrationId) === Number(reg.id));
+  return { finishTimeMs: ms, finishTime: formatFinishTime(ms), position: row ? row.position : null, resultsPublished: published };
+}
+// CSV de tiempos: una línea por corredor, "dorsal,tiempo" (coma o punto
+// y coma). La primera línea puede ser el encabezado (dorsal,tiempo).
+// Devuelve filas { line, bib, time } y errores de forma { line, bib, reason }.
+function parseResultsCsv(text) {
+  const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const rows = [];
+  const errors = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split(/[,;]/).map(s => s.trim());
+    if (i === 0 && !/^\d+$/.test(parts[0] || '')) continue; // encabezado
+    if (parts.length < 2 || !parts[0] || !parts[1]) { errors.push({ line: i + 1, bib: parts[0] || '', reason: 'línea incompleta: escribe dorsal,tiempo' }); continue; }
+    rows.push({ line: i + 1, bib: parts[0], time: parts[1] });
+  }
+  return { rows, errors };
 }
 
 // POST /api/race-create { name, eventDate, location, description,
@@ -4402,7 +4477,9 @@ async function getRace(store, user, query) {
   if (user) {
     // Por cuenta o por correo ligado (inscripción manual, 2026-12-09).
     const mine = regs.filter(r => (r.userId != null && Number(r.userId) === user.id) || (r.athleteEmail && user.email && String(r.athleteEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase())).sort((a, b) => b.id - a.id)[0];
-    if (mine) myRegistration = publicRegistration(mine);
+    // Resultados y certificado (2026-12-09): tiempo, posición y si ya
+    // se publicaron, para mostrar el botón del certificado en la página.
+    if (mine) myRegistration = { ...publicRegistration(mine), ...resultInfoFor(mine, race, confirmed) };
   }
   return { status: 200, data: { race: row, myRegistration } };
 }
@@ -4659,7 +4736,16 @@ async function myRegistrations(store, user) {
   }
   const regs = [...byId.values()].sort((a, b) => b.id - a.id);
   const races = new Map((await store.listRaces()).map(r => [r.id, r]));
-  return { status: 200, data: { registrations: regs.map(r => ({ ...publicRegistration(r), raceName: (races.get(r.raceId) || {}).name || '', raceDate: (races.get(r.raceId) || {}).eventDate || '', raceLocation: (races.get(r.raceId) || {}).location || '' })) } };
+  // Resultados (2026-12-09): por carrera, las confirmadas con tiempo
+  // para calcular la posición de cada inscripción.
+  const confirmedByRace = new Map();
+  for (const r of regs) {
+    if (!confirmedByRace.has(r.raceId)) {
+      const all = await store.listRegistrationsByRace(r.raceId).catch(() => []);
+      confirmedByRace.set(r.raceId, all.filter(x => x.status === 'completed'));
+    }
+  }
+  return { status: 200, data: { registrations: regs.map(r => ({ ...publicRegistration(r), ...resultInfoFor(r, races.get(r.raceId) || {}, confirmedByRace.get(r.raceId) || []), raceName: (races.get(r.raceId) || {}).name || '', raceDate: (races.get(r.raceId) || {}).eventDate || '', raceLocation: (races.get(r.raceId) || {}).location || '' })) } };
 }
 
 // GET /api/organizer-races — carreras del organizador con sus totales.
@@ -4943,6 +5029,118 @@ async function approveOrganizer(store, user, body) {
 // Confirma una inscripción pagada y le asigna el dorsal en orden de
 // pago (el mayor de los confirmados + 1, o el dorsal inicial). Idem-
 // potente: si ya está completada, no reasigna dorsal ni vuelve a avisar.
+// ---- Resultados y certificados (2026-12-09, Orlan) ----
+// Solo el organizador dueño de la carrera o el dueño de la página
+// cargan, editan y publican resultados.
+async function raceResultOwner(store, user, raceId) {
+  const race = await store.getRace(Number(raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  return race;
+}
+
+// POST /api/race-result-set { raceId, registrationId?, bib?, finishTime }
+// — el organizador captura el tiempo final de UN corredor (por id o por
+// dorsal). finishTime vacío borra el tiempo. Solo inscripciones
+// confirmadas. El tiempo se acepta como HH:MM:SS o MM:SS.
+async function setRaceResult(store, user, body) {
+  requireUser(user);
+  const race = await raceResultOwner(store, user, body.raceId);
+  const regs = await store.listRegistrationsByRace(race.id);
+  let reg = null;
+  if (body.registrationId != null && String(body.registrationId).trim() !== '') {
+    reg = regs.find(r => Number(r.id) === Number(body.registrationId)) || null;
+    if (!reg) throw err(404, 'Esa inscripción no es de esta carrera.');
+  } else if (body.bib != null && String(body.bib).trim() !== '') {
+    const bib = Number(body.bib);
+    if (!Number.isFinite(bib)) throw err(400, 'Escribe el dorsal del corredor.');
+    reg = regs.find(r => r.bib != null && Number(r.bib) === bib) || null;
+    if (!reg) throw err(404, 'No hay ningún inscrito con el dorsal ' + bib + ' en esta carrera.');
+  } else {
+    throw err(400, 'Falta el corredor: manda su inscripción o su dorsal.');
+  }
+  if (reg.status !== 'completed') throw err(400, reg.fullName + ' todavía no tiene su inscripción confirmada: los tiempos son solo para corredores confirmados.');
+  const raw = String(body.finishTime == null ? '' : body.finishTime).trim();
+  let ms = null;
+  if (raw !== '') {
+    ms = parseFinishTime(raw);
+    if (ms == null) throw err(400, 'El tiempo no es válido. Escríbelo como HH:MM:SS (ej. 01:23:45) o MM:SS (ej. 58:20).');
+  }
+  const updated = await store.updateRegistration(reg.id, { finishTimeMs: ms });
+  const confirmed = (await store.listRegistrationsByRace(race.id)).filter(r => r.status === 'completed');
+  return { status: 200, data: { ok: true, registration: { ...publicRegistration(updated), ...resultInfoFor(updated, race, confirmed) } } };
+}
+
+// POST /api/race-results-import { raceId, csv } — el organizador pega o
+// sube un CSV "dorsal,tiempo" (una línea por corredor). Las líneas con
+// dorsal o tiempo inválido se reportan en errors y NO rompen las demás.
+async function importRaceResults(store, user, body) {
+  requireUser(user);
+  const race = await raceResultOwner(store, user, body.raceId);
+  const { rows, errors } = parseResultsCsv(body.csv || '');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const byBib = new Map(regs.filter(r => r.bib != null).map(r => [Number(r.bib), r]));
+  let imported = 0;
+  for (const row of rows) {
+    const bib = Number(row.bib);
+    if (!Number.isFinite(bib) || !byBib.has(bib)) { errors.push({ line: row.line, bib: row.bib, reason: 'dorsal no encontrado en esta carrera' }); continue; }
+    const reg = byBib.get(bib);
+    if (reg.status !== 'completed') { errors.push({ line: row.line, bib: row.bib, reason: 'la inscripción todavía no está confirmada' }); continue; }
+    const ms = parseFinishTime(row.time);
+    if (ms == null) { errors.push({ line: row.line, bib: row.bib, reason: 'tiempo no válido: usa HH:MM:SS o MM:SS' }); continue; }
+    await store.updateRegistration(reg.id, { finishTimeMs: ms });
+    imported++;
+  }
+  return { status: 200, data: { ok: true, imported, errors, total: rows.length } };
+}
+
+// POST /api/race-results-publish { raceId, published } — el organizador
+// decide cuándo se ven los resultados en la página de la carrera.
+async function publishRaceResults(store, user, body) {
+  requireUser(user);
+  const race = await raceResultOwner(store, user, body.raceId);
+  const updated = await store.updateRace(race.id, { resultsPublished: body.published !== false });
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  return { status: 200, data: { ok: true, published: !!updated.resultsPublished, race: publicRaceRow(updated, confirmed.length) } };
+}
+
+// GET /api/race-results?raceId= — tabla pública de resultados (posición,
+// nombre, dorsal, distancia/categoría, tiempo), ordenada por tiempo
+// dentro de cada distancia. Sin publicar, solo el organizador dueño o
+// el dueño de la página la ven; los demás reciben published:false sin filas.
+async function getRaceResults(store, user, query) {
+  const race = await store.getRace(Number(query.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  const published = !!race.resultsPublished;
+  const canSee = !!(user && (user.isOwner || Number(race.organizerId) === user.id));
+  if (!published && !canSee) return { status: 200, data: { raceId: race.id, raceName: race.name, eventDate: race.eventDate, published: false, results: [] } };
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  return { status: 200, data: { raceId: race.id, raceName: race.name, eventDate: race.eventDate, published, results: computeResults(race, confirmed) } };
+}
+
+// GET /api/registration-certificate?registrationId= — datos del
+// certificado del corredor (el certificado se dibuja en el navegador
+// con canvas). Lo ve el dueño de la inscripción, el organizador de la
+// carrera o el dueño de la página. Sin tiempo registrado → 400. Sin
+// publicar, solo el organizador o el dueño lo ven.
+async function registrationCertificate(store, user, query) {
+  requireUser(user);
+  const reg = await store.getRegistration(Number(query.registrationId));
+  if (!reg) throw err(404, 'Inscripción no encontrada.');
+  const race = await store.getRace(reg.raceId).catch(() => null);
+  const isOrganizer = race && Number(race.organizerId) === user.id;
+  if (!registrationBelongsTo(user, reg) && !isOrganizer) throw err(403, 'Ese certificado no es tuyo.');
+  if (reg.status !== 'completed') throw err(400, 'Tu inscripción todavía no está confirmada: el certificado aparece cuando se confirme el pago.');
+  const regs = await store.listRegistrationsByRace(reg.raceId);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  const info = resultInfoFor(reg, race || {}, confirmed);
+  if (info.finishTimeMs == null) throw err(400, 'Todavía no tienes tiempo registrado en esta carrera.');
+  if (!info.resultsPublished && !isOrganizer && !user.isOwner) throw err(403, 'Los resultados de esta carrera aún no se publican.');
+  return { status: 200, data: { registrationId: reg.id, fullName: reg.fullName, bib: reg.bib, raceName: race ? race.name : '', raceDate: race ? race.eventDate : '', raceLocation: race ? race.location : '', distanceLabel: reg.distanceLabel, category: reg.category || '', finishTimeMs: info.finishTimeMs, finishTime: info.finishTime, position: info.position, resultsPublished: info.resultsPublished } };
+}
+
 async function confirmRegistration(store, reg, clipData) {
   if (!reg || reg.status === 'completed') return { already: reg && reg.status === 'completed', bib: reg ? reg.bib : null };
   const race = await store.getRace(reg.raceId).catch(() => null);
@@ -5092,6 +5290,11 @@ async function dispatch(route, req) {
     case 'registration-ticket': return registrationTicket(store, user, req.query);
     case 'kit-deliver': return kitDeliver(store, user, b);
     case 'registration-manual': return createManualRegistration(store, user, b);
+    case 'race-result-set': return setRaceResult(store, user, b);
+    case 'race-results-import': return importRaceResults(store, user, b);
+    case 'race-results-publish': return publishRaceResults(store, user, b);
+    case 'race-results': return getRaceResults(store, user, req.query);
+    case 'registration-certificate': return registrationCertificate(store, user, req.query);
     case 'my-registrations': return myRegistrations(store, user);
     case 'organizer-races': return organizerRaces(store, user);
     case 'race-registrations': return raceRegistrations(store, user, req.query);
@@ -5106,4 +5309,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };
