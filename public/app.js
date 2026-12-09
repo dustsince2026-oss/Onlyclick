@@ -876,7 +876,7 @@ async function handleSharedCart(ids) {
     currentPhotos = r.photos;
     const paid = r.photos.filter(p => p.freeMode === false && !p.owned);
     const free = r.photos.filter(p => p.freeMode !== false);
-    box.innerHTML = `<div class="card"><h3>Fotos que te compartieron</h3>
+  box.innerHTML = `<div class="card"><h3>Fotos que te compartieron</h3>
       <p class="muted">${r.photos.length} foto(s) para ti. ${paid.length ? 'Agrégalas a tu carrito y págalas con tarjeta o en efectivo.' : ''}${free.length ? ' Las gratis se guardan desde cada foto.' : ''}${missing.length ? ` ${missing.length} foto(s) ya no están disponibles.` : ''}${expired.length ? ` ${expired.length} foto(s) ya caducaron con su álbum (los álbumes se borran 60 días después del evento).` : ''}</p>
       ${!r.photos.length && expired.length ? `<p>El álbum de esas fotos ya caducó y se borró, por eso el link ya no muestra nada. Pídele a quien te lo mandó que te comparta fotos de un evento vigente.</p>` : ''}
       ${paid.length ? `<div class="row"><button id="sharedAddAll" class="primary">Agregar todo a mi carrito</button></div><p id="sharedAddStatus" class="muted"></p>` : ''}
@@ -1068,14 +1068,39 @@ function regGrossUp(priceMxn) {
   const total = Math.round((price / (1 - 0.0406)) * 100) / 100;
   return { price, total, clipFee: Math.round((total - price) * 100) / 100 };
 }
+// Precio vigente de una distancia (pronto pago, 2026-12-08): el servidor
+// ya manda effectivePriceMxn/earlyActive en cada distancia; si no vienen
+// (respuesta vieja en caché), se calcula aquí con la fecha de hoy.
+function raceDistPrice(d) {
+  if (!d) return 0;
+  if (d.effectivePriceMxn != null) return Number(d.effectivePriceMxn);
+  if (d.earlyPriceMxn != null && d.earlyUntil) {
+    try { if (new Date().toLocaleDateString('en-CA', { timeZone: 'America/Tijuana' }) <= String(d.earlyUntil)) return Number(d.earlyPriceMxn); } catch (_) {}
+  }
+  return Number(d.priceMxn || 0);
+}
+function raceDistEarlyActive(d) {
+  if (!d) return false;
+  if (d.earlyActive != null) return !!d.earlyActive;
+  if (d.earlyPriceMxn == null || !d.earlyUntil) return false;
+  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Tijuana' }) <= String(d.earlyUntil); } catch (_) { return false; }
+}
+// Texto de una distancia con su precio vigente: "5K $500 · pronto pago
+// hasta el 15 ene, luego $550" o "10K $400".
+function raceDistText(d) {
+  const eff = raceDistPrice(d);
+  const base = Number(d.priceMxn || 0);
+  if (raceDistEarlyActive(d)) return esc(d.label) + ' $' + eff + ' · pronto pago hasta el ' + esc(fmtFechaCorta(d.earlyUntil)) + ', luego $' + base;
+  return esc(d.label) + ' $' + eff;
+}
 function raceCard(r) {
-  const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => Number(d.priceMxn || 0))) : 0;
+  const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
     ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
       <strong>${esc(r.name)}</strong> <span class="badge official">Inscripciones</span>
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
-      <span class="event-meta">${(r.distances || []).map(d => esc(d.label) + ' $' + Number(d.priceMxn || 0)).join(' · ')}${minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
+      <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
       <span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>
       <span class="event-cta">Inscribirme →</span>
     </div></div>`;
@@ -1096,7 +1121,7 @@ async function loadRace(raceId) {
   const r = data.race;
   currentRace = r;
   const my = data.myRegistration;
-  const distOpts = (r.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} — $${Number(d.priceMxn || 0)} MXN</option>`).join('');
+  const distOpts = (r.distances || []).map(d => `<option value="${esc(d.label)}">${raceDistText(d)} MXN</option>`).join('');
   const sizeOpts = (r.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
@@ -1144,14 +1169,22 @@ async function loadRace(raceId) {
       <p class="muted" id="regStatus"></p>
     </form>`;
   }
+  // Eliminar carrera (2026-12-08, Orlan): solo la ve el organizador
+  // dueño de la carrera o el dueño de la plataforma. Con inscripciones
+  // pagadas el botón sale desactivado y dice por qué.
+  const canDeleteRace = me && (me.isOwner || (me.role === 'organizer' && Number(r.organizerId) === me.id));
+  const deleteRaceHtml = !canDeleteRace ? '' : (Number(r.confirmedCount || 0) > 0
+    ? '<p><button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button> <span class="muted">Tiene inscripciones pagadas: no se puede eliminar.</span></p>'
+    : `<p><button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmedCount || 0)})">Eliminar carrera</button></p>`);
   box.innerHTML = `<div class="card">
     ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <h3>${esc(r.name)}</h3>
     <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}
     ${deadline}${cupo}
-    <p class="muted">Distancias: ${(r.distances || []).map(d => esc(d.label) + ' $' + Number(d.priceMxn || 0)).join(' · ')}</p>
+    <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
     <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
+    ${deleteRaceHtml}
   </div>${myHtml}${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}`;
   updateRegTotal();
 }
@@ -1160,8 +1193,8 @@ function updateRegTotal() {
   if (!sel || !out || !currentRace) return;
   const d = (currentRace.distances || []).find(x => String(x.label) === sel.value);
   if (!d) { out.textContent = ''; return; }
-  const b = regGrossUp(d.priceMxn);
-  out.textContent = 'Inscripción $' + b.price.toFixed(2) + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN';
+  const b = regGrossUp(raceDistPrice(d));
+  out.textContent = 'Inscripción $' + b.price.toFixed(2) + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
 }
 async function submitRegistration(e) {
   e.preventDefault();
@@ -1331,6 +1364,13 @@ async function loadOrganizer(onlyRender) {
         <input id="rcD3L" placeholder="Distancia 3 (opcional)"><input id="rcD3P" type="number" min="1" max="5000" placeholder="Precio $ MXN">
         <input id="rcD4L" placeholder="Distancia 4 (opcional)"><input id="rcD4P" type="number" min="1" max="5000" placeholder="Precio $ MXN">
       </div>
+      <p class="muted">Pronto pago (opcional): precio con descuento y fecha límite por distancia. Llena los dos campos o ninguno; vacío = precio normal.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <input id="rcD1E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 1 ($ MXN)"><input id="rcD1U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 1">
+        <input id="rcD2E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 2 ($ MXN)"><input id="rcD2U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 2">
+        <input id="rcD3E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 3 ($ MXN)"><input id="rcD3U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 3">
+        <input id="rcD4E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 4 ($ MXN)"><input id="rcD4U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 4">
+      </div>
       <input id="rcSizes" placeholder="Tallas de playera, separadas por coma" value="CH, M, G, XG">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
         <input id="rcMax" type="number" min="1" max="100000" placeholder="Cupo máximo (opcional)">
@@ -1363,8 +1403,10 @@ async function loadOrganizer(onlyRender) {
         <button type="button" onclick="shareRace(${Number(r.id)})">Compartir link</button>
         <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Editar</button>
         <button type="button" onclick="document.getElementById('rcCoverFile-${Number(r.id)}').click()">Cambiar portada</button>
+        ${Number(r.confirmed || 0) > 0 ? `<button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button>` : `<button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmed || 0)})">Eliminar carrera</button>`}
         ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
       </div>
+      ${Number(r.confirmed || 0) > 0 ? '<p class="muted">Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.</p>' : ''}
       <input type="file" id="rcCoverFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadRaceCoverFile(${Number(r.id)}, this)">
       <p class="muted" id="rcCoverStatus-${Number(r.id)}"></p>
       <div id="raceEdit-${Number(r.id)}" class="hidden" style="margin-top:8px">
@@ -1380,7 +1422,9 @@ async function loadOrganizer(onlyRender) {
           <option value="paused"${r.status === 'paused' ? ' selected' : ''}>En pausa</option>
           <option value="closed"${r.status === 'closed' ? ' selected' : ''}>Cerrada</option>
         </select>
-        <p class="muted">El nombre, la fecha, el lugar, las distancias y los precios no se pueden cambiar una vez creada la carrera.</p>
+        <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
+        ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
+        <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
         <div class="sec-actions">
           <button type="button" class="primary" onclick="saveRaceEdit(${Number(r.id)})">Guardar cambios</button>
           <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Cancelar</button>
@@ -1411,27 +1455,50 @@ async function saveOrgClabe() {
   } catch (e) { if (st) st.textContent = e.message; }
 }
 // Editar una carrera (panel del organizador): solo descripción, fecha
-// límite, cupo y estado. El nombre, la fecha, el lugar, las distancias y
-// los precios no se pueden cambiar una vez creada la carrera (el backend
-// /api/race-update tampoco los acepta).
+// límite, cupo, estado y pronto pago. El nombre, la fecha, el lugar y los
+// precios base no se pueden cambiar una vez creada la carrera (el backend
+// /api/race-update tampoco los acepta; solo toca el pronto pago).
 function toggleRaceEdit(raceId) {
   const box = $('#raceEdit-' + raceId);
   if (box) box.classList.toggle('hidden');
 }
 async function saveRaceEdit(raceId) {
   const st = $('#reStatusMsg-' + raceId);
+  const race = (orgRaces || []).find(x => Number(x.id) === Number(raceId));
+  const distances = (race && race.distances ? race.distances : []).map((d, idx) => {
+    const ep = $('#reEarlyP-' + raceId + '-' + idx);
+    const eu = $('#reEarlyU-' + raceId + '-' + idx);
+    const v = ep ? Number(ep.value) : NaN;
+    return { label: d.label, earlyPriceMxn: (ep && ep.value !== '' && Number.isFinite(v)) ? v : null, earlyUntil: (eu && eu.value) ? eu.value : null };
+  });
   const body = {
     raceId,
     description: ($('#reDesc-' + raceId).value || '').trim(),
     registrationDeadline: $('#reDeadline-' + raceId).value || '',
     maxRunners: $('#reMax-' + raceId).value ? Number($('#reMax-' + raceId).value) : null,
     status: $('#reStatus-' + raceId).value,
+    distances,
   };
   try {
     await api('/api/race-update', { method: 'POST', body: JSON.stringify(body) });
     loadOrganizer();
     showToast('Cambios guardados.');
   } catch (e) { if (st) st.textContent = e.message; }
+}
+// Eliminar carrera (2026-12-08, Orlan): el organizador dueño (o el
+// dueño de la plataforma) borra su carrera de prueba. Con inscripciones
+// pagadas el servidor lo bloquea: hay que pausarla o cerrarla.
+async function deleteRace(raceId, confirmedCount) {
+  if (Number(confirmedCount || 0) > 0) { alert('Esta carrera ya tiene inscripciones pagadas y no se puede eliminar. Puedes pausarla o cerrarla en su lugar.'); return; }
+  if (!confirm('¿Seguro que quieres eliminar esta carrera? Se borra la carrera y las inscripciones pendientes (sin pagar). No se puede deshacer.')) return;
+  try {
+    const r = await api('/api/race-delete', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId) }) });
+    orgRaces = (orgRaces || []).filter(x => Number(x.id) !== Number(raceId));
+    loadOrganizer(true);
+    loadCalendar();
+    showToast('Carrera eliminada.' + (r.deletedPending ? ' Se borraron ' + Number(r.deletedPending) + ' inscripción(es) pendiente(s).' : ''));
+    if (currentView === 'race') showView('calendar');
+  } catch (e) { alert(e.message || 'No se pudo eliminar la carrera.'); }
 }
 async function submitRaceCreate(e) {
   e.preventDefault();
@@ -1440,7 +1507,18 @@ async function submitRaceCreate(e) {
   for (let i = 1; i <= 4; i++) {
     const label = ($('#rcD' + i + 'L').value || '').trim();
     const price = Number($('#rcD' + i + 'P').value);
-    if (label && Number.isFinite(price) && price > 0) distances.push({ label, priceMxn: price });
+    if (label && Number.isFinite(price) && price > 0) {
+      const d = { label, priceMxn: price };
+      const earlyPrice = Number($('#rcD' + i + 'E').value);
+      const earlyUntil = ($('#rcD' + i + 'U').value || '').trim();
+      const hasEarlyPrice = $('#rcD' + i + 'E').value !== '' && Number.isFinite(earlyPrice);
+      if (hasEarlyPrice || earlyUntil) {
+        if (!hasEarlyPrice || !earlyUntil) { if (st) st.textContent = 'El pronto pago de la distancia ' + i + ' necesita precio Y fecha límite (o ninguno de los dos).'; return; }
+        d.earlyPriceMxn = earlyPrice;
+        d.earlyUntil = earlyUntil;
+      }
+      distances.push(d);
+    }
   }
   if (!distances.length) { if (st) st.textContent = 'Agrega al menos una distancia con su precio.'; return; }
   const body = {
