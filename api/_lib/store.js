@@ -550,6 +550,11 @@ const fileStore = {
   async listRaces() { return (loadDb().races || []).slice().sort((a, b) => b.id - a.id); },
   async listRacesByOrganizer(organizerId) { return (loadDb().races || []).filter(x => Number(x.organizerId) === Number(organizerId)).sort((a, b) => b.id - a.id); },
   async updateRace(id, patch) { const db = loadDb(); const r = (db.races || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  // Borrar carrera (2026-12-08, Orlan): se borran también sus
+  // inscripciones (el handler ya bloqueó las confirmadas, así que
+  // aquí solo quedan pendientes) y su portada. Devuelve cuántas
+  // inscripciones se borraron; null si la carrera no existe.
+  async deleteRace(id) { const db = loadDb(); const race = (db.races || []).find(x => x.id === Number(id)); if (!race) return null; const regs = (db.registrations || []).filter(x => Number(x.raceId) === Number(id)); if (race.coverPath) { try { fs.unlinkSync(race.coverPath); } catch (_) {} } db.registrations = (db.registrations || []).filter(x => Number(x.raceId) !== Number(id)); db.races = (db.races || []).filter(x => x.id !== Number(id)); saveDb(db); return { registrations: regs.length }; },
   async listOrganizers() { return loadDb().users.filter(u => u.role === 'organizer').sort((a, b) => a.id - b.id); },
   async createRegistration(r) {
     const db = loadDb();
@@ -1671,6 +1676,20 @@ const supabaseStore = {
     const { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRace(data);
+  },
+  // Borrar carrera (2026-12-08, Orlan): primero sus inscripciones
+  // (el handler ya bloqueó las confirmadas), luego su portada del
+  // bucket y por último la carrera. null si no existe o si algo falla.
+  async deleteRace(id) {
+    const race = await this.getRace(id);
+    if (!race) return null;
+    const regs = await this.listRegistrationsByRace(id);
+    const { error: regErr } = await supabase().from('registrations').delete().eq('race_id', Number(id));
+    if (regErr) return null;
+    if (race.coverPath) { try { await supabase().storage.from('photos').remove([race.coverPath]); } catch (_) {} }
+    const { error } = await supabase().from('races').delete().eq('id', Number(id));
+    if (error) return null;
+    return { registrations: regs.length };
   },
   async listOrganizers() { try { const { data, error } = await supabase().from('users').select().eq('role', 'organizer').order('id'); if (error) return []; return (data || []).map(mapUser); } catch (_) { return []; } },
   async createRegistration(r) {
