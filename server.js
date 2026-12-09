@@ -54,6 +54,9 @@ const ROUTES = {
   'race-coupon-create': 'race-coupon-create', 'list-race-coupons': 'list-race-coupons', 'deactivate-race-coupon': 'deactivate-race-coupon', 'validate-race-coupon': 'validate-race-coupon',
   'registration-ticket': 'registration-ticket', 'kit-deliver': 'kit-deliver', 'registration-manual': 'registration-manual',
   'onsite-sale': 'onsite-sale',
+  // Cuota de venta en sitio por Clip (2026-12-09).
+  'onsite-fee-status': 'onsite-fee-status', 'onsite-fee-create': 'onsite-fee-create',
+  'onsite-fee-mark-paid': 'onsite-fee-mark-paid', 'onsite-fee-payments': 'onsite-fee-payments',
   'race-result-set': 'race-result-set', 'race-results-import': 'race-results-import', 'race-results-publish': 'race-results-publish', 'race-results': 'race-results', 'registration-certificate': 'registration-certificate',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
