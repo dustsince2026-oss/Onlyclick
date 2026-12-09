@@ -106,6 +106,56 @@ function grossUpRegTotal(priceMxn) {
   const total = Math.round((price / (1 - CLIP_FEE_RATE)) * 100) / 100;
   return { price, total, clipFee: Math.round((total - price) * 100) / 100 };
 }
+// ---- Precios por fecha / pronto pago (2026-12-08, Orlan) ----
+// Cada distancia puede llevar opcionalmente earlyPriceMxn (precio de
+// pronto pago) + earlyUntil ('YYYY-MM-DD', último día con ese precio).
+// El precio EFECTIVO se decide en el SERVIDOR según la fecha actual en
+// México (America/Tijuana): antes de la fecha límite se cobra el pronto
+// pago; después, el precio normal. El cliente nunca decide el precio.
+// Sin esos campos, todo sigue igual que hoy. Los campos viven dentro
+// del JSON de distances (jsonb en Supabase): no hace falta migración.
+function todayMexico() {
+  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Tijuana' }); }
+  catch (_) { return new Date().toISOString().slice(0, 10); }
+}
+function validEarlyDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+  if (!m) return false;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+}
+// Valida y normaliza el pronto pago de UNA distancia. Devuelve
+// { earlyPriceMxn, earlyUntil } (nulls si no hay pronto pago). Si viene
+// solo uno de los dos, el precio no es menor que el normal, o la fecha
+// no es válida → 400.
+function normalizeEarly(d, basePrice) {
+  const rawPrice = d && d.earlyPriceMxn;
+  const rawUntil = d && d.earlyUntil;
+  const hasPrice = rawPrice !== undefined && rawPrice !== null && rawPrice !== '';
+  const hasUntil = rawUntil !== undefined && rawUntil !== null && String(rawUntil).trim() !== '';
+  if (!hasPrice && !hasUntil) return { earlyPriceMxn: null, earlyUntil: null };
+  if (!hasPrice || !hasUntil) throw err(400, 'El pronto pago necesita precio Y fecha límite (o ninguno de los dos).');
+  const early = Math.round(Number(rawPrice) * 100) / 100;
+  if (!Number.isFinite(early) || early < 1 || early > 5000) throw err(400, 'El precio de pronto pago debe ser entre $1 y $5,000 MXN.');
+  if (early >= basePrice) throw err(400, 'El precio de pronto pago debe ser menor que el precio normal ($' + basePrice + ').');
+  const until = String(rawUntil).trim();
+  if (!validEarlyDate(until)) throw err(400, 'La fecha límite del pronto pago no es válida (AAAA-MM-DD).');
+  return { earlyPriceMxn: early, earlyUntil: until };
+}
+// Precio efectivo de una distancia hoy: { price, earlyActive }.
+function effectiveDistancePrice(d, nowStr) {
+  const base = Math.round(Number((d && d.priceMxn) || 0) * 100) / 100;
+  const today = nowStr || todayMexico();
+  if (d && d.earlyPriceMxn != null && d.earlyUntil && String(today) <= String(d.earlyUntil)) {
+    return { price: Math.round(Number(d.earlyPriceMxn) * 100) / 100, earlyActive: true };
+  }
+  return { price: base, earlyActive: false };
+}
+// Distancia para el público: precio vigente + si hay pronto pago activo.
+function publicDistance(d) {
+  const eff = effectiveDistancePrice(d);
+  return { label: d.label, priceMxn: Math.round(Number(d.priceMxn || 0) * 100) / 100, earlyPriceMxn: d.earlyPriceMxn != null ? Math.round(Number(d.earlyPriceMxn) * 100) / 100 : null, earlyUntil: d.earlyUntil || null, effectivePriceMxn: eff.price, earlyActive: eff.earlyActive };
+}
 // Edad cumplida a la fecha de la carrera (ISO 'YYYY-MM-DD').
 function ageAtDate(birthIso, atIso) {
   const b = new Date(String(birthIso || ''));
@@ -4177,7 +4227,7 @@ function publicRegistration(r) {
   return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt, waiverAccepted: !!r.waiverAccepted, waiverName: r.waiverName || '', waiverAcceptedAt: r.waiverAcceptedAt || null } : null;
 }
 function publicRaceRow(race, confirmedCount) {
-  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: race.distances || [], shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
@@ -4190,8 +4240,10 @@ function regTotals(confirmed) {
 }
 
 // POST /api/race-create { name, eventDate, location, description,
-//   distances: [{label, priceMxn}], shirtSizes, maxRunners, startBib,
-//   registrationDeadline } — solo organizador aprobado.
+//   distances: [{label, priceMxn, earlyPriceMxn?, earlyUntil?}], shirtSizes, maxRunners, startBib,
+//   registrationDeadline } — solo organizador aprobado. El pronto pago es
+//   opcional por distancia: precio con descuento + fecha límite; sin esos
+//   campos, la distancia cobra su precio normal (como antes).
 async function createRace(store, user, body) {
   requireOrganizer(user);
   const name = String(body.name || '').trim();
@@ -4207,7 +4259,9 @@ async function createRace(store, user, body) {
     const price = Number(d && d.priceMxn);
     if (!label || label.length > 20) throw err(400, 'Cada distancia necesita un nombre corto (ej. 5K).');
     if (!Number.isFinite(price) || price < 1 || price > 5000) throw err(400, 'El precio de cada distancia debe ser entre $1 y $5,000 MXN.');
-    return { label, priceMxn: Math.round(price * 100) / 100 };
+    const base = Math.round(price * 100) / 100;
+    const early = normalizeEarly(d, base);
+    return early.earlyPriceMxn != null ? { label, priceMxn: base, earlyPriceMxn: early.earlyPriceMxn, earlyUntil: early.earlyUntil } : { label, priceMxn: base };
   });
   const seen = new Set();
   for (const d of distances) { if (seen.has(d.label.toLowerCase())) throw err(400, 'No repitas la distancia ' + d.label + '.'); seen.add(d.label.toLowerCase()); }
@@ -4223,7 +4277,11 @@ async function createRace(store, user, body) {
 }
 
 // POST /api/race-update { raceId, description?, registrationDeadline?,
-//   maxRunners?, status? } — solo el organizador dueño de la carrera.
+//   maxRunners?, status?, distances? } — solo el organizador dueño de la carrera.
+//   distances: [{label, earlyPriceMxn?, earlyUntil?}] — solo toca el PRONTO
+//   PAGO de cada distancia (por nombre); el precio base NO se puede cambiar
+//   (esa restricción se mantiene). Mandar los dos campos vacíos quita el
+//   pronto pago de esa distancia; las distancias que no vienen no se tocan.
 async function updateRace(store, user, body) {
   requireOrganizer(user);
   const race = await store.getRace(Number(body.raceId));
@@ -4232,6 +4290,19 @@ async function updateRace(store, user, body) {
   const patch = {};
   if (body.description !== undefined) patch.description = String(body.description || '').trim().slice(0, 500);
   if (body.registrationDeadline !== undefined) patch.registrationDeadline = String(body.registrationDeadline || '').trim();
+  if (body.distances !== undefined) {
+    if (!Array.isArray(body.distances)) throw err(400, 'Las distancias no son válidas.');
+    const next = (race.distances || []).map(d => ({ ...d }));
+    for (const u of body.distances) {
+      const label = String((u && u.label) || '').trim();
+      const target = next.find(d => String(d.label).toLowerCase() === label.toLowerCase());
+      if (!label || !target) throw err(400, 'La distancia ' + (label || '?') + ' no existe en esta carrera.');
+      const early = normalizeEarly(u, Number(target.priceMxn));
+      if (early.earlyPriceMxn != null) { target.earlyPriceMxn = early.earlyPriceMxn; target.earlyUntil = early.earlyUntil; }
+      else { delete target.earlyPriceMxn; delete target.earlyUntil; }
+    }
+    patch.distances = next;
+  }
   if (body.maxRunners !== undefined) {
     const m = body.maxRunners === '' || body.maxRunners == null ? null : Number(body.maxRunners);
     if (m != null && (!Number.isFinite(m) || m < 1 || m > 100000)) throw err(400, 'El cupo debe ser entre 1 y 100,000.');
@@ -4243,6 +4314,26 @@ async function updateRace(store, user, body) {
   }
   const updated = await store.updateRace(race.id, patch);
   return { status: 200, data: { race: publicRaceRow(updated, 0) } };
+}
+
+// POST /api/race-delete { raceId } — solo el organizador dueño de la
+// carrera o el dueño de la plataforma (Orlan). Si la carrera tiene
+// inscripciones CONFIRMADAS (pagadas) NO se puede borrar: el
+// organizador puede pausarla o cerrarla en su lugar. Las pendientes
+// (sin pagar) se borran junto con la carrera.
+async function deleteRace(store, user, body) {
+  requireUser(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  const canDelete = user.isOwner || (user.role === 'organizer' && Number(race.organizerId) === user.id);
+  if (!canDelete) throw err(403, 'Esa carrera no es tuya.');
+  if (!user.isOwner && user.approved === false) throw err(403, 'Tu cuenta de organizador está pendiente de aprobación por OnlyClick.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  if (confirmed.length) throw err(400, 'Esta carrera ya tiene ' + confirmed.length + ' inscripción(es) pagada(s) y no se puede eliminar. Puedes pausarla o cerrarla en su lugar.');
+  const result = await store.deleteRace(race.id);
+  if (!result) throw err(500, 'No se pudo eliminar la carrera. Intenta de nuevo.');
+  return { status: 200, data: { ok: true, deletedPending: result.registrations || 0 } };
 }
 
 // GET /api/races — lista pública de carreras de inscripción.
@@ -4330,8 +4421,13 @@ async function createRegistrationCheckout(store, user, body) {
     if (!mine.waiverAccepted) {
       try { await store.updateRegistration(mine.id, { waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString() }); } catch (_) {}
     }
-    const b = grossUpRegTotal(dist.priceMxn);
-    return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
+    // El reuso cobra lo que YA se cobró al crear el pendiente (el link
+    // de Clip ya existe con ese total): no se recalcula el precio,
+    // aunque el pronto pago haya vencido o cambiado desde entonces.
+    const b = mine.priceMxn != null && mine.totalMxn != null
+      ? { price: Number(mine.priceMxn), clipFee: Number(mine.clipFeeMxn || 0), total: Number(mine.totalMxn) }
+      : grossUpRegTotal(effectiveDistancePrice(dist).price);
+    return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: mine.priceMxn != null && Number(mine.priceMxn) < Number(dist.priceMxn) } };
   }
   if (!raceIsOpen(race, confirmed.length)) throw err(400, race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
   // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
@@ -4339,7 +4435,11 @@ async function createRegistrationCheckout(store, user, body) {
   // último lugar a la vez.
   const holding = regs.filter(r => r.status === 'pending' && r.createdAt && (Date.now() - new Date(r.createdAt).getTime()) < 7 * 24 * 3600 * 1000).length;
   if (race.maxRunners != null && confirmed.length + holding >= Number(race.maxRunners)) throw err(400, 'Ya se llenó el cupo de esta carrera.');
-  const b = grossUpRegTotal(dist.priceMxn);
+  // Precio EFECTIVO (pronto pago) decidido en el SERVIDOR según la
+  // fecha de hoy: el cliente nunca manda el precio. El gross-up de
+  // Clip se calcula sobre ese precio efectivo.
+  const eff = effectiveDistancePrice(dist);
+  const b = grossUpRegTotal(eff.price);
   const category = raceCategory(birthDate, gender, race.eventDate);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
   const base = publicBase();
@@ -4359,7 +4459,7 @@ async function createRegistrationCheckout(store, user, body) {
   }
   if (!link || !link.payment_request_url) throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
   const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString() });
-  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label } };
+  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: eff.earlyActive } };
 }
 
 // POST /api/registration-waiver { registrationId, waiverName } —
@@ -4714,6 +4814,7 @@ async function dispatch(route, req) {
     case 'count-users': return countUsers(store, user);
     case 'race-create': return createRace(store, user, b);
     case 'race-update': return updateRace(store, user, b);
+    case 'race-delete': return deleteRace(store, user, b);
     case 'race-cover-upload': return uploadRaceCover(store, user, b);
     case 'race-cover-file': return raceCoverFile(store, user, req.query.raceId);
     case 'races': return listRaces(store, user);
@@ -4735,4 +4836,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, raceCategory, ageAtDate, nextBib, raceIsOpen };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen };
