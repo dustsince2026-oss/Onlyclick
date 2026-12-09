@@ -1587,7 +1587,7 @@ async function loadOrganizer(onlyRender) {
   </div>
   <div class="sec-card">
     <h3 class="sec-title">Mis pagos</h3>
-    ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>${p.receiptPath ? `<div class="sec-subcard"><img src="${payoutReceiptUrl(p.id)}" alt="Comprobante de pago" style="width:100%;max-width:320px;border-radius:8px"> <a href="${payoutReceiptUrl(p.id)}" target="_blank" rel="noopener">Ver comprobante</a> <button type="button" onclick="shareOrgPayoutReceipt(${Number(p.id)}, 'organizer')">Compartir por WhatsApp</button></div>` : ''}`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
+    ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>${p.receiptPath ? `<div class="sec-subcard">📎 Comprobante.jpg · <a href="${payoutReceiptUrl(p.id)}" target="_blank" rel="noopener">Abrir</a> · <a href="${payoutReceiptUrl(p.id)}" download="comprobante-pago-${Number(p.id)}.jpg">Descargar</a> <button type="button" onclick="shareOrgPayoutReceipt(${Number(p.id)}, 'organizer')">Compartir por WhatsApp</button></div>` : ''}`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
   </div>` : ''}`;
 }
 // Pestañas del panel del organizador: el cambio de pestaña re-renderiza
@@ -3692,7 +3692,7 @@ function organizersHtml(organizers, orgPayouts) {
       <p class="muted">Neto a pagar: ${fmtMxn(r.amountMxn)} · Comisión Clip (la pagaron los atletas): ${fmtMxn(r.clipFeeMxn)}</p>
       <p class="muted">CLABE para pagarle: ${r.payoutClabe ? `<strong>${esc(r.payoutClabe)}</strong> <button data-copyclabe="${esc(r.payoutClabe)}">Copiar CLABE</button>` : '<span class="error">El organizador aún no pone su CLABE.</span>'}</p>
       ${r.paidAt ? `<p class="muted">Pagado el ${String(r.paidAt).slice(0, 10)}</p>` : ''}
-      ${r.receiptPath ? `<p><img src="${payoutReceiptUrl(r.id)}" alt="Comprobante de pago" style="width:100%;max-width:320px;border-radius:8px"> <a href="${payoutReceiptUrl(r.id)}" target="_blank" rel="noopener">Ver comprobante</a></p>
+      ${r.receiptPath ? `<p>📎 Comprobante.jpg · <a href="${payoutReceiptUrl(r.id)}" target="_blank" rel="noopener">Abrir</a> · <a href="${payoutReceiptUrl(r.id)}" download="comprobante-pago-${Number(r.id)}.jpg">Descargar</a></p>
       <div class="sec-actions"><button type="button" onclick="shareOrgPayoutReceipt(${Number(r.id)}, 'owner')">Compartir por WhatsApp</button></div>` : ''}
       ${!r.receiptPath ? `<div class="sec-actions"><button type="button" onclick="document.getElementById('orgReceiptFile-${Number(r.id)}').click()">Adjuntar comprobante</button></div>
       <input type="file" id="orgReceiptFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadOrgPayoutReceipt(${Number(r.id)}, this)">
