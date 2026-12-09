@@ -109,6 +109,18 @@ function grossUpRegTotal(priceMxn) {
   const total = Math.round((price / (1 - CLIP_FEE_RATE)) * 100) / 100;
   return { price, total, clipFee: Math.round((total - price) * 100) / 100 };
 }
+// ---- Cuota de venta en sitio (2026-12-09, Orlan) ----
+// El equipo de OnlyClick se traslada al evento a vender en la mesa.
+// La cuota la paga el ORGANIZADOR a OnlyClick (Orlan la recibe íntegra):
+// $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad pero
+// dentro del estado (Baja California). La comisión de Clip la paga el
+// organizador: el link lleva gross-up (total = cuota / 0.9594), como
+// en las inscripciones. Sin la cuota pagada, la venta en sitio NO
+// funciona aunque el interruptor esté prendido. La zona la elige el
+// organizador; nunca se adivina desde el lugar de la carrera.
+const ONSITE_FEE_ZONES = { city: 800, out_of_city: 1500 };
+const ONSITE_FEE_ZONE_LABELS = { city: 'Dentro de la ciudad', out_of_city: 'Fuera de la ciudad, dentro del estado' };
+function onsiteFeeAmountFor(zone) { return ONSITE_FEE_ZONES[String(zone || '').trim().toLowerCase()] || null; }
 // ---- Precios por fecha / pronto pago (2026-12-08, Orlan) ----
 // Cada distancia puede llevar opcionalmente earlyPriceMxn (precio de
 // pronto pago) + earlyUntil ('YYYY-MM-DD', último día con ese precio).
@@ -3205,6 +3217,23 @@ async function clipWebhook(store, body, query) {
     // está COMPLETED se activa el plan. El flujo de fotos no se toca.
     const planRow = (await tryStore(store, 'getPlanPaymentByClipId', id)) || null;
     if (!planRow) {
+      // Cuota de venta en sitio (2026-12-09): si hay una fila de
+      // onsite_fee_payments con ese clip id y no está completada, se
+      // re-consulta Clip y si está COMPLETED se marca pagada y la venta
+      // en sitio queda activada. Sin expiración automática del pendiente.
+      const feeRow = (await tryStore(store, 'getOnsiteFeePaymentByClipId', id)) || null;
+      if (feeRow) {
+        if (feeRow.status === 'completed') return { status: 200, data: { ok: true, already: true } };
+        if (feeRow.status === 'cancelled') return { status: 200, data: { ok: true, ignored: feeRow.status } };
+        try {
+          const cur = await clip.getCheckout(id);
+          if (clipStatusToPayment(cur.status) !== 'completed') return { status: 200, data: { ok: true, paid: false, status: clipStatusToPayment(cur.status) } };
+          const done = await completeOnsiteFeePayment(store, feeRow);
+          return { status: 200, data: { ok: true, paid: true, status: 'completed', onsiteFee: done.feePayment } };
+        } catch (_) {
+          return { status: 200, data: { ok: false, reason: 'clip-error' } };
+        }
+      }
       // Inscripción a carrera (2026-11-29): si hay una inscripción con
       // ese clip id y no está confirmada, se re-consulta Clip y si está
       // COMPLETED se confirma y se asigna el dorsal. Los flujos de
@@ -4350,6 +4379,151 @@ function parseResultsCsv(text) {
   return { rows, errors };
 }
 
+// ---- Cuota de venta en sitio (2026-12-09, Orlan) ----
+// Espejo del flujo de pagos de planes: link de Clip → el webhook lo
+// confirma y activa la venta en sitio; "Marcar pagado" del dueño como
+// respaldo. Solo el último pendiente queda vivo; sin expiración
+// automática del pendiente en esta versión.
+function publicOnsiteFeePayment(r) {
+  return r ? { id: r.id, raceId: r.raceId, organizerId: r.organizerId, zone: r.zone, zoneLabel: ONSITE_FEE_ZONE_LABELS[r.zone] || r.zone, amountMxn: Number(r.amountMxn || 0), clipFeeMxn: Number(r.clipFeeMxn || 0), totalMxn: Number(r.totalMxn || 0), clipPaymentRequestId: r.clipPaymentRequestId || null, paymentUrl: r.paymentUrl || null, status: r.status, createdAt: r.createdAt || null, paidAt: r.paidAt || null } : null;
+}
+// Último cobro vivo de la cuota de una carrera: el pendiente (si lo
+// hay) o el pagado. Los cancelados no cuentan.
+async function latestOnsiteFeePayment(store, raceId) {
+  const list = (await tryStore(store, 'listOnsiteFeePaymentsByRace', raceId)) || [];
+  return list.find(r => r.status === 'pending') || list.find(r => r.status === 'completed') || null;
+}
+async function cancelOtherOnsiteFeePayments(store, raceId, keepId) {
+  const list = (await tryStore(store, 'listOnsiteFeePaymentsByRace', raceId)) || [];
+  for (const r of list) {
+    if (r.status === 'pending' && Number(r.id) !== Number(keepId)) await tryStore(store, 'updateOnsiteFeePayment', r.id, { status: 'cancelled' });
+  }
+}
+// Genera (o reutiliza) el link de Clip de una fila de
+// onsite_fee_payments. El monto del link lleva el gross-up de Clip
+// (total = cuota / 0.9594) para que a OnlyClick le lleguen íntegros
+// los $800 o $1,500; la comisión de Clip la paga el organizador.
+async function ensureOnsiteFeePaymentLink(store, row) {
+  if (row.paymentUrl) return publicOnsiteFeePayment(row);
+  const base = publicBase();
+  const race = row.raceId ? await store.getRace(Number(row.raceId)).catch(() => null) : null;
+  const ref = ('OC-FEE-' + row.id + '-' + crypto.randomBytes(4).toString('hex')).slice(0, 36);
+  const created = await createClipLink({
+    amount: Number(row.totalMxn || 0),
+    currency: 'MXN',
+    purchase_description: ('Cuota venta en sitio OnlyClick - ' + (race ? race.name : ('carrera ' + row.raceId)) + ' (' + (ONSITE_FEE_ZONE_LABELS[row.zone] || row.zone) + ')').slice(0, 255),
+    redirection_url: { success: base + '/?onsite-fee=pagado', error: base + '/?onsite-fee=error', default: base + '/?onsite-fee=error' },
+    metadata: { external_reference: ref },
+    webhook_url: webhookUrl(),
+    override_settings: { locale: 'es-MX', tip_enabled: false },
+  });
+  const updated = await store.updateOnsiteFeePayment(row.id, { clipPaymentRequestId: created.payment_request_id, paymentUrl: created.payment_request_url });
+  return publicOnsiteFeePayment(updated || row);
+}
+// Genera el link de Clip de una fila de onsite_fee_payments o FALLA
+// con mensaje claro (502): nunca devuelve éxito sin link.
+async function onsiteFeePaymentLinkOrFail(store, row) {
+  let out = null;
+  try { out = await ensureOnsiteFeePaymentLink(store, row); }
+  catch (e) { console.error('[cuota venta en sitio] no se pudo generar el link de Clip: ' + (e.message || e)); out = null; }
+  if (!out || !out.paymentUrl) throw err(502, 'No se pudo generar el link de pago de Clip para la cuota. Inténtalo de nuevo.');
+  return out;
+}
+// Marca pagada una cuota ya confirmada en Clip (o marcada a mano):
+// primero la fila completed+paidAt, luego la carrera queda con la
+// cuota pagada (la venta en sitio ya funciona). Si otro camino ya la
+// completó, NO se vuelve a avisar al dueño: una sola vez por pago.
+async function completeOnsiteFeePayment(store, row) {
+  const fresh = (typeof store.getOnsiteFeePaymentById === 'function')
+    ? await store.getOnsiteFeePaymentById(row.id).catch(() => null) : null;
+  const cur = fresh || row;
+  if (cur.status === 'completed') return { feePayment: publicOnsiteFeePayment(cur), already: true };
+  const paidAt = new Date().toISOString();
+  const updated = await store.updateOnsiteFeePayment(cur.id, { status: 'completed', paidAt });
+  const race = await store.getRace(cur.raceId).catch(() => null);
+  if (race) await store.updateRace(race.id, { onsiteFeeStatus: 'paid' }).catch(() => null);
+  const done = { feePayment: publicOnsiteFeePayment(updated || cur), already: false };
+  const org = await store.findUserById(cur.organizerId).catch(() => null);
+  await notifyOwner(store, 'Cuota de venta en sitio pagada: $' + Number(cur.amountMxn || 0) + ' MXN', displayNameFor(org) + ' pagó la cuota de venta en sitio (' + (ONSITE_FEE_ZONE_LABELS[cur.zone] || cur.zone) + ') de "' + (race ? race.name : '') + '". La venta en sitio ya funciona en esa carrera.');
+  return done;
+}
+
+// POST /api/onsite-fee-status { raceId } — el organizador dueño de la
+// carrera (o el dueño) re-consulta Clip; si está COMPLETED marca la
+// cuota pagada y activa la venta en sitio.
+async function onsiteFeeStatus(store, user, body) {
+  requireUser(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const row = await latestOnsiteFeePayment(store, race.id);
+  if (!row) return { status: 200, data: { raceId: race.id, onsiteSale: !!race.onsiteSale, feeStatus: race.onsiteFeeStatus || 'none', feePayment: null } };
+  if (row.status === 'completed') return { status: 200, data: { raceId: race.id, onsiteSale: !!race.onsiteSale, feeStatus: 'paid', feePayment: publicOnsiteFeePayment(row) } };
+  if (row.status === 'cancelled') return { status: 200, data: { raceId: race.id, onsiteSale: !!race.onsiteSale, feeStatus: race.onsiteFeeStatus || 'none', feePayment: publicOnsiteFeePayment(row) } };
+  if (!row.clipPaymentRequestId) return { status: 200, data: { raceId: race.id, onsiteSale: !!race.onsiteSale, feeStatus: 'pending', feePayment: publicOnsiteFeePayment(row) } };
+  const cur = await clip.getCheckout(row.clipPaymentRequestId);
+  const status = clipStatusToPayment(cur.status);
+  if (status === 'completed') {
+    const done = await completeOnsiteFeePayment(store, row);
+    return { status: 200, data: { raceId: race.id, onsiteSale: true, feeStatus: 'paid', feePayment: done.feePayment } };
+  }
+  return { status: 200, data: { raceId: race.id, onsiteSale: !!race.onsiteSale, feeStatus: 'pending', feePayment: publicOnsiteFeePayment(row) } };
+}
+
+// POST /api/onsite-fee-create { raceId } — el organizador dueño de la
+// carrera (o el dueño) regenera el link de Clip del pendiente vivo
+// de la cuota (respaldo si el link no se generó al prender el
+// interruptor). Si la cuota ya está pagada, devuelve la fila pagada
+// sin crear nada.
+async function onsiteFeeCreate(store, user, body) {
+  requireUser(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const row = await latestOnsiteFeePayment(store, race.id);
+  if (!row) throw err(400, 'Esta carrera no tiene cuota de venta en sitio. Prende la venta en sitio con su zona para generar el cobro.');
+  if (row.status === 'completed') return { status: 200, data: { feePayment: publicOnsiteFeePayment(row), paymentUrl: row.paymentUrl } };
+  if (row.status !== 'pending') throw err(400, 'La cuota de esta carrera ya no está pendiente.');
+  const out = await onsiteFeePaymentLinkOrFail(store, row);
+  return { status: 200, data: { feePayment: out, paymentUrl: out.paymentUrl } };
+}
+
+// POST /api/onsite-fee-mark-paid { feePaymentId } — SOLO dueño.
+// Equivalente manual de "Marcar como pagado": marca la fila
+// completed + paidAt y activa la venta en sitio sin que entre dinero
+// por Clip.
+async function onsiteFeeMarkPaid(store, user, body) {
+  requireOwner(user);
+  const id = Number(body.feePaymentId);
+  if (!id) throw err(400, 'Falta la cuota de venta en sitio.');
+  const row = typeof store.getOnsiteFeePaymentById === 'function' ? await store.getOnsiteFeePaymentById(id).catch(() => null) : null;
+  if (!row) throw err(404, 'Cuota de venta en sitio no encontrada.');
+  if (row.status === 'completed') return { status: 200, data: { feePayment: publicOnsiteFeePayment(row) } };
+  const done = await completeOnsiteFeePayment(store, row);
+  return { status: 200, data: { feePayment: done.feePayment } };
+}
+
+// GET /api/onsite-fee-payments — SOLO dueño. Todas las filas, recientes
+// primero. Los cancelados no salen en el panel.
+async function onsiteFeePayments(store, user) {
+  requireOwner(user);
+  const rows = (await tryStore(store, 'listOnsiteFeePayments')) || [];
+  const visible = rows.filter(r => r.status === 'pending' || r.status === 'completed');
+  const raceIds = [...new Set(visible.map(r => Number(r.raceId)).filter(Boolean))];
+  const races = new Map();
+  for (const rid of raceIds) {
+    const race = await store.getRace(rid).catch(() => null);
+    if (race) races.set(rid, race);
+  }
+  const orgIds = [...new Set(visible.map(r => Number(r.organizerId)).filter(Boolean))];
+  const orgs = new Map();
+  for (const oid of orgIds) {
+    const u = await store.findUserById(oid).catch(() => null);
+    if (u) orgs.set(oid, u.name || '');
+  }
+  return { status: 200, data: { feePayments: visible.map(r => ({ ...publicOnsiteFeePayment(r), raceName: (races.get(Number(r.raceId)) || {}).name || '', organizerName: orgs.get(Number(r.organizerId)) || '' })) } };
+}
+
 // POST /api/race-create { name, eventDate, location, description,
 //   distances: [{label, priceMxn, earlyPriceMxn?, earlyUntil?}], shirtSizes, maxRunners, startBib,
 //   registrationDeadline } — solo organizador aprobado. El pronto pago es
@@ -4382,9 +4556,28 @@ async function createRace(store, user, body) {
   if (maxRunners != null && (!Number.isFinite(maxRunners) || maxRunners < 1 || maxRunners > 100000)) throw err(400, 'El cupo debe ser entre 1 y 100,000.');
   const startBib = body.startBib != null && body.startBib !== '' ? Number(body.startBib) : 1;
   if (!Number.isFinite(startBib) || startBib < 1 || startBib > 99999) throw err(400, 'El dorsal inicial debe ser entre 1 y 99,999.');
-  const race = await store.createRace({ organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: body.onsiteSale === true });
+  // Venta en sitio (2026-12-09) con cuota por Clip: si el interruptor
+  // va prendido, la zona es obligatoria (la elige el organizador) y
+  // se crea el cobro de la cuota con su link de Clip.
+  const onsiteOn = body.onsiteSale === true;
+  let feeZone = null, feeAmount = null;
+  if (onsiteOn) {
+    feeZone = String(body.onsiteFeeZone || '').trim().toLowerCase();
+    feeAmount = onsiteFeeAmountFor(feeZone);
+    if (feeAmount == null) throw err(400, 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).');
+  }
+  const race = await store.createRace({ organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none' });
+  let feePayment = null;
+  if (onsiteOn) {
+    // La carrera ya existe; si Clip falla, la cuota queda pendiente sin
+    // link (502) y el organizador lo regenera desde su panel.
+    const g = grossUpRegTotal(feeAmount);
+    const row = await store.createOnsiteFeePayment({ raceId: race.id, organizerId: user.id, zone: feeZone, amountMxn: feeAmount, clipFeeMxn: g.clipFee, totalMxn: g.total, status: 'pending' });
+    feePayment = await onsiteFeePaymentLinkOrFail(store, row);
+    await notifyOwner(store, 'Organizador activó venta en sitio: ' + name, displayNameFor(user) + ' prendió la venta en sitio en "' + name + '" (' + (ONSITE_FEE_ZONE_LABELS[feeZone] || feeZone) + '). Cuota de $' + feeAmount + ' MXN pendiente de pago.');
+  }
   await notifyOwner(store, 'Organizador creó una carrera: ' + name, displayNameFor(user) + ' creó la carrera "' + name + '" (' + eventDate + ', ' + location + ') con inscripciones en OnlyClick.');
-  return { status: 201, data: { race: publicRaceRow(race, 0) } };
+  return { status: 201, data: { race: { ...publicRaceRow(race, 0), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: feePayment } } };
 }
 
 // POST /api/race-update { raceId, description?, registrationDeadline?,
@@ -4423,11 +4616,53 @@ async function updateRace(store, user, body) {
     if (body.status !== 'open' && body.status !== 'closed' && body.status !== 'paused') throw err(400, 'Estado no válido.');
     patch.status = body.status;
   }
-  // Venta en sitio (2026-12-09, Orlan): interruptor por carrera, apagado
-  // por defecto; el organizador lo prende o lo apaga cuando quiera.
-  if (body.onsiteSale !== undefined) patch.onsiteSale = body.onsiteSale === true;
+  // Venta en sitio (2026-12-09, Orlan) con cuota por Clip: interruptor
+  // por carrera, apagado por defecto; el organizador lo prende o lo
+  // apaga cuando quiera. Prender sin cuota pagada exige elegir la zona
+  // y genera el cobro (solo queda vivo el último pendiente). Con la
+  // cuota ya pagada, apagar y volver a prender NO vuelve a cobrar. Al
+  // apagar con un pendiente, el pendiente se cancela.
+  if (body.onsiteSale !== undefined) {
+    const turningOn = body.onsiteSale === true;
+    if (turningOn) {
+      if (race.onsiteFeeStatus === 'paid') {
+        patch.onsiteSale = true;
+      } else {
+        const zone = String(body.onsiteFeeZone || '').trim().toLowerCase();
+        const amount = onsiteFeeAmountFor(zone);
+        if (amount == null) throw err(400, 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).');
+        // Reutiliza el pendiente de la misma zona (si lo hay); si es de
+        // otra zona, se cancela y se crea uno nuevo.
+        const existing = await latestOnsiteFeePayment(store, race.id);
+        let feeRow = null;
+        if (existing && existing.status === 'pending' && existing.zone === zone) {
+          feeRow = existing;
+        } else {
+          if (existing && existing.status === 'pending') await tryStore(store, 'updateOnsiteFeePayment', existing.id, { status: 'cancelled' });
+          const g = grossUpRegTotal(amount);
+          feeRow = await store.createOnsiteFeePayment({ raceId: race.id, organizerId: race.organizerId, zone, amountMxn: amount, clipFeeMxn: g.clipFee, totalMxn: g.total, status: 'pending' });
+        }
+        // El link se genera ANTES de prender el interruptor: si Clip
+        // falla, la carrera sigue apagada y el reintento reutiliza el
+        // pendiente.
+        await onsiteFeePaymentLinkOrFail(store, feeRow);
+        await cancelOtherOnsiteFeePayments(store, race.id, feeRow.id);
+        patch.onsiteSale = true;
+        patch.onsiteFeeZone = zone;
+        patch.onsiteFeeAmountMxn = amount;
+        patch.onsiteFeeStatus = 'pending';
+      }
+    } else {
+      patch.onsiteSale = false;
+      if (race.onsiteFeeStatus === 'pending') {
+        await cancelOtherOnsiteFeePayments(store, race.id, null);
+        patch.onsiteFeeStatus = 'none';
+      }
+    }
+  }
   const updated = await store.updateRace(race.id, patch);
-  return { status: 200, data: { race: publicRaceRow(updated, 0) } };
+  const updatedFee = await latestOnsiteFeePayment(store, race.id);
+  return { status: 200, data: { race: { ...publicRaceRow(updated, 0), onsiteFeeZone: updated.onsiteFeeZone || null, onsiteFeeAmountMxn: updated.onsiteFeeAmountMxn != null ? Number(updated.onsiteFeeAmountMxn) : null, onsiteFeeStatus: updated.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(updatedFee) } } };
 }
 
 // POST /api/race-delete { raceId } — solo el organizador dueño de la
@@ -4759,7 +4994,8 @@ async function organizerRaces(store, user) {
   for (const race of races) {
     const regs = await store.listRegistrationsByRace(race.id);
     const confirmed = regs.filter(r => r.status === 'completed');
-    out.push({ ...publicRaceRow(race, confirmed.length), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
+    const fee = await latestOnsiteFeePayment(store, race.id);
+    out.push({ ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
   }
   return { status: 200, data: { races: out } };
 }
@@ -4778,7 +5014,8 @@ async function raceRegistrations(store, user, query) {
   const t = regTotals(confirmed);
   const pendingRegs = confirmed.filter(r => r.payoutId == null);
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
-  return { status: 200, data: { race: publicRaceRow(race, confirmed.length), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
+  const fee = await latestOnsiteFeePayment(store, race.id);
+  return { status: 200, data: { race: { ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none' }, onsiteFeePayment: publicOnsiteFeePayment(fee), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
 }
 
 // GET /api/registration-ticket?registrationId= — boleto QR del corredor.
@@ -4909,6 +5146,9 @@ async function createOnsiteSale(store, user, body) {
   if (!race) throw err(404, 'Carrera no encontrada.');
   if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
   if (!race.onsiteSale) throw err(400, 'La venta en sitio no está activada para esta carrera. Actívala en Editar carrera.');
+  // Cuota de venta en sitio (2026-12-09): sin la cuota pagada, la
+  // venta en sitio no funciona aunque el interruptor esté prendido.
+  if (race.onsiteFeeStatus !== 'paid') throw err(400, 'La cuota de venta en sitio aún no está pagada para esta carrera. Paga la cuota con Clip (o pídele a Orlan que la marque pagada) para poder vender en sitio.');
   const fullName = String(body.fullName || '').trim();
   const birthDate = String(body.birthDate || '').trim();
   const gender = String(body.gender || '').toUpperCase();
@@ -5408,6 +5648,10 @@ async function dispatch(route, req) {
     case 'kit-deliver': return kitDeliver(store, user, b);
     case 'registration-manual': return createManualRegistration(store, user, b);
     case 'onsite-sale': return createOnsiteSale(store, user, b);
+    case 'onsite-fee-status': return onsiteFeeStatus(store, user, b);
+    case 'onsite-fee-create': return onsiteFeeCreate(store, user, b);
+    case 'onsite-fee-mark-paid': return onsiteFeeMarkPaid(store, user, b);
+    case 'onsite-fee-payments': return onsiteFeePayments(store, user);
     case 'race-result-set': return setRaceResult(store, user, b);
     case 'race-results-import': return importRaceResults(store, user, b);
     case 'race-results-publish': return publishRaceResults(store, user, b);
@@ -5427,4 +5671,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };

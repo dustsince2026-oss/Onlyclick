@@ -586,6 +586,32 @@ const fileStore = {
     if (patch.paidAt !== undefined) row.paidAt = patch.paidAt || null;
     saveDb(db); return row;
   },
+  // ---- Cuota de venta en sitio (2026-12-09) ----
+  // Cobros de la cuota que paga el organizador a OnlyClick por vender
+  // en sitio ($800 dentro de la ciudad, $1,500 fuera dentro del
+  // estado). Una fila por intento de cobro; solo el último pendiente
+  // queda vivo (los demás se cancelan al prender de nuevo).
+  async createOnsiteFeePayment(p) {
+    const db = loadDb();
+    if (!db.onsiteFeePayments) db.onsiteFeePayments = [];
+    if (!db.seq.onsiteFeePayment) db.seq.onsiteFeePayment = 1;
+    const row = { id: nextId(db, 'onsiteFeePayment'), raceId: Number(p.raceId), organizerId: Number(p.organizerId), zone: String(p.zone || ''), amountMxn: Number(p.amountMxn || 0), clipFeeMxn: Number(p.clipFeeMxn || 0), totalMxn: Number(p.totalMxn || 0), clipPaymentRequestId: p.clipPaymentRequestId || null, paymentUrl: p.paymentUrl || null, status: p.status || 'pending', createdAt: new Date().toISOString(), paidAt: p.paidAt || null };
+    db.onsiteFeePayments.push(row); saveDb(db); return row;
+  },
+  async getOnsiteFeePaymentById(id) { return (loadDb().onsiteFeePayments || []).find(x => x.id === Number(id)) || null; },
+  async getOnsiteFeePaymentByClipId(clipId) { return (loadDb().onsiteFeePayments || []).find(x => String(x.clipPaymentRequestId || '') === String(clipId)) || null; },
+  async listOnsiteFeePaymentsByRace(raceId) { return (loadDb().onsiteFeePayments || []).filter(x => Number(x.raceId) === Number(raceId)).sort((a, b) => b.id - a.id); },
+  async listOnsiteFeePayments() { return (loadDb().onsiteFeePayments || []).slice().sort((a, b) => b.id - a.id); },
+  async updateOnsiteFeePayment(id, patch) {
+    const db = loadDb();
+    const row = (db.onsiteFeePayments || []).find(x => x.id === Number(id));
+    if (!row) return null;
+    if (patch.status !== undefined) row.status = patch.status;
+    if (patch.clipPaymentRequestId !== undefined) row.clipPaymentRequestId = patch.clipPaymentRequestId || null;
+    if (patch.paymentUrl !== undefined) row.paymentUrl = patch.paymentUrl || null;
+    if (patch.paidAt !== undefined) row.paidAt = patch.paidAt || null;
+    saveDb(db); return row;
+  },
   // ---- Inscripciones a carreras (2026-11-29) ----
   // Carreras de inscripción: las crea un organizador aprobado; los
   // atletas se inscriben y pagan por Clip. Sin comisión de OnlyClick
@@ -596,7 +622,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.races) db.races = [];
     if (!db.seq.race) db.seq.race = 1;
-    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), resultsPublished: !!r.resultsPublished, onsiteSale: !!r.onsiteSale, createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), resultsPublished: !!r.resultsPublished, onsiteSale: !!r.onsiteSale, onsiteFeeZone: r.onsiteFeeZone || null, onsiteFeeAmountMxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsiteFeeStatus: r.onsiteFeeStatus || 'none', createdAt: new Date().toISOString() };
     db.races.push(row); saveDb(db); return row;
   },
   async getRace(id) { return (loadDb().races || []).find(x => x.id === Number(id)) || null; },
@@ -607,7 +633,7 @@ const fileStore = {
   // inscripciones (el handler ya bloqueó las confirmadas, así que
   // aquí solo quedan pendientes) y su portada. Devuelve cuántas
   // inscripciones se borraron; null si la carrera no existe.
-  async deleteRace(id) { const db = loadDb(); const race = (db.races || []).find(x => x.id === Number(id)); if (!race) return null; const regs = (db.registrations || []).filter(x => Number(x.raceId) === Number(id)); if (race.coverPath) { try { fs.unlinkSync(race.coverPath); } catch (_) {} } db.registrations = (db.registrations || []).filter(x => Number(x.raceId) !== Number(id)); db.races = (db.races || []).filter(x => x.id !== Number(id)); saveDb(db); return { registrations: regs.length }; },
+  async deleteRace(id) { const db = loadDb(); const race = (db.races || []).find(x => x.id === Number(id)); if (!race) return null; const regs = (db.registrations || []).filter(x => Number(x.raceId) === Number(id)); if (race.coverPath) { try { fs.unlinkSync(race.coverPath); } catch (_) {} } db.registrations = (db.registrations || []).filter(x => Number(x.raceId) !== Number(id)); db.onsiteFeePayments = (db.onsiteFeePayments || []).filter(x => Number(x.raceId) !== Number(id)); db.races = (db.races || []).filter(x => x.id !== Number(id)); saveDb(db); return { registrations: regs.length }; },
   async listOrganizers() { return loadDb().users.filter(u => u.role === 'organizer').sort((a, b) => a.id - b.id); },
   async createRegistration(r) {
     const db = loadDb();
@@ -697,7 +723,7 @@ function supabase() {
 }
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
-function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, onsiteSale: !!r.onsite_sale, createdAt: r.created_at } : null; }
+function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, onsiteSale: !!r.onsite_sale, onsiteFeeZone: r.onsite_fee_zone || null, onsiteFeeAmountMxn: r.onsite_fee_amount_mxn != null ? Number(r.onsite_fee_amount_mxn) : null, onsiteFeeStatus: r.onsite_fee_status || 'none', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
     kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null } : null; }
@@ -732,6 +758,7 @@ function mapRaceCoupon(r) { return r ? { id: r.id, raceId: r.race_id != null ? N
 function mapPayment(r) { return r ? { id: r.id, clipPaymentRequestId: r.clip_payment_request_id, externalReference: r.external_reference, userId: r.user_id, photoId: r.photo_id, eventId: r.event_id, amount: Number(r.amount || 0), baseAmount: r.base_amount != null ? Number(r.base_amount) : null, currency: r.currency || 'MXN', status: r.status, receiptNo: r.receipt_no || '', discountCodeId: r.discount_code_id != null ? Number(r.discount_code_id) : null, commissionFree: !!r.commission_free, commissionRate: r.commission_rate != null ? Number(r.commission_rate) : null, createdAt: r.created_at, updatedAt: r.updated_at } : null; }
 // Pago de mensualidad de plan (tabla plan_payments): snake_case → camelCase.
 function mapPlanPayment(r) { return r ? { id: r.id, photographerId: r.photographer_id, plan: r.plan, amountMxn: Number(r.amount_mxn || 0), clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
+function mapOnsiteFeePayment(r) { return r ? { id: r.id, raceId: r.race_id, organizerId: r.organizer_id, zone: r.zone, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 
 const supabaseStore = {
   kind: 'supabase',
@@ -1793,19 +1820,68 @@ const supabaseStore = {
     if (error) throw new Error(error.message);
     return mapPlanPayment(data);
   },
+  // Cuota de venta en sitio (2026-12-09). Lecturas tolerantes (tabla
+  // sin crear → []/null, como plan_payments); escrituras sí fallan.
+  async createOnsiteFeePayment(p) {
+    const row = { race_id: Number(p.raceId), organizer_id: Number(p.organizerId), zone: String(p.zone || ''), amount_mxn: Number(p.amountMxn || 0), clip_fee_mxn: Number(p.clipFeeMxn || 0), total_mxn: Number(p.totalMxn || 0), status: p.status || 'pending' };
+    if (p.clipPaymentRequestId) row.clip_payment_request_id = p.clipPaymentRequestId;
+    if (p.paymentUrl) row.payment_url = p.paymentUrl;
+    const { data, error } = await supabase().from('onsite_fee_payments').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapOnsiteFeePayment(data);
+  },
+  async getOnsiteFeePaymentById(id) {
+    try {
+      const { data, error } = await supabase().from('onsite_fee_payments').select().eq('id', Number(id)).maybeSingle();
+      if (error) return null;
+      return mapOnsiteFeePayment(data);
+    } catch (_) { return null; }
+  },
+  async getOnsiteFeePaymentByClipId(clipId) {
+    try {
+      const { data, error } = await supabase().from('onsite_fee_payments').select().eq('clip_payment_request_id', String(clipId)).maybeSingle();
+      if (error) return null;
+      return mapOnsiteFeePayment(data);
+    } catch (_) { return null; }
+  },
+  async listOnsiteFeePaymentsByRace(raceId) {
+    try {
+      const { data, error } = await supabase().from('onsite_fee_payments').select().eq('race_id', Number(raceId)).order('id', { ascending: false });
+      if (error) return [];
+      return (data || []).map(mapOnsiteFeePayment);
+    } catch (_) { return []; }
+  },
+  async listOnsiteFeePayments() {
+    try {
+      const { data, error } = await supabase().from('onsite_fee_payments').select().order('id', { ascending: false });
+      if (error) return [];
+      return (data || []).map(mapOnsiteFeePayment);
+    } catch (_) { return []; }
+  },
+  async updateOnsiteFeePayment(id, patch) {
+    const p = {};
+    if (patch.status !== undefined) p.status = patch.status;
+    if (patch.clipPaymentRequestId !== undefined) p.clip_payment_request_id = patch.clipPaymentRequestId || null;
+    if (patch.paymentUrl !== undefined) p.payment_url = patch.paymentUrl || null;
+    if (patch.paidAt !== undefined) p.paid_at = patch.paidAt || null;
+    const { data, error } = await supabase().from('onsite_fee_payments').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapOnsiteFeePayment(data);
+  },
   // ---- Inscripciones a carreras (2026-11-29) ----
   // Lecturas tolerantes (tabla sin crear → []/null, como plan_payments);
   // escrituras sí fallan y avisan.
   async createRace(r) {
-    const row = { organizer_id: Number(r.organizerId), name: String(r.name || ''), event_date: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirt_sizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], max_runners: r.maxRunners != null ? Number(r.maxRunners) : null, start_bib: r.startBib != null ? Number(r.startBib) : 1, registration_deadline: String(r.registrationDeadline || ''), status: r.status || 'open', onsite_sale: !!r.onsiteSale };
+    const row = { organizer_id: Number(r.organizerId), name: String(r.name || ''), event_date: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirt_sizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], max_runners: r.maxRunners != null ? Number(r.maxRunners) : null, start_bib: r.startBib != null ? Number(r.startBib) : 1, registration_deadline: String(r.registrationDeadline || ''), status: r.status || 'open', onsite_sale: !!r.onsiteSale, onsite_fee_zone: r.onsiteFeeZone || null, onsite_fee_amount_mxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsite_fee_status: r.onsiteFeeStatus || 'none' };
     let data, error;
     ({ data, error } = await supabase().from('races').insert(row).select().single());
-    if (error && /onsite_sale/i.test(error.message || '')) {
-      // La columna de venta en sitio aún no existe en vivo (falta correr
-      // migration-venta-en-sitio-2026-12-09.sql): la carrera se crea con
-      // la venta en sitio apagada. Corre el SQL cuanto antes.
-      console.error('createRace: columna onsite_sale no existe en vivo, se crea sin venta en sitio. Corre migration-venta-en-sitio-2026-12-09.sql');
-      delete row.onsite_sale;
+    if (error && /onsite_sale|onsite_fee/i.test(error.message || '')) {
+      // Las columnas de venta en sitio / cuota aún no existen en vivo
+      // (falta correr migration-venta-en-sitio-cuota-2026-12-09.sql):
+      // la carrera se crea con la venta en sitio apagada. Corre el SQL
+      // cuanto antes.
+      console.error('createRace: columnas de venta en sitio / cuota no existen en vivo, se crea sin venta en sitio. Corre migration-venta-en-sitio-cuota-2026-12-09.sql');
+      delete row.onsite_sale; delete row.onsite_fee_zone; delete row.onsite_fee_amount_mxn; delete row.onsite_fee_status;
       ({ data, error } = await supabase().from('races').insert(row).select().single());
     }
     if (error) throw new Error(error.message);
@@ -1829,8 +1905,11 @@ const supabaseStore = {
     if (patch.coverPath !== undefined) p.cover_path = patch.coverPath;
     // Resultados (2026-12-09).
     if (patch.resultsPublished !== undefined) p.results_published = !!patch.resultsPublished;
-    // Venta en sitio (2026-12-09).
+    // Venta en sitio (2026-12-09) + cuota (2026-12-09).
     if (patch.onsiteSale !== undefined) p.onsite_sale = !!patch.onsiteSale;
+    if (patch.onsiteFeeZone !== undefined) p.onsite_fee_zone = patch.onsiteFeeZone || null;
+    if (patch.onsiteFeeAmountMxn !== undefined) p.onsite_fee_amount_mxn = patch.onsiteFeeAmountMxn != null ? Number(patch.onsiteFeeAmountMxn) : null;
+    if (patch.onsiteFeeStatus !== undefined) p.onsite_fee_status = patch.onsiteFeeStatus || 'none';
     const { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
     if (error) throw new Error(error.message);
     return mapRace(data);
@@ -1844,6 +1923,7 @@ const supabaseStore = {
     const regs = await this.listRegistrationsByRace(id);
     const { error: regErr } = await supabase().from('registrations').delete().eq('race_id', Number(id));
     if (regErr) return null;
+    try { await supabase().from('onsite_fee_payments').delete().eq('race_id', Number(id)); } catch (_) {}
     if (race.coverPath) { try { await supabase().storage.from('photos').remove([race.coverPath]); } catch (_) {} }
     const { error } = await supabase().from('races').delete().eq('id', Number(id));
     if (error) return null;
