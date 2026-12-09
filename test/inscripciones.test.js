@@ -347,7 +347,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261208a', html.includes('/app.js?v=20261208a'));
+  check('frontend: index.html usa /app.js?v=20261208b', html.includes('/app.js?v=20261208b'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -358,6 +358,7 @@ const REG_BODY = (over) => Object.assign({
   check('frontend: el calendario lista inscripciones abiertas', appJs.includes('Próximas carreras') && appJs.includes('function loadCalendar') && appJs.includes('/api/races'));
   check('frontend: el panel organizador crea carreras y pide el pago', appJs.includes('function loadOrganizer') && appJs.includes('/api/race-create') && appJs.includes('Solicitar pago'));
   check('frontend: el panel organizador exporta CSV', appJs.includes('Exportar CSV') && appJs.includes('downloadRaceCsv'));
+  check('frontend: el deslinde incluye autorización de imagen (punto 7)', appJs.includes('licencia de uso personal') && appJs.includes('no se venderán a terceros para publicidad'));
   check('frontend: el dueño ve organizadores y sus pagos en Gestión', appJs.includes('organizersHtml') && appJs.includes('/api/list-organizers') && appJs.includes('/api/organizer-payout-requests'));
   check('frontend: el regreso de Clip de una inscripción muestra el dorsal', appJs.includes('Tu dorsal es el') && appJs.includes('/api/registration-checkout-status'));
   check('frontend: el link ?race= abre la página de la carrera', appJs.includes("q.get('race')") && appJs.includes('loadRace('));
