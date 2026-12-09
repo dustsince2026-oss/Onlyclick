@@ -1527,6 +1527,8 @@ async function loadOrganizer(onlyRender) {
       <input id="rcDeadline" type="date">
       <label class="muted">Portada de la carrera (opcional)</label>
       <input id="rcCover" type="file" accept="image/*">
+      <label><input id="rcOnsite" type="checkbox"> Venta en sitio el día de la carrera</label>
+      <p class="muted">Si la prendes, en tu panel aparece el modo "Venta en sitio" para vender inscripciones en la mesa de registro (efectivo o tarjeta). Puedes prenderla o apagarla cuando quieras en Editar.</p>
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
@@ -1569,6 +1571,8 @@ async function loadOrganizer(onlyRender) {
           <option value="paused"${r.status === 'paused' ? ' selected' : ''}>En pausa</option>
           <option value="closed"${r.status === 'closed' ? ' selected' : ''}>Cerrada</option>
         </select>
+        <label><input id="reOnsite-${Number(r.id)}" type="checkbox"${r.onsiteSale ? ' checked' : ''}> Venta en sitio el día de la carrera</label>
+        <p class="muted">Prendida: en "Ver inscritos" aparece el modo "Venta en sitio" para vender en la mesa (efectivo o tarjeta). Apagada: nadie puede vender en sitio en esta carrera.</p>
         <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
@@ -1624,6 +1628,7 @@ async function saveRaceEdit(raceId) {
     registrationDeadline: $('#reDeadline-' + raceId).value || '',
     maxRunners: $('#reMax-' + raceId).value ? Number($('#reMax-' + raceId).value) : null,
     status: $('#reStatus-' + raceId).value,
+    onsiteSale: !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked),
     distances,
   };
   try {
@@ -1678,6 +1683,7 @@ async function submitRaceCreate(e) {
     maxRunners: $('#rcMax').value ? Number($('#rcMax').value) : null,
     startBib: $('#rcStartBib').value ? Number($('#rcStartBib').value) : 1,
     registrationDeadline: $('#rcDeadline').value || '',
+    onsiteSale: !!($('#rcOnsite') && $('#rcOnsite').checked),
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
@@ -1711,7 +1717,7 @@ async function loadRaceRegs(raceId) {
   const t = data.totals;
   // Kit (2026-12-09): Pendiente / Entregado + fecha. Boleto: el
   // organizador ve y comparte el QR de cualquier inscrito confirmado.
-  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}${r.origin === 'manual' ? ' <span class="muted">(manual)</span>' : ''}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${r.kitDeliveredAt ? 'Entregado ' + esc(String(r.kitDeliveredAt).slice(0, 10)) : (r.status === 'completed' ? 'Pendiente' : '—')}</td><td>${r.status === 'completed' ? `<button type="button" onclick="showMyTicket(${Number(r.id)}, 'raceTicketBox-${Number(raceId)}')">Boleto</button>` : ''}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
+  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}${r.origin === 'manual' ? ' <span class="muted">(manual)</span>' : (r.origin === 'onsite' ? ' <span class="muted">(en sitio)</span>' : '')}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${r.kitDeliveredAt ? 'Entregado ' + esc(String(r.kitDeliveredAt).slice(0, 10)) : (r.status === 'completed' ? 'Pendiente' : '—')}</td><td>${r.status === 'completed' ? `<button type="button" onclick="showMyTicket(${Number(r.id)}, 'raceTicketBox-${Number(raceId)}')">Boleto</button>` : ''}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
   box.innerHTML = `
     <p class="muted">Inscritos: ${Number(t.total || 0)} · Confirmados: ${Number(t.confirmed || 0)} · Pendientes: ${Number(t.pending || 0)} · Cobrado bruto ${fmtMxn(t.grossCollected)} · Clip ${fmtMxn(t.clipFees)} · Neto ${fmtMxn(t.net)} · Pendiente por cobrar ${fmtMxn(t.pendingPayout)} · Ya pagado ${fmtMxn(t.paidOut)}</p>
     <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Deslinde</th><th>Kit</th><th>Boleto</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="14" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
@@ -1755,6 +1761,33 @@ async function loadRaceRegs(raceId) {
       </div>
       <p class="muted" id="manualRegStatus-${Number(raceId)}"></p>
     </div>
+    ${data.race.onsiteSale ? `<div class="sec-subcard" style="margin-top:10px">
+      <h4>Venta en sitio</h4>
+      <p class="muted">Para vender en la mesa de registro el día de la carrera. En efectivo queda confirmado con dorsal al momento; con tarjeta se genera el link de pago y queda pendiente hasta que se pague.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <input id="osName-${Number(raceId)}" placeholder="Nombre completo">
+        <input id="osWhatsapp-${Number(raceId)}" placeholder="WhatsApp (opcional)">
+      </div>
+      <label class="muted">Fecha de nacimiento</label>
+      <input id="osBirth-${Number(raceId)}" type="date">
+      <label class="muted">Género</label>
+      <select id="osGender-${Number(raceId)}"><option value="M">Masculino</option><option value="F">Femenino</option></select>
+      <label class="muted">Distancia</label>
+      <select id="osDistance-${Number(raceId)}">${(data.race.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} · $${raceDistPrice(d)}</option>`).join('')}</select>
+      <label class="muted">Talla de playera</label>
+      <select id="osSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+      <input id="osEmName-${Number(raceId)}" placeholder="Contacto de emergencia — nombre">
+      <input id="osEmPhone-${Number(raceId)}" placeholder="Contacto de emergencia — teléfono">
+      <input id="osWaiver-${Number(raceId)}" placeholder="Nombre de quien firmó el deslinde en persona">
+      <input id="osEmail-${Number(raceId)}" type="email" placeholder="Correo del corredor (opcional)">
+      <input id="osCoupon-${Number(raceId)}" placeholder="Código de descuento (opcional)">
+      <label class="muted">Forma de pago</label>
+      <select id="osPay-${Number(raceId)}"><option value="cash">Efectivo (confirmado al momento)</option><option value="card">Tarjeta (link de Clip)</option></select>
+      <label><input id="osKit-${Number(raceId)}" type="checkbox"> Entregar el kit ahora mismo (solo efectivo)</label>
+      <p><button type="button" class="primary" onclick="submitOnsiteSale(${Number(raceId)})">Vender en sitio</button></p>
+      <div id="osResult-${Number(raceId)}"></div>
+      <p class="muted" id="osStatus-${Number(raceId)}"></p>
+    </div>` : ''}
     <div class="sec-subcard" style="margin-top:10px">
       <h4>Cupones de inscripción</h4>
       <p class="muted">Códigos de descuento para esta carrera: tú defines el código y el %; el tope de usos y la expiración son opcionales.</p>
@@ -1846,7 +1879,7 @@ async function downloadRaceCsv(raceId) {
   const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Deslinde firmado,Fecha del deslinde,Quien firmo el deslinde,Kit entregado,Cupón,Origen,Fecha inscripción'];
   for (const r of (data.registrations || [])) {
     const age = r.birthDate && data.race && data.race.eventDate ? (new Date(data.race.eventDate).getFullYear() - new Date(r.birthDate).getFullYear()) : '';
-    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, r.waiverAccepted ? 'Sí' : 'Falta', r.waiverAcceptedAt || '', r.waiverName || '', r.kitDeliveredAt || '', r.couponCode || '', r.origin === 'manual' ? 'Manual' : 'En línea', String(r.createdAt || '').slice(0, 10)].map(q).join(','));
+    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, r.waiverAccepted ? 'Sí' : 'Falta', r.waiverAcceptedAt || '', r.waiverName || '', r.kitDeliveredAt || '', r.couponCode || '', r.origin === 'manual' ? 'Manual' : (r.origin === 'onsite' ? 'En sitio' : 'En línea'), String(r.createdAt || '').slice(0, 10)].map(q).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -1948,6 +1981,45 @@ async function submitManualReg(raceId) {
   try {
     const r = await api('/api/registration-manual', { method: 'POST', body: JSON.stringify(body) });
     if (st) st.textContent = 'Corredor agregado: ' + r.registration.fullName + ' · dorsal ' + r.registration.bib + '.';
+    loadRaceRegs(raceId);
+    loadOrganizer();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+
+// ---- Venta en sitio (2026-12-09) ----
+// El organizador vende en la mesa el día de la carrera. Efectivo:
+// confirmado con dorsal al momento (y kit entregado si lo marcó).
+// Tarjeta: se genera el link de Clip y queda pendiente hasta pagar.
+async function submitOnsiteSale(raceId) {
+  const st = $('#osStatus-' + raceId);
+  const resBox = $('#osResult-' + raceId);
+  const body = {
+    raceId,
+    fullName: ($('#osName-' + raceId).value || '').trim(),
+    birthDate: $('#osBirth-' + raceId).value,
+    gender: $('#osGender-' + raceId).value,
+    distanceLabel: $('#osDistance-' + raceId).value,
+    shirtSize: $('#osSize-' + raceId).value,
+    whatsapp: ($('#osWhatsapp-' + raceId).value || '').trim(),
+    emergencyName: ($('#osEmName-' + raceId).value || '').trim(),
+    emergencyPhone: ($('#osEmPhone-' + raceId).value || '').trim(),
+    waiverName: ($('#osWaiver-' + raceId).value || '').trim(),
+    email: ($('#osEmail-' + raceId).value || '').trim(),
+    couponCode: ($('#osCoupon-' + raceId).value || '').trim(),
+    paymentMethod: $('#osPay-' + raceId).value,
+    deliverKit: !!($('#osKit-' + raceId) && $('#osKit-' + raceId).checked),
+  };
+  if (st) st.textContent = 'Vendiendo…';
+  if (resBox) resBox.innerHTML = '';
+  try {
+    const r = await api('/api/onsite-sale', { method: 'POST', body: JSON.stringify(body) });
+    if (r.paymentMethod === 'cash') {
+      const reg = r.registration;
+      if (st) st.textContent = 'Vendido: ' + reg.fullName + ' · dorsal ' + reg.bib + (reg.kitDeliveredAt ? ' · kit entregado.' : '.');
+    } else {
+      if (st) st.textContent = 'Link de pago generado: $' + r.total + ' MXN. El corredor paga con tarjeta y la inscripción queda confirmada sola.';
+      if (resBox) resBox.innerHTML = '<p><a href="' + esc(r.checkoutUrl) + '" target="_blank" rel="noopener">Abrir link de pago de Clip ($' + r.total + ' MXN)</a></p><p class="muted">Pendiente hasta que se pague: el dorsal se asigna al confirmarse. Puedes revisar su estado en la tabla de inscritos.</p>';
+    }
     loadRaceRegs(raceId);
     loadOrganizer();
   } catch (e) { if (st) st.textContent = e.message; }
