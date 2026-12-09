@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261209c', html.includes('/app.js?v=20261209c'));
+  check('frontend: index.html usa /app.js?v=20261209d', html.includes('/app.js?v=20261209d'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -374,6 +374,9 @@ const REG_BODY = (over) => Object.assign({
   check('frontend: el panel organizador exporta CSV', appJs.includes('Exportar CSV') && appJs.includes('downloadRaceCsv'));
   check('frontend: el deslinde incluye autorización de imagen (punto 7)', appJs.includes('licencia de uso personal') && appJs.includes('no se venderán a terceros para publicidad'));
   check('frontend: el dueño ve organizadores y sus pagos en Gestión', appJs.includes('organizersHtml') && appJs.includes('/api/list-organizers') && appJs.includes('/api/organizer-payout-requests'));
+  check('frontend: el comprobante de pago ya NO se muestra como imagen grande en línea', !appJs.includes('<img src="${payoutReceiptUrl'));
+  check('frontend: Mis pagos del organizador muestra el comprobante como fila compacta con Abrir y Descargar', appJs.includes('Mis pagos') && appJs.includes("shareOrgPayoutReceipt(${Number(p.id)}, 'organizer')") && appJs.includes('📎 Comprobante.jpg') && appJs.includes('target="_blank" rel="noopener">Abrir</a>') && appJs.includes('download="comprobante-pago-${Number(p.id)}.jpg">Descargar</a>'));
+  check('frontend: Gestión del dueño muestra el comprobante como fila compacta con Abrir y Descargar', appJs.includes('Pagos de inscripciones a organizadores') && appJs.includes("shareOrgPayoutReceipt(${Number(r.id)}, 'owner')") && appJs.includes('download="comprobante-pago-${Number(r.id)}.jpg">Descargar</a>'));
   check('frontend: el regreso de Clip de una inscripción muestra el dorsal', appJs.includes('Tu dorsal es el') && appJs.includes('/api/registration-checkout-status'));
   check('frontend: el link ?race= abre la página de la carrera', appJs.includes("q.get('race')") && appJs.includes('loadRace('));
   check('frontend: el organizador comparte el link de su carrera', appJs.includes('function shareRace') && appJs.includes('onclick="shareRace(') && appJs.includes("/?race=' + r.id"));
@@ -464,7 +467,7 @@ const REG_BODY = (over) => Object.assign({
   check('comprobante: subir otro comprobante reemplaza sin error', recAgain.ok && recAgain.result.status === 200, recAgain);
   check('frontend: el panel del dueño tiene Adjuntar comprobante', appJs.includes('Adjuntar comprobante') && appJs.includes('function uploadOrgPayoutReceipt') && appJs.includes("'/api/organizer-payout-receipt-upload'"));
   check('frontend: el comprobante se sirve por /api/organizer-payout-receipt', appJs.includes('function payoutReceiptUrl') && appJs.includes("'/api/organizer-payout-receipt?payoutId=' + payoutId"));
-  check('frontend: el organizador ve su comprobante en Mis pagos', appJs.includes('Ver comprobante') && appJs.includes('payoutReceiptUrl(p.id)'));
+  check('frontend: el organizador ve su comprobante en Mis pagos', appJs.includes('Mis pagos') && appJs.includes('📎 Comprobante.jpg') && appJs.includes('payoutReceiptUrl(p.id)') && appJs.includes('>Abrir</a>') && appJs.includes('>Descargar</a>'));
   check('frontend: el comprobante se comparte por WhatsApp', appJs.includes('Compartir por WhatsApp') && appJs.includes('function shareOrgPayoutReceipt') && appJs.includes('https://wa.me/?text='));
   // ================= 13. WhatsApp del organizador =================
   section = '13-whatsapp';
