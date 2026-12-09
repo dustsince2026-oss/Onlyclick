@@ -17,6 +17,9 @@ const push = require('./push');
 // Rekognition igual: por objeto de módulo (rekognition.searchFacesByImage),
 // para que los tests puedan cambiar el simulado sin tocar handlers.js.
 const rekognition = require('./rekognition');
+// QR del boleto (2026-12-09): generador puro JS vendido en el código
+// (api/_lib/qr.js), sin librerías externas: el deploy no tiene package.json.
+const { qrSvg } = require('./qr');
 
 function err(status, message) { const e = new Error(message); e.status = status; return e; }
 function normBib(b) { return String(b == null ? '' : b).trim(); }
@@ -4224,7 +4227,9 @@ async function setMyEventPrice(store, user, body) {
 // empezando en el dorsal inicial que eligió el organizador.
 // =================================================================
 function publicRegistration(r) {
-  return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt, waiverAccepted: !!r.waiverAccepted, waiverName: r.waiverName || '', waiverAcceptedAt: r.waiverAcceptedAt || null } : null;
+  return r ? { id: r.id, raceId: r.raceId, fullName: r.fullName, birthDate: r.birthDate, gender: r.gender, distanceLabel: r.distanceLabel, priceMxn: r.priceMxn, clipFeeMxn: r.clipFeeMxn, totalMxn: r.totalMxn, shirtSize: r.shirtSize, whatsapp: r.whatsapp, emergencyName: r.emergencyName, emergencyPhone: r.emergencyPhone, category: r.category, bib: r.bib, status: r.status, paymentUrl: r.paymentUrl, paidAt: r.paidAt, createdAt: r.createdAt, waiverAccepted: !!r.waiverAccepted, waiverName: r.waiverName || '', waiverAcceptedAt: r.waiverAcceptedAt || null,
+    // Boleto QR / kits / cupones / registro manual (2026-12-09).
+    kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: r.couponCode || '', athleteEmail: r.athleteEmail || '', origin: r.origin === 'manual' ? 'manual' : 'online' } : null;
 }
 function publicRaceRow(race, confirmedCount) {
   return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
@@ -4237,6 +4242,37 @@ function regTotals(confirmed) {
     clipFees: c2(confirmed.reduce((s, r) => s + Number(r.clipFeeMxn || 0), 0)),
     net: c2(confirmed.reduce((s, r) => s + Number(r.priceMxn || 0), 0)),
   };
+}
+
+// ---- Boleto QR (2026-12-09, Orlan) ----
+// El código del boleto es "OC-<id>-<8 hex>". Los 8 hex son un
+// HMAC-SHA256 del id con AUTH_SECRET: solo el servidor puede generar o
+// validar un código; el cliente nunca decide si un boleto es válido.
+// Si AUTH_SECRET cambia, los boletos viejos dejan de validar (se
+// vuelven a generar desde la cuenta del corredor, sin re-pagar).
+function ticketCodeFor(registrationId) {
+  const secret = process.env.AUTH_SECRET || 'dev-secret-change-me';
+  const token = crypto.createHmac('sha256', secret).update('race-ticket:' + Number(registrationId)).digest('hex').slice(0, 8);
+  return 'OC-' + Number(registrationId) + '-' + token;
+}
+// Devuelve el id de inscripción si el código es válido, null si no.
+// Un código inventado o con el token cambiado no pasa.
+function parseTicketCode(code) {
+  const m = /^OC-(\d+)-([0-9a-f]{8})$/i.exec(String(code || '').trim());
+  if (!m) return null;
+  const id = Number(m[1]);
+  if (ticketCodeFor(id).toLowerCase() !== String(code).trim().toLowerCase()) return null;
+  return id;
+}
+// ¿Esta inscripción le pertenece a este usuario? Por userId, o por
+// correo (inscripción manual ligada cuando el corredor crea su cuenta
+// con ese correo). El dueño de la página siempre puede verla.
+function registrationBelongsTo(user, reg) {
+  if (!user || !reg) return false;
+  if (user.isOwner) return true;
+  if (reg.userId != null && Number(reg.userId) === user.id) return true;
+  if (reg.athleteEmail && user.email && String(reg.athleteEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase()) return true;
+  return false;
 }
 
 // POST /api/race-create { name, eventDate, location, description,
@@ -4364,7 +4400,8 @@ async function getRace(store, user, query) {
   row.open = raceIsOpen(race, confirmed.length);
   let myRegistration = null;
   if (user) {
-    const mine = regs.filter(r => Number(r.userId) === user.id).sort((a, b) => b.id - a.id)[0];
+    // Por cuenta o por correo ligado (inscripción manual, 2026-12-09).
+    const mine = regs.filter(r => (r.userId != null && Number(r.userId) === user.id) || (r.athleteEmail && user.email && String(r.athleteEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase())).sort((a, b) => b.id - a.id)[0];
     if (mine) myRegistration = publicRegistration(mine);
   }
   return { status: 200, data: { race: row, myRegistration } };
@@ -4411,6 +4448,10 @@ async function createRegistrationCheckout(store, user, body) {
   if (!dist) throw err(400, 'Esa distancia no existe en esta carrera.');
   const mine = regs.filter(r => Number(r.userId) === user.id).sort((a, b) => b.id - a.id)[0];
   if (mine && mine.status === 'completed') throw err(400, 'Ya tienes una inscripción confirmada en esta carrera (dorsal ' + mine.bib + ').');
+  // Inscripción manual previa con el mismo correo (el organizador te
+  // inscribió en persona): tampoco se puede inscribir dos veces.
+  const manualMine = regs.find(r => r.status === 'completed' && r.athleteEmail && user.email && String(r.athleteEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase());
+  if (manualMine) throw err(400, 'Ya tienes una inscripción confirmada en esta carrera (dorsal ' + manualMine.bib + ').');
   // Si ya tengo un pendiente con link vigente, se reutiliza el link:
   // no se cobra dos veces ni se duplica la fila (y ya tiene su lugar
   // apartado, así que vale aunque la carrera se haya cerrado después).
@@ -4427,7 +4468,7 @@ async function createRegistrationCheckout(store, user, body) {
     const b = mine.priceMxn != null && mine.totalMxn != null
       ? { price: Number(mine.priceMxn), clipFee: Number(mine.clipFeeMxn || 0), total: Number(mine.totalMxn) }
       : grossUpRegTotal(effectiveDistancePrice(dist).price);
-    return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: mine.priceMxn != null && Number(mine.priceMxn) < Number(dist.priceMxn) } };
+    return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: mine.priceMxn != null && Number(mine.priceMxn) < Number(dist.priceMxn), couponCode: mine.couponCode || null } };
   }
   if (!raceIsOpen(race, confirmed.length)) throw err(400, race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
   // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
@@ -4438,8 +4479,17 @@ async function createRegistrationCheckout(store, user, body) {
   // Precio EFECTIVO (pronto pago) decidido en el SERVIDOR según la
   // fecha de hoy: el cliente nunca manda el precio. El gross-up de
   // Clip se calcula sobre ese precio efectivo.
+  // Cupón de inscripción (2026-12-09): el descuento se aplica ANTES
+  // del gross-up de Clip y se valida en el SERVIDOR. Si el código no
+  // vale, se rechaza el checkout (el cliente nunca decide el precio).
+  let couponRow = null;
+  const rawCoupon = String(body.couponCode || '').trim();
+  if (rawCoupon) couponRow = await validateRaceCouponRow(store, rawCoupon, race.id, user.id);
   const eff = effectiveDistancePrice(dist);
-  const b = grossUpRegTotal(eff.price);
+  const discountedPrice = couponRow
+    ? Math.round(Number(eff.price) * (1 - Number(couponRow.discountPercent) / 100) * 100) / 100
+    : eff.price;
+  const b = grossUpRegTotal(discountedPrice);
   const category = raceCategory(birthDate, gender, race.eventDate);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
   const base = publicBase();
@@ -4458,8 +4508,8 @@ async function createRegistrationCheckout(store, user, body) {
     throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
   }
   if (!link || !link.payment_request_url) throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
-  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString() });
-  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: eff.earlyActive } };
+  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString(), raceCouponId: couponRow ? couponRow.id : null, couponCode: couponRow ? couponRow.code : '' });
+  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: eff.earlyActive, couponCode: couponRow ? couponRow.code : null, couponDiscountPercent: couponRow ? Number(couponRow.discountPercent) : 0 } };
 }
 
 // POST /api/registration-waiver { registrationId, waiverName } —
@@ -4480,6 +4530,97 @@ async function signRegistrationWaiver(store, user, body) {
   const waiverAcceptedAt = new Date().toISOString();
   const updated = await store.updateRegistration(reg.id, { waiverAccepted: true, waiverName, waiverAcceptedAt });
   return { status: 200, data: { registrationId: reg.id, waiverAccepted: true, waiverName, waiverAcceptedAt: updated ? (updated.waiverAcceptedAt || waiverAcceptedAt) : waiverAcceptedAt } };
+}
+
+// ---- Cupones de INSCRIPCIÓN (2026-12-09, Orlan) ----
+// Igual idea que los códigos de descuento de fotos, pero para carreras:
+// el ORGANIZADOR define el código, el % y opcionalmente el tope de usos
+// y la fecha de expiración. Un cupón vale para UNA carrera. El canje se
+// registra solo cuando el pago se confirma (confirmRegistration); un
+// pendiente no quema el cupón. La validación es del servidor: el
+// cliente nunca decide el precio.
+// Valida un cupón para una carrera. Errores claros para que el corredor
+// sepa qué pasó (no existe / otra carrera / vencido / agotado /
+// desactivado / ya lo usó esta cuenta). Sin tabla en la base (falta
+// correr el SQL), el cupón no se encuentra y se dice que no existe.
+async function validateRaceCouponRow(store, rawCode, raceId, userId) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) throw err(400, 'Escribe tu código de descuento.');
+  const row = typeof store.getRaceCouponByCode === 'function' ? await store.getRaceCouponByCode(code).catch(() => null) : null;
+  if (!row) throw err(400, 'Ese código no existe. Revísalo y escríbelo de nuevo.');
+  if (row.active === false) throw err(400, 'Ese código ya no está activo.');
+  if (Number(row.raceId) !== Number(raceId)) throw err(400, 'Ese código es solo para otra carrera.');
+  if (row.expiresAt) {
+    const exp = new Date(String(row.expiresAt).slice(0, 10) + 'T23:59:59');
+    if (Number.isFinite(exp.getTime()) && Date.now() > exp.getTime()) throw err(400, 'Ese código ya venció.');
+  }
+  if (row.maxUses != null && Number(row.uses || 0) >= Number(row.maxUses)) throw err(400, 'Ese código ya se acabó.');
+  if (userId != null && typeof store.hasRaceCouponRedemption === 'function') {
+    const already = await store.hasRaceCouponRedemption(row.id, Number(userId)).catch(() => false);
+    if (already) throw err(400, 'Ya usaste este código.');
+  }
+  return row;
+}
+function publicRaceCoupon(c) {
+  return c ? { id: c.id, raceId: c.raceId, code: c.code, discountPercent: c.discountPercent, maxUses: c.maxUses != null ? Number(c.maxUses) : null, expiresAt: c.expiresAt || null, active: c.active !== false, uses: Number(c.uses || 0), createdAt: c.createdAt || null } : null;
+}
+// POST /api/race-coupon-create { raceId, code, discountPercent,
+//   maxUses?, expiresAt? } — solo el organizador dueño de la carrera
+//   (o el dueño de la página). El código lo define el organizador.
+async function createRaceCoupon(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
+  const code = String(body.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9-]{2,19}$/.test(code)) throw err(400, 'El código debe tener de 3 a 20 letras o números (puede llevar guiones).');
+  const pct = validDiscountPercent(body.discountPercent);
+  if (pct == null) throw err(400, 'El descuento debe ser entre 1% y 100%.');
+  let maxUses = null;
+  if (body.maxUses != null && body.maxUses !== '') {
+    maxUses = validMaxUses(body.maxUses);
+    if (maxUses == null) throw err(400, 'El tope de usos debe ser entre 1 y 1000.');
+  }
+  let expiresAt = null;
+  if (body.expiresAt != null && String(body.expiresAt).trim() !== '') {
+    const raw = String(body.expiresAt).trim().slice(0, 10);
+    if (!validEarlyDate(raw)) throw err(400, 'La fecha de expiración no es válida (AAAA-MM-DD).');
+    expiresAt = raw;
+  }
+  const exists = typeof store.getRaceCouponByCode === 'function' ? await store.getRaceCouponByCode(code).catch(() => null) : null;
+  if (exists) throw err(400, 'Ese código ya existe. Usa otro.');
+  const row = await store.createRaceCoupon({ raceId: race.id, code, discountPercent: pct, maxUses, expiresAt, createdBy: user.id });
+  return { status: 201, data: { coupon: publicRaceCoupon(row) } };
+}
+// GET /api/list-race-coupons?raceId= — cupones de una carrera (solo el
+// organizador dueño o el dueño de la página).
+async function listRaceCoupons(store, user, query) {
+  requireUser(user);
+  const race = await store.getRace(Number(query.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const rows = typeof store.listRaceCouponsByRace === 'function' ? await store.listRaceCouponsByRace(race.id).catch(() => []) : [];
+  return { status: 200, data: { coupons: rows.map(publicRaceCoupon) } };
+}
+// POST /api/deactivate-race-coupon { couponId } — apaga un cupón (no se
+// borra: los usos que ya tiene quedan registrados).
+async function deactivateRaceCoupon(store, user, body) {
+  requireUser(user);
+  const row = typeof store.getRaceCouponById === 'function' ? await store.getRaceCouponById(Number(body.couponId)) : null;
+  if (!row) throw err(404, 'Cupón no encontrado.');
+  const race = await store.getRace(Number(row.raceId));
+  if (!race || !(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const updated = await store.updateRaceCoupon(row.id, { active: false });
+  return { status: 200, data: { coupon: publicRaceCoupon(updated) } };
+}
+// POST /api/validate-race-coupon { raceId, code } — el corredor
+// comprueba su código antes de pagar. No marca nada como usado.
+async function validateRaceCoupon(store, user, body) {
+  requireUser(user);
+  const raceId = Number(body.raceId);
+  if (!raceId) throw err(400, 'Falta la carrera del código.');
+  const row = await validateRaceCouponRow(store, body.code, raceId, user.id);
+  return { status: 200, data: { valid: true, code: row.code, raceId: row.raceId, discountPercent: row.discountPercent, maxUses: row.maxUses != null ? Number(row.maxUses) : null, usesLeft: row.maxUses != null ? Math.max(0, Number(row.maxUses) - Number(row.uses || 0)) : null, expiresAt: row.expiresAt || null } };
 }
 
 // POST /api/registration-checkout-status { registrationId | raceId } —
@@ -4506,9 +4647,17 @@ async function registrationCheckoutStatus(store, user, body) {
 }
 
 // GET /api/my-registrations — mis inscripciones con su carrera.
+// Incluye las manuales ligadas por correo (2026-12-09): si el
+// organizador te inscribió en persona con tu correo, la inscripción
+// aparece en tu cuenta cuando te registras con ese correo.
 async function myRegistrations(store, user) {
   requireUser(user);
-  const regs = await store.listRegistrationsByUser(user.id);
+  const byId = new Map();
+  for (const r of await store.listRegistrationsByUser(user.id)) byId.set(r.id, r);
+  if (user.email && typeof store.listRegistrationsByEmail === 'function') {
+    for (const r of await store.listRegistrationsByEmail(user.email).catch(() => [])) byId.set(r.id, r);
+  }
+  const regs = [...byId.values()].sort((a, b) => b.id - a.id);
   const races = new Map((await store.listRaces()).map(r => [r.id, r]));
   return { status: 200, data: { registrations: regs.map(r => ({ ...publicRegistration(r), raceName: (races.get(r.raceId) || {}).name || '', raceDate: (races.get(r.raceId) || {}).eventDate || '', raceLocation: (races.get(r.raceId) || {}).location || '' })) } };
 }
@@ -4541,6 +4690,113 @@ async function raceRegistrations(store, user, query) {
   const pendingRegs = confirmed.filter(r => r.payoutId == null);
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   return { status: 200, data: { race: publicRaceRow(race, confirmed.length), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
+}
+
+// GET /api/registration-ticket?registrationId= — boleto QR del corredor.
+// Solo inscripciones CONFIRMADAS: el QR es el boleto. Lo ve el atleta
+// (por cuenta o por correo ligado), el organizador de la carrera o el
+// dueño. El QR se genera en el servidor (api/_lib/qr.js, sin librerías
+// externas) y codifica el código "OC-<id>-<hmac>".
+async function registrationTicket(store, user, query) {
+  requireUser(user);
+  const reg = await store.getRegistration(Number(query.registrationId));
+  if (!reg) throw err(404, 'Inscripción no encontrada.');
+  const race = await store.getRace(reg.raceId).catch(() => null);
+  const isOrganizer = race && Number(race.organizerId) === user.id;
+  if (!registrationBelongsTo(user, reg) && !isOrganizer) throw err(403, 'Ese boleto no es tuyo.');
+  if (reg.status !== 'completed') throw err(400, 'Tu inscripción todavía no está confirmada: el boleto aparece cuando se confirme el pago.');
+  const code = ticketCodeFor(reg.id);
+  return { status: 200, data: { registrationId: reg.id, raceId: reg.raceId, raceName: race ? race.name : '', raceDate: race ? race.eventDate : '', fullName: reg.fullName, bib: reg.bib, distanceLabel: reg.distanceLabel, code, qrSvg: qrSvg(code) } };
+}
+
+// POST /api/kit-deliver { raceId, code?, bib? } — el organizador marca
+// el kit como entregado escaneando el QR del boleto (code) o, como
+// respaldo, escribiendo el dorsal (bib). Solo el organizador dueño de
+// la carrera o el dueño de la página. La validación del QR se hace en
+// el servidor con el HMAC: un código inventado no entrega nada.
+async function kitDeliver(store, user, body) {
+  requireUser(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!(user.isOwner || Number(race.organizerId) === user.id)) throw err(403, 'Esa carrera no es tuya.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  let reg = null;
+  const code = String(body.code || '').trim();
+  if (code) {
+    const id = parseTicketCode(code);
+    if (id == null) throw err(400, 'Ese código de boleto no es válido. Revísalo y escríbelo de nuevo.');
+    reg = regs.find(r => Number(r.id) === id) || null;
+    if (!reg) throw err(404, 'Ese boleto no es de esta carrera.');
+  } else if (body.bib != null && String(body.bib).trim() !== '') {
+    const bib = Number(body.bib);
+    if (!Number.isFinite(bib)) throw err(400, 'Escribe el dorsal del corredor.');
+    reg = regs.find(r => r.bib != null && Number(r.bib) === bib) || null;
+    if (!reg) throw err(404, 'No hay ningún inscrito con el dorsal ' + bib + ' en esta carrera.');
+  } else {
+    throw err(400, 'Escanea el QR del boleto o escribe el dorsal del corredor.');
+  }
+  if (reg.status !== 'completed') throw err(400, reg.fullName + ' todavía no tiene su inscripción confirmada: el kit se entrega solo con el pago confirmado.');
+  if (reg.kitDeliveredAt) throw err(400, 'El kit de ' + reg.fullName + ' (dorsal ' + reg.bib + ') ya fue entregado el ' + String(reg.kitDeliveredAt).slice(0, 10) + '.');
+  const updated = await store.updateRegistration(reg.id, { kitDeliveredAt: new Date().toISOString(), kitDeliveredBy: user.id });
+  return { status: 200, data: { ok: true, kitDelivered: true, registration: publicRegistration(updated), kitDeliveredAt: updated ? updated.kitDeliveredAt : null } };
+}
+
+// POST /api/registration-manual { raceId, fullName, birthDate, gender,
+//   distanceLabel, shirtSize, whatsapp?, emergencyName, emergencyPhone,
+//   waiverName, email? } — el organizador agrega a mano a un corredor
+//   que se inscribió en persona (efectivo, sin link de Clip). La
+//   inscripción nace CONFIRMADA con dorsal asignado y deslinde firmado
+//   en físico (el organizador registra quién firmó). El correo es
+//   opcional: si el corredor ya tiene cuenta con ese correo, la
+//   inscripción se liga a su cuenta; si no, se liga sola cuando se
+//   registre con ese correo.
+async function createManualRegistration(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
+  if (race.status === 'closed') throw err(400, 'La carrera está cerrada: no se pueden agregar corredores a mano.');
+  const fullName = String(body.fullName || '').trim();
+  const birthDate = String(body.birthDate || '').trim();
+  const gender = String(body.gender || '').toUpperCase();
+  const distanceLabel = String(body.distanceLabel || '').trim();
+  const shirtSize = String(body.shirtSize || '').trim();
+  const whatsapp = String(body.whatsapp || '').trim();
+  const emergencyName = String(body.emergencyName || '').trim();
+  const emergencyPhone = String(body.emergencyPhone || '').trim();
+  const waiverName = String(body.waiverName || '').trim();
+  const email = String(body.email || '').trim().toLowerCase();
+  const missing = [];
+  if (!fullName) missing.push('Nombre completo');
+  if (!birthDate) missing.push('Fecha de nacimiento');
+  if (!['M', 'F'].includes(gender)) missing.push('Género');
+  if (!distanceLabel) missing.push('Distancia');
+  if (!shirtSize) missing.push('Talla de playera');
+  if (!emergencyName) missing.push('Nombre del contacto de emergencia');
+  if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
+  if (!waiverName) missing.push('Nombre de quien firmó el deslinde en persona');
+  if (missing.length) throw err(400, 'Faltan campos: ' + missing.join(', ') + '.');
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw err(400, 'El correo no es válido.');
+  const dist = (race.distances || []).find(d => String(d.label).toLowerCase() === distanceLabel.toLowerCase());
+  if (!dist) throw err(400, 'Esa distancia no existe en esta carrera.');
+  if (Array.isArray(race.shirtSizes) && race.shirtSizes.length && !race.shirtSizes.includes(shirtSize)) throw err(400, 'La talla ' + shirtSize + ' no es válida para esta carrera.');
+  const regs = await store.listRegistrationsByRace(race.id);
+  const confirmed = regs.filter(r => r.status === 'completed');
+  if (race.maxRunners != null && confirmed.length >= Number(race.maxRunners)) throw err(400, 'Ya se llenó el cupo de esta carrera.');
+  // Ligar por correo si el corredor ya tiene cuenta.
+  let userId = null;
+  if (email && typeof store.findUserByEmail === 'function') {
+    const existing = await store.findUserByEmail(email).catch(() => null);
+    if (existing) userId = existing.id;
+  }
+  const dup = regs.find(r => r.status === 'completed' && ((userId != null && r.userId != null && Number(r.userId) === Number(userId)) || (email && r.athleteEmail && String(r.athleteEmail).trim().toLowerCase() === email)));
+  if (dup) throw err(400, 'Ese corredor ya tiene una inscripción confirmada en esta carrera (dorsal ' + dup.bib + ').');
+  const eff = effectiveDistancePrice(dist);
+  const category = raceCategory(birthDate, gender, race.eventDate);
+  const bib = nextBib(race, confirmed);
+  const now = new Date().toISOString();
+  const reg = await store.createRegistration({ raceId: race.id, userId, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: eff.price, clipFeeMxn: 0, totalMxn: eff.price, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'completed', bib, paidAt: now, waiverAccepted: true, waiverName, waiverAcceptedAt: now, athleteEmail: email, origin: 'manual' });
+  return { status: 201, data: { registration: publicRegistration(reg) } };
 }
 
 // POST /api/organizer-payout-request { raceId } — el organizador pide
@@ -4694,6 +4950,13 @@ async function confirmRegistration(store, reg, clipData) {
   const bib = nextBib(race, confirmed);
   const now = new Date().toISOString();
   await store.updateRegistration(reg.id, { status: 'completed', bib, paidAt: now });
+  // Cupón de inscripción (2026-12-09): se canjea SOLO cuando el pago
+  // se confirma. Nunca rompe el pago: si falla, solo se registra.
+  if (reg.raceCouponId != null) {
+    try {
+      if (typeof store.redeemRaceCoupon === 'function') await store.redeemRaceCoupon(Number(reg.raceCouponId), reg.userId != null ? Number(reg.userId) : null, reg.id);
+    } catch (e) { console.error('[cupones] no se pudo canjear el cupón de la inscripción ' + reg.id + ': ' + (e.message || e)); }
+  }
   // Avisos (nunca rompen el pago): al organizador y al atleta.
   try {
     await store.createAnnouncement({ title: 'Nueva inscripción: ' + reg.fullName, body: 'Se inscribió ' + reg.fullName + ' (' + reg.distanceLabel + ', dorsal ' + bib + ') a ' + (race ? race.name : 'tu carrera') + '. Ya pagó $' + Number(reg.priceMxn).toFixed(2) + ' MXN.', userId: race ? race.organizerId : null, createdBy: null });
@@ -4822,6 +5085,13 @@ async function dispatch(route, req) {
     case 'registration-checkout-create': return createRegistrationCheckout(store, user, b);
     case 'registration-checkout-status': return registrationCheckoutStatus(store, user, b);
     case 'registration-waiver': return signRegistrationWaiver(store, user, b);
+    case 'race-coupon-create': return createRaceCoupon(store, user, b);
+    case 'list-race-coupons': return listRaceCoupons(store, user, req.query);
+    case 'deactivate-race-coupon': return deactivateRaceCoupon(store, user, b);
+    case 'validate-race-coupon': return validateRaceCoupon(store, user, b);
+    case 'registration-ticket': return registrationTicket(store, user, req.query);
+    case 'kit-deliver': return kitDeliver(store, user, b);
+    case 'registration-manual': return createManualRegistration(store, user, b);
     case 'my-registrations': return myRegistrations(store, user);
     case 'organizer-races': return organizerRaces(store, user);
     case 'race-registrations': return raceRegistrations(store, user, req.query);
@@ -4836,4 +5106,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode };
