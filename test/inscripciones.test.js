@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261208d', html.includes('/app.js?v=20261208d'));
+  check('frontend: index.html usa /app.js?v=20261208e', html.includes('/app.js?v=20261208e'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -692,6 +692,24 @@ const REG_BODY = (over) => Object.assign({
   check('pronto pago: la página de la carrera muestra el vigente en el selector y el desglose', appJs.includes('Pronto pago hasta el') && appJs.includes('raceDistPrice(d)'));
   check('pronto pago: el formulario de crear carrera tiene precio + fecha de pronto pago', appJs.includes('rcD1E') && appJs.includes('rcD1U') && appJs.includes('Pronto pago (opcional)'));
   check('pronto pago: el panel del organizador edita el pronto pago por distancia', appJs.includes('reEarlyP-') && appJs.includes('reEarlyU-') && appJs.includes('El pronto pago (precio y fecha límite) sí se puede cambiar'));
+
+  // ================= 17. Calendario mensual =================
+  section = '17-month-calendar';
+  console.log('\n[17] Calendario mensual: cuadrícula, flechas y círculos de carrera');
+  check('mes: la vista tiene el contenedor de la cuadrícula debajo de la lista', html.includes('id="calendarList"') && html.includes('id="calendarMonth"') && html.indexOf('id="calendarMonth"') > html.indexOf('id="calendarList"'));
+  check('mes: existe la función que dibuja la cuadrícula', appJs.includes('function renderMonthCalendar') && appJs.includes("$('#calendarMonth')"));
+  check('mes: el encabezado lleva mes y año con flechas ‹ › para cambiar de mes', appJs.includes('function changeCalendarMonth') && appJs.includes("changeCalendarMonth(-1)") && appJs.includes("changeCalendarMonth(1)") && appJs.includes('Mes anterior') && appJs.includes('Mes siguiente'));
+  check('mes: la semana empieza en lunes (Lun-Dom)', appJs.includes("'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'"));
+  check('mes: los días con carrera llevan círculo dorado (race-circle + has-race)', appJs.includes('class="month-day has-race') && appJs.includes('class="race-circle"'));
+  check('mes: las fechas de las carreras se toman de la misma lista del calendario', appJs.includes('calendarRaces = races') && appJs.includes('function loadCalendar') && appJs.includes('renderMonthCalendar()'));
+  check('mes: el mes inicial es el mes actual', appJs.includes("calendarMonth = { y: n.getFullYear(), m: n.getMonth() }"));
+  check('mes: picar un día con una carrera la abre', appJs.includes('function openMonthDay') && appJs.includes("dayRaces.length === 1") && appJs.includes("showView('race'); loadRace("));
+  check('mes: picar un día con varias carreras las lista debajo de la cuadrícula', appJs.includes("dayRaces.length > 1") && appJs.includes("$('#monthDayRaces')") && appJs.includes('raceCard(r)'));
+  check('mes: los estilos de la cuadrícula existen (grid 7 columnas, círculo, flechas)', html.includes('.month-grid') && html.includes('grid-template-columns: repeat(7, 1fr)') && html.includes('.race-circle') && html.includes('.month-cal-nav'));
+  // Lógica de fechas (mismas fórmulas del render): diciembre 2026
+  // empieza en martes (2 huecos tras el lunes) y tiene 31 días.
+  check('mes: diciembre 2026 empieza en martes y tiene 31 días', (new Date(Date.UTC(2026, 11, 1)).getUTCDay() + 6) % 7 === 1 && new Date(Date.UTC(2026, 11 + 1, 0)).getUTCDate() === 31);
+  check('mes: febrero 2027 empieza en lunes y tiene 28 días', (new Date(Date.UTC(2027, 1, 1)).getUTCDay() + 6) % 7 === 0 && new Date(Date.UTC(2027, 1 + 1, 0)).getUTCDate() === 28);
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
