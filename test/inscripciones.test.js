@@ -126,8 +126,8 @@ function baseDb(overrides) {
     events: [], photos: [], payments: [], downloads: [],
     views: [], payouts: [], announcements: [], discountCodes: [],
     eventPhotographers: [], planPayments: [],
-    races: [], registrations: [], organizerPayouts: [],
-    seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1, race: 1, registration: 1, organizerPayout: 1 },
+    races: [], registrations: [], organizerPayouts: [], onsiteFeePayments: [],
+    seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1, race: 1, registration: 1, organizerPayout: 1, onsiteFeePayment: 1 },
   };
   if (overrides) Object.assign(db, overrides);
   return db;
@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261209d', html.includes('/app.js?v=20261209d'));
+  check('frontend: index.html usa /app.js?v=20261209e', html.includes('/app.js?v=20261209e'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -1086,9 +1086,16 @@ const REG_BODY = (over) => Object.assign({
   // ================= 27. Venta en sitio =================
   section = '27-onsite-sale';
   console.log('\n[27] Venta en sitio: interruptor por carrera; efectivo confirma al momento, tarjeta deja pendiente');
-  const osRace = await callErr('race-create', { name: 'Carrera Venta en Sitio', eventDate: '2027-08-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true }, orgId);
+  const osRace = await callErr('race-create', { name: 'Carrera Venta en Sitio', eventDate: '2027-08-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
   const osRaceId = osRace.ok ? osRace.result.data.race.id : null;
   check('venta: carrera creada con venta en sitio PRENDIDA', osRace.ok && osRace.result.data.race.onsiteSale === true, osRace.result && osRace.result.data);
+  check('venta: al prender con zona ciudad se crea el cobro de la cuota $800 con link de Clip (total $833.85, Clip $33.85)', (() => { const f = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(osRaceId)); return f && f.zone === 'city' && f.amountMxn === 800 && f.clipFeeMxn === 33.85 && f.totalMxn === 833.85 && f.status === 'pending' && f.paymentUrl; })());
+  // Paga la cuota por webhook (Clip mockeado en COMPLETED): sin esto
+  // la venta en sitio no funciona aunque el interruptor esté prendido.
+  const payFee = async (raceId) => { clipStatus = 'CHECKOUT_COMPLETED'; const row = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(raceId) && x.status === 'pending'); if (!row) return null; return callErr('clip-webhook', { id: row.clipPaymentRequestId }, null); };
+  const osFeeWh = await payFee(osRaceId);
+  check('venta: el webhook confirma la cuota de $800 y la venta queda activa', osFeeWh && osFeeWh.ok && osFeeWh.result.data.paid === true && osFeeWh.result.data.status === 'completed', osFeeWh && osFeeWh.result && osFeeWh.result.data);
+  check('venta: la carrera queda con la cuota pagada', (() => { const r = readDb().races.find(x => x.id === osRaceId); return r && r.onsiteFeeStatus === 'paid'; })());
   const osRaceOff = await callErr('race-create', { name: 'Carrera Sin Venta', eventDate: '2027-08-02', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
   const osRaceOffId = osRaceOff.ok ? osRaceOff.result.data.race.id : null;
   check('venta: sin el interruptor la venta en sitio nace APAGADA (por defecto)', osRaceOff.ok && osRaceOff.result.data.race.onsiteSale === false, osRaceOff.result && osRaceOff.result.data);
@@ -1143,19 +1150,27 @@ const REG_BODY = (over) => Object.assign({
   const osClose = await callErr('race-update', { raceId: osRaceId, status: 'closed' }, orgId);
   const osClosedSale = await callErr('onsite-sale', osBody({ fullName: 'Corredor Cerrada', email: 'cerrada@test.mx' }), orgId);
   check('venta: carrera CERRADA en línea sigue vendiendo en sitio (el candado es el interruptor)', osClose.ok && osClosedSale.ok && osClosedSale.result.data.registration.status === 'completed' && osClosedSale.result.data.registration.bib === 5, osClosedSale.result && osClosedSale.result.data);
-  const osCapRace = await callErr('race-create', { name: 'Carrera Cupo Sitio', eventDate: '2027-08-03', location: 'Ensenada', maxRunners: 1, distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true }, orgId);
+  const osCapRace = await callErr('race-create', { name: 'Carrera Cupo Sitio', eventDate: '2027-08-03', location: 'Ensenada', maxRunners: 1, distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
   const osCapId = osCapRace.ok ? osCapRace.result.data.race.id : null;
+  const osCapFeeWh = await payFee(osCapId);
+  check('venta: cuota de la carrera de cupo pagada por webhook', osCapFeeWh && osCapFeeWh.ok && osCapFeeWh.result.data.paid === true, osCapFeeWh && osCapFeeWh.result && osCapFeeWh.result.data);
   const osCap1 = await callErr('onsite-sale', osBody({ raceId: osCapId }), orgId);
   check('venta: con cupo 1 el primero entra', osCap1.ok && osCap1.result.data.registration.bib === 1, osCap1.result && osCap1.result.data);
   const osCap2 = await callErr('onsite-sale', osBody({ raceId: osCapId, fullName: 'Segundo Sitio' }), orgId);
   check('venta: con el cupo lleno el segundo no entra (400)', !osCap2.ok && osCap2.status === 400 && /cupo/i.test(osCap2.message || ''), osCap2);
-  const osToggleOn = await callErr('race-update', { raceId: osRaceOffId, onsiteSale: true }, orgId);
+  const osToggleOn = await callErr('race-update', { raceId: osRaceOffId, onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
   check('venta: el organizador PRENDE la venta en sitio desde Editar → 200', osToggleOn.ok && osToggleOn.result.data.race.onsiteSale === true, osToggleOn.result && osToggleOn.result.data);
+  const osToggleFeeWh = await payFee(osRaceOffId);
+  check('venta: cuota de la carrera prendida pagada por webhook', osToggleFeeWh && osToggleFeeWh.ok && osToggleFeeWh.result.data.paid === true, osToggleFeeWh && osToggleFeeWh.result && osToggleFeeWh.result.data);
   const osToggleSale = await callErr('onsite-sale', osBody({ raceId: osRaceOffId, fullName: 'Corredor Prendida' }), orgId);
   check('venta: ya prendida, la venta en sitio funciona en esa carrera', osToggleSale.ok && osToggleSale.result.data.registration.status === 'completed', osToggleSale.result && osToggleSale.result.data);
   const osToggleOff = await callErr('race-update', { raceId: osRaceOffId, onsiteSale: false }, orgId);
   const osToggleOffSale = await callErr('onsite-sale', osBody({ raceId: osRaceOffId, fullName: 'Corredor Apagada' }), orgId);
   check('venta: el organizador la APAGA y el servidor vuelve a rechazar (400)', osToggleOff.ok && osToggleOff.result.data.race.onsiteSale === false && !osToggleOffSale.ok && osToggleOffSale.status === 400, osToggleOffSale);
+  const osFeeCountBefore = (readDb().onsiteFeePayments || []).filter(x => Number(x.raceId) === Number(osRaceOffId)).length;
+  const osToggleOnAgain = await callErr('race-update', { raceId: osRaceOffId, onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
+  const osFeeCountAfter = (readDb().onsiteFeePayments || []).filter(x => Number(x.raceId) === Number(osRaceOffId)).length;
+  check('venta: con la cuota pagada, apagar y prender NO crea otro cobro', osToggleOnAgain.ok && osFeeCountAfter === osFeeCountBefore, { antes: osFeeCountBefore, despues: osFeeCountAfter });
   const osToggleName = await callErr('race-get', {}, orgId, { raceId: osRaceOffId });
   check('venta: el interruptor no toca lo demás de la carrera (nombre intacto)', osToggleName.ok && osToggleName.result.data.race.name === 'Carrera Sin Venta', osToggleName.result && osToggleName.result.data);
   check('venta: el formulario de crear tiene el interruptor Venta en sitio', appJs.includes('rcOnsite') && appJs.includes('Venta en sitio el día de la carrera'));
@@ -1163,6 +1178,73 @@ const REG_BODY = (over) => Object.assign({
   check('venta: el panel muestra el modo Venta en sitio solo cuando está prendido', appJs.includes('data.race.onsiteSale') && appJs.includes('Venta en sitio') && appJs.includes('submitOnsiteSale') && appJs.includes("'/api/onsite-sale'"));
   check('venta: el modo pide forma de pago (efectivo/tarjeta) y entrega de kit', appJs.includes('osPay') && appJs.includes('Efectivo (confirmado al momento)') && appJs.includes('Tarjeta (link de Clip)') && appJs.includes('osKit') && appJs.includes('Entregar el kit ahora mismo'));
   check('venta: la tabla marca (en sitio) y el CSV dice En sitio', appJs.includes('(en sitio)') && appJs.includes("'En sitio'"));
+  const reqText = 'Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.';
+  const reqIdx = []; let reqPos = -1; while ((reqPos = appJs.indexOf(reqText, reqPos + 1)) !== -1) reqIdx.push(reqPos);
+  check('venta: requisitos (señal/internet, $800 y $1,500) en el formulario de crear', reqIdx.length === 3 && reqIdx[0] > appJs.indexOf('rcOnsite') && reqIdx[0] < appJs.indexOf('reOnsite-'));
+  check('venta: requisitos (señal/internet, $800 y $1,500) en el formulario de editar', reqIdx.length === 3 && reqIdx[1] > appJs.indexOf('reOnsite-') && reqIdx[1] < appJs.indexOf('<h4>Venta en sitio</h4>'));
+  check('venta: requisitos (señal/internet, $800 y $1,500) en el modo Venta en sitio del panel', reqIdx.length === 3 && reqIdx[2] > appJs.indexOf('<h4>Venta en sitio</h4>'));
+
+  // ================= 28. Cuota de venta en sitio por Clip =================
+  section = '28-onsite-fee';
+  console.log('\n[28] Cuota de venta en sitio por Clip: $800 dentro de la ciudad, $1,500 fuera dentro del estado');
+  // (b) Prender sin zona → 400 (crear y editar).
+  const feeNoZone = await callErr('race-create', { name: 'Carrera Sin Zona', eventDate: '2027-08-10', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true }, orgId);
+  check('cuota: prender sin zona al crear → 400', !feeNoZone.ok && feeNoZone.status === 400 && /zona/i.test(feeNoZone.message || ''), feeNoZone);
+  const feeRace2 = await callErr('race-create', { name: 'Carrera Sin Zona 2', eventDate: '2027-08-11', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
+  const feeRace2Id = feeRace2.ok ? feeRace2.result.data.race.id : null;
+  const feeNoZoneUp = await callErr('race-update', { raceId: feeRace2Id, onsiteSale: true }, orgId);
+  check('cuota: prender sin zona desde Editar → 400', !feeNoZoneUp.ok && feeNoZoneUp.status === 400 && /zona/i.test(feeNoZoneUp.message || ''), feeNoZoneUp);
+  // (c) Zona fuera de la ciudad → cobro $1,500 con gross-up.
+  clipCalls = [];
+  const feeOut = await callErr('race-create', { name: 'Carrera Fuera Ciudad', eventDate: '2027-08-12', location: 'Tijuana', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true, onsiteFeeZone: 'out_of_city' }, orgId);
+  const feeOutId = feeOut.ok ? feeOut.result.data.race.id : null;
+  check('cuota: zona fuera → cobro $1,500, total $1,563.48, Clip $63.48, pendiente con link', feeOut.ok && (() => { const f = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(feeOutId)); return f && f.zone === 'out_of_city' && f.amountMxn === 1500 && f.clipFeeMxn === 63.48 && f.totalMxn === 1563.48 && f.status === 'pending' && f.paymentUrl; })(), feeOut.result && feeOut.result.data);
+  check('cuota: el link de Clip de la cuota se creó con el total gross-up', clipCalls.length === 1 && clipCalls[0].amount === 1563.48, clipCalls[0]);
+  check('cuota: la carrera guarda zona, monto y estado pendiente', feeOut.ok && feeOut.result.data.race.onsiteFeeZone === 'out_of_city' && feeOut.result.data.race.onsiteFeeAmountMxn === 1500 && feeOut.result.data.race.onsiteFeeStatus === 'pending', feeOut.result && feeOut.result.data);
+  // (d) Con la cuota pendiente, la venta en sitio se rechaza.
+  const feeSalePend = await callErr('onsite-sale', osBody({ raceId: feeOutId, fullName: 'Corredor Pendiente', email: 'pendiente@test.mx' }), orgId);
+  check('cuota: con la cuota pendiente la venta en sitio se rechaza (400)', !feeSalePend.ok && feeSalePend.status === 400 && /cuota/i.test(feeSalePend.message || ''), feeSalePend);
+  // (e) El webhook confirma la cuota y la venta ya funciona.
+  const feeOutWh = await payFee(feeOutId);
+  check('cuota: el webhook confirma la cuota de $1,500', feeOutWh && feeOutWh.ok && feeOutWh.result.data.paid === true && feeOutWh.result.data.status === 'completed', feeOutWh && feeOutWh.result && feeOutWh.result.data);
+  check('cuota: la carrera queda con la cuota pagada', (() => { const r = readDb().races.find(x => x.id === feeOutId); return r && r.onsiteFeeStatus === 'paid'; })());
+  const feeOutSale = await callErr('onsite-sale', osBody({ raceId: feeOutId, fullName: 'Corredor Cuota', email: 'cuota@test.mx' }), orgId);
+  check('cuota: pagada la cuota, la venta en efectivo funciona', feeOutSale.ok && feeOutSale.result.data.registration.status === 'completed' && feeOutSale.result.data.registration.bib === 1, feeOutSale.result && feeOutSale.result.data);
+  // (f) Otro organizador / atleta no pueden crear ni pagar la cuota ajena.
+  const feePendRace = await callErr('race-create', { name: 'Carrera Cuota Ajena', eventDate: '2027-08-13', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
+  const feePendRaceId = feePendRace.ok ? feePendRace.result.data.race.id : null;
+  const feePendRow = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(feePendRaceId) && x.status === 'pending');
+  const feeCreateOther = await callErr('onsite-fee-create', { raceId: feePendRaceId }, orgId2);
+  check('cuota: otro organizador no genera el link de mi cuota (403)', !feeCreateOther.ok && feeCreateOther.status === 403, feeCreateOther);
+  const feeCreateAth = await callErr('onsite-fee-create', { raceId: feePendRaceId }, 2);
+  check('cuota: un atleta no genera el link de la cuota (403)', !feeCreateAth.ok && feeCreateAth.status === 403, feeCreateAth);
+  const feeCreateAnon = await callErr('onsite-fee-create', { raceId: feePendRaceId }, null);
+  check('cuota: sin sesión no se genera el link (401)', !feeCreateAnon.ok && feeCreateAnon.status === 401, feeCreateAnon);
+  const feeStatusOther = await callErr('onsite-fee-status', { raceId: feePendRaceId }, orgId2);
+  check('cuota: otro organizador no consulta mi cuota (403)', !feeStatusOther.ok && feeStatusOther.status === 403, feeStatusOther);
+  const feeMarkOther = await callErr('onsite-fee-mark-paid', { feePaymentId: feePendRow ? feePendRow.id : 0 }, orgId);
+  check('cuota: un organizador no marca pagada la cuota (403, solo el dueño)', !feeMarkOther.ok && feeMarkOther.status === 403, feeMarkOther);
+  // (g) "Marcar pagado" del dueño activa la venta.
+  const feeMark = await callErr('onsite-fee-mark-paid', { feePaymentId: feePendRow ? feePendRow.id : 0 }, 1);
+  check('cuota: el dueño marca pagada la cuota', feeMark.ok && feeMark.result.data.feePayment.status === 'completed', feeMark.result && feeMark.result.data);
+  const feeMarkSale = await callErr('onsite-sale', osBody({ raceId: feePendRaceId, fullName: 'Corredor Marcado', email: 'marcado@test.mx' }), orgId);
+  check('cuota: marcada pagada por el dueño, la venta funciona', feeMarkSale.ok && feeMarkSale.result.data.registration.status === 'completed', feeMarkSale.result && feeMarkSale.result.data);
+  // (h) Apagar con pendiente cancela; volver a prender crea uno nuevo y solo ese queda vivo.
+  const feeReRace = await callErr('race-create', { name: 'Carrera Reprender', eventDate: '2027-08-14', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
+  const feeReId = feeReRace.ok ? feeReRace.result.data.race.id : null;
+  const feeReA = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(feeReId) && x.status === 'pending');
+  const feeReOff = await callErr('race-update', { raceId: feeReId, onsiteSale: false }, orgId);
+  check('cuota: al apagar con pendiente, el pendiente se cancela', feeReOff.ok && feeReA && (() => { const f = readDb().onsiteFeePayments.find(x => x.id === feeReA.id); return f && f.status === 'cancelled'; })());
+  check('cuota: al apagar, la carrera queda sin cuota pendiente', (() => { const r = readDb().races.find(x => x.id === feeReId); return r && r.onsiteFeeStatus === 'none'; })());
+  const feeReOn = await callErr('race-update', { raceId: feeReId, onsiteSale: true, onsiteFeeZone: 'out_of_city' }, orgId);
+  check('cuota: al volver a prender con otra zona se crea un cobro nuevo de $1,500', feeReOn.ok && (() => { const f = (readDb().onsiteFeePayments || []).find(x => Number(x.raceId) === Number(feeReId) && x.status === 'pending'); return f && f.zone === 'out_of_city' && f.amountMxn === 1500 && f.totalMxn === 1563.48; })(), feeReOn.result && feeReOn.result.data);
+  check('cuota: solo queda vivo un pendiente por carrera', (() => { const ps = (readDb().onsiteFeePayments || []).filter(x => Number(x.raceId) === Number(feeReId) && x.status === 'pending'); return ps.length === 1; })());
+  // Frontend: radios de zona, caja de cuota y sección del dueño.
+  check('cuota: el formulario de crear muestra las dos zonas ($800 / $1,500)', appJs.includes('rcFeeZone') && appJs.includes('Dentro de la ciudad — $800 MXN') && appJs.includes('Fuera de la ciudad, dentro del estado — $1,500 MXN'));
+  check('cuota: el formulario de editar muestra las dos zonas', appJs.includes('reFeeZone-') && appJs.includes('Dentro de la ciudad — $800 MXN'));
+  check('cuota: el panel muestra la caja de la cuota pendiente con el link y Verificar pago', appJs.includes('onsiteFeeBoxHtml') && appJs.includes('Cuota de venta en sitio pendiente') && appJs.includes('Verificar pago'));
+  check('cuota: el modo Venta en sitio muestra la caja de la cuota mientras no esté pagada', appJs.includes('data.onsiteFeePayment') && appJs.includes('onsiteFeeBoxHtml(data.onsiteFeePayment'));
+  check('cuota: Gestión del dueño lista las cuotas con Marcar pagado', appJs.includes('Cuotas de venta en sitio') && appJs.includes('data-onsite-fee-markpaid'));
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
