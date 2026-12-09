@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261208e', html.includes('/app.js?v=20261208e'));
+  check('frontend: index.html usa /app.js?v=20261208f', html.includes('/app.js?v=20261208f'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -548,7 +548,7 @@ const REG_BODY = (over) => Object.assign({
   check('calendario: existe la vista (view-calendar) con título', html.includes('id="view-calendar"') && html.includes('Calendario de carreras'));
   check('calendario: la tarjeta de organizadores enlaza al calendario', html.includes("showView('calendar')") && html.includes('Ver calendario de carreras'));
   check('calendario: showView reconoce calendar y carga el calendario', appJs.includes("'calendar'") && appJs.includes("if (v === 'calendar') loadCalendar();"));
-  check('calendario: el calendario separa próximas de pasadas', appJs.includes('Próximas carreras') && appJs.includes('Carreras pasadas'));
+  check('calendario: el calendario separa próximas de finalizadas', appJs.includes('Próximas carreras') && appJs.includes('Carreras finalizadas'));
   check('calendario: el inicio ya no mezcla carreras', !html.includes('id="homeRaces"') && !appJs.includes('homeRaces'));
   check('deslinde: el formulario tiene casilla + nombre + texto de la carta', appJs.includes('regWaiverCheck') && appJs.includes('regWaiverName') && appJs.includes('Carta responsiva'));
   check('deslinde: sin aceptar no se genera el link de pago', appJs.includes('Para inscribirte tienes que aceptar el deslinde'));
@@ -710,6 +710,22 @@ const REG_BODY = (over) => Object.assign({
   // empieza en martes (2 huecos tras el lunes) y tiene 31 días.
   check('mes: diciembre 2026 empieza en martes y tiene 31 días', (new Date(Date.UTC(2026, 11, 1)).getUTCDay() + 6) % 7 === 1 && new Date(Date.UTC(2026, 11 + 1, 0)).getUTCDate() === 31);
   check('mes: febrero 2027 empieza en lunes y tiene 28 días', (new Date(Date.UTC(2027, 1, 1)).getUTCDay() + 6) % 7 === 0 && new Date(Date.UTC(2027, 1 + 1, 0)).getUTCDate() === 28);
+
+  // ================= 18. Pestañas Próximas carreras / Calendario / Carreras finalizadas =================
+  section = '18-calendar-tabs';
+  console.log('\n[18] Pestañas del calendario de carreras (Próximas carreras / Calendario / Carreras finalizadas)');
+  check('pestañas: existen las tres (Próximas carreras, Calendario, Carreras finalizadas) en ese orden', html.includes('data-cal-tab="list"') && html.includes('data-cal-tab="month"') && html.includes('data-cal-tab="past"') && html.indexOf('data-cal-tab="list"') < html.indexOf('data-cal-tab="month"') && html.indexOf('data-cal-tab="month"') < html.indexOf('data-cal-tab="past"') && html.includes('>Próximas carreras<') && html.includes('>Calendario<') && html.includes('>Carreras finalizadas<'));
+  check('pestañas: la barra está dentro de la vista del calendario', html.indexOf('class="cal-tabs"') > html.indexOf('id="view-calendar"') && html.indexOf('class="cal-tabs"') < html.indexOf('id="calendarList"'));
+  check('pestañas: Próximas carreras activa por defecto en el HTML', html.includes('class="cal-tab active" data-cal-tab="list"'));
+  check('pestañas: la cuadrícula del mes y las finalizadas empiezan ocultas', html.includes('id="calendarMonth" class="hidden"') && html.includes('id="calendarPast" class="hidden"'));
+  check('pestañas: existe el contenedor de carreras finalizadas', html.includes('id="calendarPast"'));
+  check('pestañas: existe setCalendarTab y la pestaña por defecto es Próximas carreras', appJs.includes('function setCalendarTab') && appJs.includes("let calendarTab = 'list'"));
+  check('pestañas: cambiar de pestaña muestra solo su sección y marca la activa', appJs.includes("classList.toggle('hidden', tab !== 'list')") && appJs.includes("classList.toggle('hidden', tab !== 'month')") && appJs.includes("classList.toggle('hidden', tab !== 'past')") && appJs.includes("b.classList.toggle('active', b.dataset.calTab === tab)"));
+  check('pestañas: al abrir Calendario se dibuja la cuadrícula del mes', appJs.includes("if (tab === 'month') renderMonthCalendar()"));
+  check('pestañas: loadCalendar separa próximas de finalizadas', appJs.includes("const pastBox = $('#calendarPast')") && appJs.includes('pastBox.innerHTML = pastHtml') && appJs.includes('Carreras finalizadas</h3>'));
+  check('pestañas: la lista ya no mezcla las finalizadas en el mismo bloque', !/if \(past\.length\) html \+=/.test(appJs));
+  check('pestañas: al cargar se aplica la pestaña (Próximas carreras por defecto)', appJs.includes("setCalendarTab(calendarTab || 'list')"));
+  check('pestañas: estilos de pestañas existen (barra + activa subrayada)', html.includes('.cal-tabs') && html.includes('.cal-tab.active') && html.includes('border-bottom-color: #d4af37'));
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
