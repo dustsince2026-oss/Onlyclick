@@ -50,7 +50,7 @@ const ROUTES = {
   'approve-organizer': 'approve-organizer', 'set-organizer-whatsapp': 'set-organizer-whatsapp', 'list-organizers': 'list-organizers', 'count-users': 'count-users',
   'race-create': 'race-create', 'race-update': 'race-update', 'races': 'races', 'race-get': 'race-get',
   'race-cover-upload': 'race-cover-upload',
-  'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'my-registrations': 'my-registrations',
+  'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'registration-waiver': 'registration-waiver', 'my-registrations': 'my-registrations',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
   'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
