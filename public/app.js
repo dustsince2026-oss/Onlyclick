@@ -1096,6 +1096,88 @@ function raceDistText(d) {
   if (raceDistEarlyActive(d)) return esc(d.label) + ' $' + eff + ' · pronto pago hasta el ' + esc(fmtFechaCorta(d.earlyUntil)) + ', luego $' + base;
   return esc(d.label) + ' $' + eff;
 }
+// Categorías por distancia (2026-12-09, Orlan): las bandas fijas de
+// siempre son la base por defecto; el organizador puede cambiar los
+// rangos por distancia con "Modificar categorías" (más o menos rangos).
+// Los rangos de abajo son el punto de partida que ve en el formulario.
+const DEFAULT_RACE_CATEGORIES = [[0, 14], [15, 19], [20, 29], [30, 39], [40, 49], [50, 59], [60, 99]];
+const FIXED_CATEGORY_LABELS = ['Infantil', 'Juvenil', 'Libre', 'Máster', 'Veteranos', 'Veteranos Plus', '60 y más'];
+const FIXED_CATEGORY_RANGES_TEXT = 'Infantil (0-14), Juvenil (15-19), Libre (20-29), Máster (30-39), Veteranos (40-49), Veteranos Plus (50-59), 60 y más (60-99)';
+// Texto de las categorías de una distancia: "categorías: 18-25, 26-35"
+// si el organizador las cambió, o las bandas fijas si no.
+function raceDistCategoriesText(d) {
+  if (!d) return '';
+  if (Array.isArray(d.categories) && d.categories.length) return 'categorías: ' + d.categories.map(c => Number(c.minAge) + '-' + Number(c.maxAge)).join(', ');
+  return 'categorías: ' + FIXED_CATEGORY_LABELS.join(', ');
+}
+// Editor de rangos de categorías: cada fila es un rango (mínima,
+// máxima) con botón Quitar. Sirve para crear y para editar.
+function addRaceCatRow(containerId, min, max) {
+  const rows = document.getElementById(containerId);
+  if (!rows) return;
+  const div = document.createElement('div');
+  div.style.cssText = 'display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-bottom:6px';
+  div.innerHTML = '<input type="number" min="0" max="99" placeholder="Edad mínima" value="' + (min != null ? min : '') + '"><input type="number" min="0" max="99" placeholder="Edad máxima" value="' + (max != null ? max : '') + '"><button type="button" class="secondary" onclick="this.parentElement.remove()">Quitar</button>';
+  rows.appendChild(div);
+}
+// Filas iniciales del editor de una distancia: sus categorías
+// personalizadas si las tiene, o las bandas fijas como punto de partida.
+function raceCatRowsHtml(d) {
+  const cats = (d && Array.isArray(d.categories) && d.categories.length) ? d.categories : DEFAULT_RACE_CATEGORIES.map(r => ({ minAge: r[0], maxAge: r[1] }));
+  return cats.map(c => '<div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-bottom:6px"><input type="number" min="0" max="99" placeholder="Edad mínima" value="' + Number(c.minAge) + '"><input type="number" min="0" max="99" placeholder="Edad máxima" value="' + Number(c.maxAge) + '"><button type="button" class="secondary" onclick="this.parentElement.remove()">Quitar</button></div>').join('');
+}
+// Lee los rangos del editor: { ranges, error }. Una fila con un solo
+// campo lleno es error; una fila vacía se ignora.
+function raceCatRowsFrom(container) {
+  const ranges = [];
+  if (!container) return { ranges, error: null };
+  for (const div of Array.from(container.children)) {
+    const ins = div.querySelectorAll('input');
+    if (ins.length < 2) continue;
+    const a = (ins[0].value || '').trim();
+    const b = (ins[1].value || '').trim();
+    if (a === '' && b === '') continue;
+    if (a === '' || b === '') return { ranges: [], error: 'Completa la edad mínima y la máxima de cada rango, o quita el rango.' };
+    ranges.push({ minAge: Number(a), maxAge: Number(b) });
+  }
+  return { ranges, error: null };
+}
+// Validación en el cliente (el servidor vuelve a validar todo).
+function raceCatValidateRanges(ranges) {
+  if (ranges.length > 10) return 'Máximo 10 categorías por distancia.';
+  for (const r of ranges) {
+    if (!Number.isInteger(r.minAge) || !Number.isInteger(r.maxAge) || r.minAge < 0 || r.maxAge > 99) return 'Las edades deben ser enteros entre 0 y 99.';
+    if (r.minAge > r.maxAge) return 'La edad mínima no puede ser mayor que la máxima.';
+  }
+  const s = ranges.slice().sort((a, b) => a.minAge - b.minAge);
+  for (let i = 1; i < s.length; i++) if (s[i].minAge <= s[i - 1].maxAge) return 'Las categorías no se pueden traslapar.';
+  return null;
+}
+function raceCatRangesEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  const key = r => r.slice().sort((x, y) => x.minAge - y.minAge).map(x => x.minAge + '-' + x.maxAge).join(',');
+  return key(a) === key(b);
+}
+// Bloque "Modificar categorías" del formulario de crear carrera (una
+// por cada hueco de distancia). Al abrirlo por primera vez se llena
+// con las bandas fijas como punto de partida.
+function raceCatCreateBlockHtml(i) {
+  return '<div style="margin-top:6px"><button type="button" class="secondary" onclick="toggleRaceCatCreate(' + i + ')">Modificar categorías</button> <span class="muted">Categorías actuales: ' + FIXED_CATEGORY_RANGES_TEXT + '</span><div id="rcCat-' + i + '" class="hidden" style="margin-top:6px"><div id="rcCatRows-' + i + '"></div><button type="button" class="secondary" onclick="addRaceCatRow(\'rcCatRows-' + i + '\')">+ Agregar rango</button><p class="muted">Si no tocas nada, quedan las categorías de siempre. Puedes poner más o menos rangos (máximo 10, sin traslaparse).</p></div></div>';
+}
+function toggleRaceCatCreate(i) {
+  const box = document.getElementById('rcCat-' + i);
+  if (!box) return;
+  const opening = box.classList.contains('hidden');
+  box.classList.toggle('hidden');
+  if (opening) {
+    const rows = document.getElementById('rcCatRows-' + i);
+    if (rows && !rows.children.length) DEFAULT_RACE_CATEGORIES.forEach(r => addRaceCatRow('rcCatRows-' + i, r[0], r[1]));
+  }
+}
+function toggleRaceCatEdit(raceId, idx) {
+  const box = document.getElementById('reCat-' + raceId + '-' + idx);
+  if (box) box.classList.toggle('hidden');
+}
 function raceCard(r) {
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
@@ -1129,7 +1211,7 @@ async function loadRace(raceId) {
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
-  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p>${my.resultsPublished && my.finishTimeMs != null ? `<p><button class="secondary" onclick="showCertificate(${Number(my.id)}, 'certBox')">Ver mi certificado</button> <span class="muted">Lugar ${Number(my.position)}° · ${esc(my.finishTime || '')}</span></p><div id="certBox"></div>` : ''}</div>`;
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p>${my.resultsPublished && my.finishTimeMs != null ? `<p><button class="secondary" onclick="showCertificate(${Number(my.id)}, 'certBox')">Ver mi certificado</button> <span class="muted">Lugar ${Number(my.position)}°${my.positionScope === 'category' && my.category ? ' en ' + esc(my.category) : ''} · ${esc(my.finishTime || '')}</span></p><div id="certBox"></div>` : ''}</div>`;
   else if (my && my.status === 'pending') {
     if (my.waiverAccepted) {
       myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt || '').slice(0, 10))} por ${esc(my.waiverName || '')}.</p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
@@ -1189,6 +1271,7 @@ async function loadRace(raceId) {
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}
     ${deadline}${cupo}
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
+    <p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>
     <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
     ${deleteRaceHtml}
   </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
@@ -1432,7 +1515,7 @@ function drawCertificate(canvas, c) {
   x.fillStyle = '#14532d'; x.font = 'bold 34px Georgia, serif'; x.fillText(c.raceName, W / 2, 415);
   x.fillStyle = '#333'; x.font = '26px Arial, sans-serif';
   x.fillText('Distancia: ' + c.distanceLabel + (c.category ? '  ·  Categoría: ' + c.category : ''), W / 2, 480);
-  x.fillText('Tiempo: ' + c.finishTime + '  ·  Lugar: ' + c.position + '° en ' + c.distanceLabel, W / 2, 530);
+  x.fillText('Tiempo: ' + c.finishTime + '  ·  Lugar: ' + c.position + '° en ' + c.distanceLabel + ((c.positionScope === 'category' && c.category) ? ' · ' + c.category : ''), W / 2, 530);
   x.fillStyle = '#666'; x.font = '22px Arial, sans-serif';
   x.fillText((c.raceLocation ? c.raceLocation + ', ' : '') + fmtFechaCorta(c.raceDate || ''), W / 2, 600);
   x.fillStyle = '#999'; x.font = '18px Arial, sans-serif'; x.fillText('onlyclick.com.mx', W / 2, H - 60);
@@ -1446,7 +1529,7 @@ async function showCertificate(registrationId, boxId) {
   catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo cargar el certificado.') + '</p>'; return; }
   box.innerHTML = `<div class="card" style="text-align:center;border:1px solid #d4af37">
     <p><strong>Tu certificado</strong> · ${esc(c.raceName)} · ${esc(fmtFechaCorta(c.raceDate || ''))}</p>
-    <p>${esc(c.fullName)} · ${esc(c.distanceLabel)} · Lugar <strong>${Number(c.position)}°</strong> · Tiempo <strong>${esc(c.finishTime)}</strong></p>
+    <p>${esc(c.fullName)} · ${esc(c.distanceLabel)} · Lugar <strong>${Number(c.position)}°</strong>${c.positionScope === 'category' && c.category ? ' en ' + esc(c.category) : ''} · Tiempo <strong>${esc(c.finishTime)}</strong></p>
     <canvas id="certCanvas-${Number(registrationId)}" width="1200" height="850" style="width:100%;max-width:600px;border-radius:8px"></canvas>
     <p><button type="button" class="primary" onclick="downloadCertificate(${Number(registrationId)}, ${c.bib != null ? Number(c.bib) : 0})">Descargar certificado (PNG)</button></p>
   </div>`;
@@ -1518,6 +1601,8 @@ async function loadOrganizer(onlyRender) {
         <input id="rcD3E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 3 ($ MXN)"><input id="rcD3U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 3">
         <input id="rcD4E" type="number" min="1" max="5000" placeholder="Pronto pago dist. 4 ($ MXN)"><input id="rcD4U" type="date" title="Hasta cuándo vale el pronto pago de la distancia 4">
       </div>
+      <p class="muted">Categorías por distancia (opcional: toca "Modificar categorías" en la distancia que quieras cambiar; si no tocas nada, quedan las de siempre).</p>
+      ${[1, 2, 3, 4].map(i => raceCatCreateBlockHtml(i)).join('')}
       <input id="rcSizes" placeholder="Tallas de playera, separadas por coma" value="CH, M, G, XG">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
         <input id="rcMax" type="number" min="1" max="100000" placeholder="Cupo máximo (opcional)">
@@ -1589,6 +1674,8 @@ async function loadOrganizer(onlyRender) {
         <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
+        <label class="muted">Categorías por distancia (opcional: toca "Modificar categorías" para cambiar los rangos de edad de esa distancia; si no tocas nada, quedan como están)</label>
+        ${(r.distances || []).map((d, idx) => `<div style="margin-bottom:8px"><button type="button" class="secondary" onclick="toggleRaceCatEdit(${Number(r.id)}, ${idx})">Modificar categorías</button> <span class="muted">${esc(d.label)} · actuales: ${esc(raceDistCategoriesText(d))}</span><div id="reCat-${Number(r.id)}-${idx}" class="hidden" style="margin-top:6px"><div id="reCatRows-${Number(r.id)}-${idx}">${raceCatRowsHtml(d)}</div><button type="button" class="secondary" onclick="addRaceCatRow('reCatRows-${Number(r.id)}-${idx}')">+ Agregar rango</button><p class="muted">Puedes poner más o menos rangos (máximo 10, sin traslaparse). Si quitas todos los rangos, vuelven las categorías de siempre. Las inscripciones ya hechas conservan su categoría.</p></div></div>`).join('')}
         <div class="sec-actions">
           <button type="button" class="primary" onclick="saveRaceEdit(${Number(r.id)})">Guardar cambios</button>
           <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Cancelar</button>
@@ -1629,12 +1716,30 @@ function toggleRaceEdit(raceId) {
 async function saveRaceEdit(raceId) {
   const st = $('#reStatusMsg-' + raceId);
   const race = (orgRaces || []).find(x => Number(x.id) === Number(raceId));
-  const distances = (race && race.distances ? race.distances : []).map((d, idx) => {
+  const distances = [];
+  for (let idx = 0; idx < (race && race.distances ? race.distances.length : 0); idx++) {
+    const d = race.distances[idx];
     const ep = $('#reEarlyP-' + raceId + '-' + idx);
     const eu = $('#reEarlyU-' + raceId + '-' + idx);
     const v = ep ? Number(ep.value) : NaN;
-    return { label: d.label, earlyPriceMxn: (ep && ep.value !== '' && Number.isFinite(v)) ? v : null, earlyUntil: (eu && eu.value) ? eu.value : null };
-  });
+    const out = { label: d.label, earlyPriceMxn: (ep && ep.value !== '' && Number.isFinite(v)) ? v : null, earlyUntil: (eu && eu.value) ? eu.value : null };
+    // Categorías personalizadas (2026-12-09): solo se mandan si el
+    // organizador abrió el editor de esa distancia y cambió algo
+    // respecto a las categorías actuales; si no, no se tocan. Quitar
+    // todos los rangos las borra y vuelve a las bandas fijas.
+    const catWrap = document.getElementById('reCat-' + raceId + '-' + idx);
+    if (catWrap && !catWrap.classList.contains('hidden')) {
+      const cr = raceCatRowsFrom(document.getElementById('reCatRows-' + raceId + '-' + idx));
+      if (cr.error) { if (st) st.textContent = 'Categorías de ' + d.label + ': ' + cr.error; return; }
+      const baseCats = (d.categories && d.categories.length) ? d.categories.map(c => ({ minAge: Number(c.minAge), maxAge: Number(c.maxAge) })) : DEFAULT_RACE_CATEGORIES.map(r => ({ minAge: r[0], maxAge: r[1] }));
+      if (!raceCatRangesEqual(cr.ranges, baseCats)) {
+        const verr = raceCatValidateRanges(cr.ranges);
+        if (verr) { if (st) st.textContent = 'Categorías de ' + d.label + ': ' + verr; return; }
+        out.categories = cr.ranges;
+      }
+    }
+    distances.push(out);
+  }
   const body = {
     raceId,
     description: ($('#reDesc-' + raceId).value || '').trim(),
@@ -1685,6 +1790,20 @@ async function submitRaceCreate(e) {
         if (!hasEarlyPrice || !earlyUntil) { if (st) st.textContent = 'El pronto pago de la distancia ' + i + ' necesita precio Y fecha límite (o ninguno de los dos).'; return; }
         d.earlyPriceMxn = earlyPrice;
         d.earlyUntil = earlyUntil;
+      }
+      // Categorías personalizadas (2026-12-09): solo se mandan si el
+      // organizador abrió el editor de esa distancia y cambió algo
+      // respecto a las bandas fijas; si no, la distancia usa las fijas.
+      const catWrap = document.getElementById('rcCat-' + i);
+      if (catWrap && !catWrap.classList.contains('hidden')) {
+        const cr = raceCatRowsFrom(document.getElementById('rcCatRows-' + i));
+        if (cr.error) { if (st) st.textContent = 'Categorías de la distancia ' + i + ': ' + cr.error; return; }
+        const baseCats = DEFAULT_RACE_CATEGORIES.map(r => ({ minAge: r[0], maxAge: r[1] }));
+        if (!raceCatRangesEqual(cr.ranges, baseCats)) {
+          const verr = raceCatValidateRanges(cr.ranges);
+          if (verr) { if (st) st.textContent = 'Categorías de la distancia ' + i + ': ' + verr; return; }
+          d.categories = cr.ranges;
+        }
       }
       distances.push(d);
     }
