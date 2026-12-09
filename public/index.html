@@ -191,6 +191,21 @@
   .event-body strong { font-size: 17px; }
   .event-meta { font-size: 14px; color: #f5f5f2; }
   .event-cta { color: #d4af37; font-weight: 700; font-size: 14px; margin-top: 4px; }
+  /* ---------- Calendario mensual de carreras (2026-12-09, Orlan):
+       cuadrícula del mes abajo de la lista; flechas para cambiar de mes;
+       los días con carrera llevan un círculo dorado. ---------- */
+  .month-cal { background: #17171c; border: 1px solid #26262c; border-radius: 14px; padding: 14px; margin-top: 16px; }
+  .month-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .month-cal-head strong { font-size: 17px; text-transform: capitalize; }
+  .month-cal-nav { flex: none; width: 38px; height: 38px; border-radius: 50%; background: #d4af37; color: #141414; font-size: 20px; font-weight: 800; border: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  .month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .month-dow { text-align: center; font-size: 12px; color: #a7a7ad; font-weight: 700; padding: 4px 0; }
+  .month-day { min-height: 40px; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #d8d8dc; }
+  .month-day.today { color: #d4af37; font-weight: 800; }
+  .month-day.has-race { background: none; border: none; cursor: pointer; padding: 0; }
+  .race-circle { width: 34px; height: 34px; border-radius: 50%; background: #d4af37; color: #141414; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+  .month-day-empty { min-height: 40px; }
+  @media (max-width: 480px) { .month-day { min-height: 34px; font-size: 13px; } .race-circle { width: 30px; height: 30px; } }
   /* ---------- Navegación inferior fija (móvil) ---------- */
   #bottomNav { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(11,11,14,.97); border-top: 2px solid #d4af37; display: flex; z-index: 40; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
   #bottomNav button { flex: 1; background: none; border: none; color: #d8d8dc; font-size: 14px; font-weight: 600; padding: 10px 4px; margin: 0; border-radius: 8px; }
@@ -463,6 +478,7 @@
     <h2>Calendario de carreras</h2>
     <p class="muted">Carreras con inscripciones abiertas en OnlyClick. Pica una carrera para ver fecha, lugar, distancias, precios y cupo, e inscribirte.</p>
     <div id="calendarList"></div>
+    <div id="calendarMonth"></div>
     <div class="card" style="text-align:center">
       <h3>¿Organizas una carrera?</h3>
       <p>Publica tu carrera con inscripciones en OnlyClick: cobra en línea y recibe el precio íntegro. Crea tu cuenta como organizador y OnlyClick la aprueba.</p>
@@ -687,6 +703,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261208d"></script>
+<script src="/app.js?v=20261208e"></script>
 </body>
 </html>

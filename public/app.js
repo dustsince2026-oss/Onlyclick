@@ -2824,6 +2824,76 @@ async function loadCalendar() {
   if (past.length) html += '<h3>Carreras pasadas</h3><div class="events-grid">' + past.map(r => raceCard(r)).join('') + '</div>';
   box.innerHTML = html;
   bindRaceCards();
+  // Cuadrícula mensual (2026-12-09): usa la misma lista ya cargada.
+  calendarRaces = races;
+  renderMonthCalendar();
+}
+
+// Calendario mensual (2026-12-09, Orlan): abajo de la lista de carreras,
+// una cuadrícula del mes con flechas para cambiar de mes; los días con
+// carrera llevan un círculo dorado. Al picar un día con una carrera se
+// abre; si hay varias, se listan debajo de la cuadrícula.
+let calendarRaces = [];
+let calendarMonth = null; // { y, m } con m 0-11; null = mes actual
+const CAL_MONTH_NAMES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function renderMonthCalendar() {
+  const box = $('#calendarMonth');
+  if (!box) return;
+  if (!calendarMonth) { const n = new Date(); calendarMonth = { y: n.getFullYear(), m: n.getMonth() }; }
+  const { y, m } = calendarMonth;
+  const byDay = {};
+  calendarRaces.forEach(r => {
+    const d = String(r.eventDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    (byDay[d] = byDay[d] || []).push(r);
+  });
+  // Día de semana con UTC (evita que la zona horaria corra el día) y
+  // semana Lun-Dom como en el resto de la página.
+  const firstDow = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7;
+  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const now = new Date();
+  const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  let cells = '';
+  ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].forEach(d => { cells += '<span class="month-dow">' + d + '</span>'; });
+  for (let i = 0; i < firstDow; i++) cells += '<span class="month-day-empty"></span>';
+  for (let day = 1; day <= daysInMonth; day++) {
+    const key = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+    const dayRaces = byDay[key] || [];
+    const todayCls = key === todayStr ? ' today' : '';
+    if (dayRaces.length) {
+      const label = dayRaces.length === 1 ? dayRaces[0].name : dayRaces.length + ' carreras el ' + day + ' de ' + CAL_MONTH_NAMES[m];
+      cells += '<button type="button" class="month-day has-race' + todayCls + '" onclick="openMonthDay(\'' + key + '\')" aria-label="' + esc(label) + '"><span class="race-circle">' + day + '</span></button>';
+    } else {
+      cells += '<span class="month-day' + todayCls + '">' + day + '</span>';
+    }
+  }
+  box.innerHTML = '<div class="month-cal"><div class="month-cal-head">'
+    + '<button type="button" class="month-cal-nav" onclick="changeCalendarMonth(-1)" aria-label="Mes anterior">‹</button>'
+    + '<strong>' + CAL_MONTH_NAMES[m] + ' de ' + y + '</strong>'
+    + '<button type="button" class="month-cal-nav" onclick="changeCalendarMonth(1)" aria-label="Mes siguiente">›</button>'
+    + '</div><div class="month-grid">' + cells + '</div>'
+    + '<p class="muted" style="margin:8px 0 0">Los días con círculo dorado tienen carrera. Pica el día para verla.</p>'
+    + '<div id="monthDayRaces"></div></div>';
+}
+function changeCalendarMonth(delta) {
+  if (!calendarMonth) { const n = new Date(); calendarMonth = { y: n.getFullYear(), m: n.getMonth() }; }
+  let mm = calendarMonth.m + delta;
+  let yy = calendarMonth.y;
+  while (mm < 0) { mm += 12; yy--; }
+  while (mm > 11) { mm -= 12; yy++; }
+  calendarMonth = { y: yy, m: mm };
+  renderMonthCalendar();
+}
+function openMonthDay(dateStr) {
+  const dayRaces = (calendarRaces || []).filter(r => String(r.eventDate || '').slice(0, 10) === dateStr);
+  if (dayRaces.length === 1) { showView('race'); loadRace(Number(dayRaces[0].id)); return; }
+  if (dayRaces.length > 1) {
+    const box = $('#monthDayRaces');
+    if (!box) return;
+    box.innerHTML = '<h3>Carreras el ' + esc(fmtFechaCorta(dateStr)) + '</h3><div class="events-grid">' + dayRaces.map(r => raceCard(r)).join('') + '</div>';
+    bindRaceCards();
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 }
 
 // Álbum grande: cuántas tarjetas se dibujan de un jalón al abrir el
