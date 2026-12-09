@@ -2798,6 +2798,21 @@ async function loadEvents() {
   bindEventCards();
 }
 
+// Pestañas del calendario de carreras (2026-12-09, Orlan, como NextGoal):
+// "Próximas carreras", "Calendario" (cuadrícula del mes) y "Carreras
+// finalizadas". Por defecto activa "Próximas carreras"; se recuerda la
+// última pestaña al recargar la lista (p. ej. tras eliminar una carrera).
+let calendarTab = 'list';
+function setCalendarTab(tab) {
+  calendarTab = tab;
+  document.querySelectorAll('.cal-tab').forEach(b => b.classList.toggle('active', b.dataset.calTab === tab));
+  const list = $('#calendarList'), month = $('#calendarMonth'), past = $('#calendarPast');
+  if (list) list.classList.toggle('hidden', tab !== 'list');
+  if (month) month.classList.toggle('hidden', tab !== 'month');
+  if (past) past.classList.toggle('hidden', tab !== 'past');
+  if (tab === 'month') renderMonthCalendar();
+}
+
 // Calendario de carreras (2026-12-08): las inscripciones viven APARTE
 // de las fotos. La pestaña "Calendario" abre esta vista con las carreras
 // próximas (fecha, lugar, distancias, precios, cupo/lugares restantes);
@@ -2805,6 +2820,7 @@ async function loadEvents() {
 // inscripción (loadRace). El inicio sigue siendo solo fotos.
 async function loadCalendar() {
   const box = $('#calendarList');
+  const pastBox = $('#calendarPast');
   if (!box) return;
   box.innerHTML = '<p class="muted">Cargando carreras…</p>';
   let races = [];
@@ -2821,12 +2837,18 @@ async function loadCalendar() {
   let html = '';
   if (upcoming.length) html += '<h3>Próximas carreras</h3><div class="events-grid">' + upcoming.map(r => raceCard(r)).join('') + '</div>';
   else html += '<p class="muted">No hay carreras próximas con inscripciones por el momento.</p>';
-  if (past.length) html += '<h3>Carreras pasadas</h3><div class="events-grid">' + past.map(r => raceCard(r)).join('') + '</div>';
   box.innerHTML = html;
+  if (pastBox) {
+    let pastHtml = '';
+    if (past.length) pastHtml += '<h3>Carreras finalizadas</h3><div class="events-grid">' + past.map(r => raceCard(r)).join('') + '</div>';
+    else pastHtml += '<p class="muted">Aún no hay carreras finalizadas.</p>';
+    pastBox.innerHTML = pastHtml;
+  }
   bindRaceCards();
   // Cuadrícula mensual (2026-12-09): usa la misma lista ya cargada.
   calendarRaces = races;
   renderMonthCalendar();
+  setCalendarTab(calendarTab || 'list');
 }
 
 // Calendario mensual (2026-12-09, Orlan): abajo de la lista de carreras,
