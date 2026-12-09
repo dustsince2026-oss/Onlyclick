@@ -1047,6 +1047,19 @@ async function pollPayment(photoId) {
 // organizador recibe el precio íntegro y cobra cuando lo pida.
 // =================================================================
 let currentRace = null;
+// Deslinde digital (2026-12-08): carta responsiva genérica para carreras.
+// El corredor la acepta ANTES de pagar (casilla + nombre completo de
+// quien firma); la fecha/hora se guarda en la inscripción. El organizador
+// ve en su tabla quién firmó y quién falta.
+const WAIVER_HTML = '<p><strong>Carta responsiva / Deslinde de responsabilidad</strong></p>'
+  + '<p>Al inscribirme en esta carrera declaro que:</p>'
+  + '<p>1. Participo por mi propia voluntad y me encuentro en buen estado de salud para realizar actividad física de este tipo.</p>'
+  + '<p>2. Conozco los riesgos propios de la carrera (caídas, golpes, clima, terreno irregular) y los asumo por mi cuenta.</p>'
+  + '<p>3. Libero de responsabilidad al organizador de la carrera y a OnlyClick por cualquier lesión, accidente o daño que pueda sufrir durante el evento, salvo que sea por culpa directa del organizador.</p>'
+  + '<p>4. Acepto seguir las reglas e indicaciones del organizador y del personal del evento en todo momento.</p>'
+  + '<p>5. Autorizo que se me brinde atención médica de emergencia si la necesito.</p>'
+  + '<p>6. Acepto que la inscripción no es reembolsable, salvo que el organizador diga lo contrario.</p>'
+  + '<p>Al marcar la casilla y firmar con mi nombre completo, acepto todo lo anterior.</p>';
 // Espejo en cliente del gross-up del servidor (grossUpRegTotal):
 // total = precio / (1 - 0.0406), redondeado a centavos.
 function regGrossUp(priceMxn) {
@@ -1087,8 +1100,16 @@ async function loadRace(raceId) {
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
-  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p></div>`;
-  else if (my && my.status === 'pending') myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}</div>`;
+  else if (my && my.status === 'pending') {
+    if (my.waiverAccepted) {
+      myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt || '').slice(0, 10))} por ${esc(my.waiverName || '')}.</p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
+    } else {
+      // Inscripción creada antes del deslinde digital: para pagar hay
+      // que firmar el deslinde primero (2026-12-08).
+      myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p>Esta inscripción se creó antes del deslinde digital: para pagar tienes que firmar el deslinde primero.</p><div style="max-height:180px;overflow-y:auto;border:1px solid #4d4d57;border-radius:8px;padding:10px;font-size:14px;line-height:1.55">${WAIVER_HTML}</div><label class="sec-check" style="margin-top:10px"><input id="regWaiverCheckPending" type="checkbox"> <span>Acepto el deslinde de responsabilidad de esta carrera.</span></label><input id="regWaiverNamePending" placeholder="Nombre completo de quien firma el deslinde" value="${esc(me && me.name || '')}"><p><button class="primary" onclick="signMyWaiver(${Number(r.id)}, ${Number(my.id)})">Firmar deslinde</button></p><p class="muted" id="regWaiverStatus"></p></div>`;
+    }
+  }
   let formHtml = '';
   if (!r.open) {
     formHtml = r.status === 'paused'
@@ -1111,6 +1132,12 @@ async function loadRace(raceId) {
       <input id="regWhatsapp" placeholder="WhatsApp (10 dígitos)" required>
       <input id="regEmName" placeholder="Contacto de emergencia — nombre" required>
       <input id="regEmPhone" placeholder="Contacto de emergencia — teléfono" required>
+      <div class="card" style="background:#101014">
+        <p><strong>Deslinde de responsabilidad</strong></p>
+        <div style="max-height:180px;overflow-y:auto;border:1px solid #4d4d57;border-radius:8px;padding:10px;font-size:14px;line-height:1.55">${WAIVER_HTML}</div>
+        <label class="sec-check" style="margin-top:10px"><input id="regWaiverCheck" type="checkbox"> <span>Acepto el deslinde de responsabilidad de esta carrera y declaro que la información que di es verdadera.</span></label>
+        <input id="regWaiverName" placeholder="Nombre completo de quien firma el deslinde" value="${esc(me.name || '')}" required>
+      </div>
       <p id="regBreakdown" class="muted"></p>
       <button class="primary" type="submit">Pagar inscripción</button>
       <p class="muted" id="regStatus"></p>
@@ -1140,6 +1167,20 @@ async function submitRegistration(e) {
   const st = $('#regStatus');
   const btn = e.target.querySelector('button[type="submit"]');
   if (btn) btn.disabled = true;
+  // Deslinde (2026-12-08): sin aceptar la carta responsiva y sin el
+  // nombre de quien firma, no se genera el link de pago.
+  const waiverAccepted = !!($('#regWaiverCheck') && $('#regWaiverCheck').checked);
+  const waiverName = ($('#regWaiverName') ? $('#regWaiverName').value.trim() : '');
+  if (!waiverAccepted) {
+    if (st) st.textContent = 'Para inscribirte tienes que aceptar el deslinde de responsabilidad.';
+    if (btn) btn.disabled = false;
+    return;
+  }
+  if (!waiverName) {
+    if (st) st.textContent = 'Escribe el nombre completo de quien firma el deslinde.';
+    if (btn) btn.disabled = false;
+    return;
+  }
   if (st) st.textContent = 'Generando tu link de pago…';
   const body = {
     raceId: currentRace.id,
@@ -1151,6 +1192,8 @@ async function submitRegistration(e) {
     whatsapp: $('#regWhatsapp').value.trim(),
     emergencyName: $('#regEmName').value.trim(),
     emergencyPhone: $('#regEmPhone').value.trim(),
+    waiverAccepted,
+    waiverName,
   };
   try {
     const r = await api('/api/registration-checkout-create', { method: 'POST', body: JSON.stringify(body) });
@@ -1160,6 +1203,20 @@ async function submitRegistration(e) {
     if (st) st.textContent = err.message || 'No se pudo generar el link de pago.';
     if (btn) btn.disabled = false;
   }
+}
+// Firma del deslinde en una inscripción PENDIENTE creada antes del
+// deslinde digital (2026-12-08): sin firmar, no se puede pagar.
+async function signMyWaiver(raceId, registrationId) {
+  const st = $('#regWaiverStatus');
+  const checked = !!($('#regWaiverCheckPending') && $('#regWaiverCheckPending').checked);
+  const name = ($('#regWaiverNamePending') ? $('#regWaiverNamePending').value.trim() : '');
+  if (!checked) { if (st) st.textContent = 'Marca la casilla para aceptar el deslinde.'; return; }
+  if (!name) { if (st) st.textContent = 'Escribe el nombre completo de quien firma el deslinde.'; return; }
+  if (st) st.textContent = 'Firmando el deslinde…';
+  try {
+    await api('/api/registration-waiver', { method: 'POST', body: JSON.stringify({ registrationId, waiverName: name }) });
+    loadRace(raceId);
+  } catch (err) { if (st) st.textContent = err.message || 'No se pudo firmar el deslinde.'; }
 }
 // Reintento automático de confirmación de pago de inscripción (2026-11-29):
 // Clip tarda minutos en reportar el pago; si se pregunta demasiado pronto
@@ -1426,10 +1483,10 @@ async function loadRaceRegs(raceId) {
   try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
   catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
   const t = data.totals;
-  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
+  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
   box.innerHTML = `
     <p class="muted">Inscritos: ${Number(t.total || 0)} · Confirmados: ${Number(t.confirmed || 0)} · Pendientes: ${Number(t.pending || 0)} · Cobrado bruto ${fmtMxn(t.grossCollected)} · Clip ${fmtMxn(t.clipFees)} · Neto ${fmtMxn(t.net)} · Pendiente por cobrar ${fmtMxn(t.pendingPayout)} · Ya pagado ${fmtMxn(t.paidOut)}</p>
-    <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="11" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
+    <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Deslinde</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="12" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
     <p class="muted">*La edad se calcula a la fecha de la carrera; la categoría sale de la fecha de nacimiento y el género.</p>
     <button type="button" onclick="downloadRaceCsv(${Number(raceId)})">Exportar CSV</button>
     ${t.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(raceId)}, this)">Solicitar pago (${fmtMxn(t.pendingPayout)})</button>` : ''}`;
@@ -1439,10 +1496,10 @@ async function downloadRaceCsv(raceId) {
   try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
   catch (e) { alert(e.message); return; }
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Fecha inscripción'];
+  const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Deslinde firmado,Fecha del deslinde,Quien firmo el deslinde,Fecha inscripción'];
   for (const r of (data.registrations || [])) {
     const age = r.birthDate && data.race && data.race.eventDate ? (new Date(data.race.eventDate).getFullYear() - new Date(r.birthDate).getFullYear()) : '';
-    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, String(r.createdAt || '').slice(0, 10)].map(q).join(','));
+    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, r.waiverAccepted ? 'Sí' : 'Falta', r.waiverAcceptedAt || '', r.waiverName || '', String(r.createdAt || '').slice(0, 10)].map(q).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -2592,19 +2649,12 @@ async function loadHome() {
     $('#homeEvents').innerHTML = evs.length ? sections.join('') : '<p class="muted">Aún no hay eventos publicados.</p>';
     bindEventCards();
     buildPhotoStrip(evs);
-    // Carreras con inscripciones abiertas (2026-11-29): sección debajo
-    // de los álbumes. Si falla, no rompe el inicio.
-    try {
-      const rr = await api('/api/races');
-      const openRaces = (rr.races || []).filter(r => r.open);
-      const hr = $('#homeRaces');
-      if (hr) hr.innerHTML = openRaces.length ? '<h3>Inscripciones abiertas</h3><div class="events-grid">' + openRaces.map(r => raceCard(r)).join('') + '</div>' : '';
-      bindRaceCards();
-    } catch (_) { const hr = $('#homeRaces'); if (hr) hr.innerHTML = ''; }
+    // El inicio es SOLO fotos (2026-12-08): las carreras con
+    // inscripciones abiertas viven en la pestaña "Calendario de
+    // carreras" (loadCalendar), ya no mezcladas aquí.
   } catch (e) {
     homeEvents = []; latestEventId = null; latestEventName = '';
     $('#homeEvents').innerHTML = '<p class="muted">No se pudieron cargar los eventos.</p>';
-    const hr = $('#homeRaces'); if (hr) hr.innerHTML = '';
   }
 }
 
@@ -2667,6 +2717,34 @@ async function loadEvents() {
   const r = await api('/api/events');
   $('#eventList').innerHTML = r.events.length ? r.events.map(e => eventCard(e)).join('') : '<p>No hay eventos todavía.</p>';
   bindEventCards();
+}
+
+// Calendario de carreras (2026-12-08): las inscripciones viven APARTE
+// de las fotos. La pestaña "Calendario" abre esta vista con las carreras
+// próximas (fecha, lugar, distancias, precios, cupo/lugares restantes);
+// al picar una carrera se abre su página con toda la info y la
+// inscripción (loadRace). El inicio sigue siendo solo fotos.
+async function loadCalendar() {
+  const box = $('#calendarList');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando carreras…</p>';
+  let races = [];
+  try {
+    const r = await api('/api/races');
+    races = r.races || [];
+  } catch (e) {
+    box.innerHTML = '<p class="error">No se pudieron cargar las carreras. Intenta de nuevo.</p>';
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const upcoming = races.filter(x => String(x.eventDate || '') >= today).sort((a, b) => String(a.eventDate || '').localeCompare(String(b.eventDate || '')));
+  const past = races.filter(x => String(x.eventDate || '') < today).sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
+  let html = '';
+  if (upcoming.length) html += '<h3>Próximas carreras</h3><div class="events-grid">' + upcoming.map(r => raceCard(r)).join('') + '</div>';
+  else html += '<p class="muted">No hay carreras próximas con inscripciones por el momento.</p>';
+  if (past.length) html += '<h3>Carreras pasadas</h3><div class="events-grid">' + past.map(r => raceCard(r)).join('') + '</div>';
+  box.innerHTML = html;
+  bindRaceCards();
 }
 
 // Álbum grande: cuántas tarjetas se dibujan de un jalón al abrir el
@@ -3989,13 +4067,13 @@ async function loadPhotographer() {
 function showView(v) {
   // Un estado viejo del historial (versión anterior) puede traer una vista
   // que ya no existe ('search', 'photographer'): caer al inicio.
-  if (!['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].includes(v)) v = 'home';
+  if (!['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].includes(v)) v = 'home';
   // Notificaciones es para cualquier usuario con sesión (atletas
   // incluidos); sin sesión, caer al inicio.
   if (v === 'notifications' && !me) v = 'home';
   // Recompensas también necesita sesión.
   if (v === 'rewards' && !me) v = 'home';
-  ['home', 'events', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].forEach(x => {
+  ['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].forEach(x => {
     const el = $('#view-' + x);
     if (el) el.classList.toggle('hidden', x !== v);
   });
@@ -4007,6 +4085,7 @@ function showView(v) {
   if (v === 'home' && window.scrollTo) window.scrollTo(0, 0);
   if (v === 'home') loadHome();
   if (v === 'events') loadEvents();
+  if (v === 'calendar') loadCalendar();
   if (v === 'myphotos') loadMyPhotos();
   if (v === 'cart') renderCartView();
   if (v === 'notifications') loadNotifications();

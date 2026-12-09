@@ -272,6 +272,7 @@
     <nav id="topNav">
       <button data-view="home">Inicio</button>
       <button data-view="events">Eventos</button>
+      <button data-view="calendar">Calendario</button>
       <button data-view="myphotos">Mis fotos</button>
       <button data-view="notifications" style="display:none"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> Notificaciones <span id="notifCountTop" class="cart-badge hidden">0</span></button>
       <button data-view="account">Cuenta</button>
@@ -317,7 +318,6 @@
     <div id="sharedBox"></div>
 
     <div id="homeEvents" class="events-grid"></div>
-    <div id="homeRaces" style="margin-top:16px"></div>
     <!-- PAQUETE: mostrar cuando Orlan defina el precio — p. ej. "Todas tus fotos $Y MXN" junto al precio por foto de cada evento. No mostrar precio inventado. -->
 
     <div class="card" style="text-align:center">
@@ -336,6 +336,7 @@
         <button class="primary" type="submit" style="width:100%">Enviar por WhatsApp</button>
       </form>
       <p id="orgSent" class="muted" style="display:none">Se abrió WhatsApp con tu mensaje listo, solo dale Enviar.</p>
+      <p style="margin:12px 0 0"><button class="secondary" type="button" onclick="showView('calendar')" style="width:100%">Ver calendario de carreras con inscripciones →</button></p>
     </div>
     <script>
     // El formulario de organizadores empieza cerrado: se abre al picar
@@ -452,6 +453,21 @@
     <h2>Eventos</h2>
     <div id="eventList" class="events-grid"></div>
     <div id="eventDetail"></div>
+  </section>
+
+  <!-- CALENDARIO DE CARRERAS (2026-12-08): el sistema de inscripciones
+       vive APARTE de las fotos. La pestaña "Calendario" abre esta vista
+       con las carreras próximas; al picar una se abre su página con
+       toda la info y la inscripción. El inicio sigue siendo fotos. -->
+  <section id="view-calendar" class="hidden">
+    <h2>Calendario de carreras</h2>
+    <p class="muted">Carreras con inscripciones abiertas en OnlyClick. Pica una carrera para ver fecha, lugar, distancias, precios y cupo, e inscribirte.</p>
+    <div id="calendarList"></div>
+    <div class="card" style="text-align:center">
+      <h3>¿Organizas una carrera?</h3>
+      <p>Publica tu carrera con inscripciones en OnlyClick: cobra en línea y recibe el precio íntegro. Crea tu cuenta como organizador y OnlyClick la aprueba.</p>
+      <button class="primary" type="button" onclick="showView('account')">Crear cuenta de organizador</button>
+    </div>
   </section>
 
   <!-- INSCRIPCIÓN A CARRERA (2026-11-29) -->
@@ -589,6 +605,7 @@
 <nav id="bottomNav">
   <button data-view="home">Inicio</button>
   <button data-view="events">Eventos</button>
+  <button data-view="calendar">Calendario</button>
   <button data-view="myphotos">Mis fotos</button>
   <button data-view="notifications" style="display:none" aria-label="Notificaciones"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> <span id="notifCountBottom" class="cart-badge hidden">0</span></button>
   <button data-view="account">Cuenta</button>
@@ -670,6 +687,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261207b"></script>
+<script src="/app.js?v=20261208a"></script>
 </body>
 </html>
