@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261209e', html.includes('/app.js?v=20261209e'));
+  check('frontend: index.html usa /app.js?v=20261209f', html.includes('/app.js?v=20261209f'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -1245,6 +1245,128 @@ const REG_BODY = (over) => Object.assign({
   check('cuota: el panel muestra la caja de la cuota pendiente con el link y Verificar pago', appJs.includes('onsiteFeeBoxHtml') && appJs.includes('Cuota de venta en sitio pendiente') && appJs.includes('Verificar pago'));
   check('cuota: el modo Venta en sitio muestra la caja de la cuota mientras no esté pagada', appJs.includes('data.onsiteFeePayment') && appJs.includes('onsiteFeeBoxHtml(data.onsiteFeePayment'));
   check('cuota: Gestión del dueño lista las cuotas con Marcar pagado', appJs.includes('Cuotas de venta en sitio') && appJs.includes('data-onsite-fee-markpaid'));
+
+  // --- 29. Categorías personalizadas por distancia (2026-12-09, Orlan) ---
+  // Las bandas fijas quedan como base por defecto; el organizador puede
+  // cambiar los rangos por distancia con "Modificar categorías" (más o
+  // menos rangos). Si no toca nada, todo sigue igual.
+  section = '29-categorias-personalizadas';
+  const throws400 = (fn) => { try { fn(); return false; } catch (e) { return e && e.status === 400; } };
+  // Funciones puras.
+  check('categorías: categoryForDistance y normalizeCategories exportadas', typeof H.categoryForDistance === 'function' && typeof H.normalizeCategories === 'function');
+  check('categorías: mujer de 22 años en 18-25 → Femenil 18-25', H.categoryForDistance('2005-01-01', 'F', '2027-09-01', [{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }]) === 'Femenil 18-25');
+  check('categorías: hombre de 30 años en 26-35 → Varonil 26-35', H.categoryForDistance('1997-01-01', 'M', '2027-09-01', [{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }]) === 'Varonil 26-35');
+  check('categorías: edad fuera de todos los rangos → banda fija de respaldo', H.categoryForDistance('1982-01-01', 'M', '2027-09-01', [{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }]) === 'Varonil Veteranos');
+  check('categorías: sin categorías → bandas fijas de hoy', H.categoryForDistance('2003-06-01', 'M', '2027-09-01') === 'Varonil Libre' && H.categoryForDistance('2003-06-01', 'M', '2027-09-01', []) === 'Varonil Libre');
+  check('categorías: sin fecha de nacimiento → General', H.categoryForDistance('', 'M', '2027-09-01', [{ minAge: 18, maxAge: 25 }]) === 'General');
+  check('categorías: normalizeCategories ordena los rangos', JSON.stringify(H.normalizeCategories([{ minAge: 26, maxAge: 35 }, { minAge: 18, maxAge: 25 }])) === JSON.stringify([{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }]));
+  check('categorías: normalizeCategories acepta lista vacía y undefined', JSON.stringify(H.normalizeCategories([])) === '[]' && H.normalizeCategories(undefined) === null);
+  check('categorías: traslape → 400', throws400(() => H.normalizeCategories([{ minAge: 18, maxAge: 25 }, { minAge: 25, maxAge: 35 }])));
+  check('categorías: min > max → 400', throws400(() => H.normalizeCategories([{ minAge: 30, maxAge: 20 }])));
+  check('categorías: edad fuera de 0-99 → 400', throws400(() => H.normalizeCategories([{ minAge: 18, maxAge: 100 }])) && throws400(() => H.normalizeCategories([{ minAge: -1, maxAge: 10 }])));
+  check('categorías: más de 10 → 400', throws400(() => H.normalizeCategories(Array.from({ length: 11 }, (_, i) => ({ minAge: i * 9, maxAge: i * 9 + 8 })))));
+  check('categorías: no es arreglo → 400', throws400(() => H.normalizeCategories('18-25')));
+  // Rangos inválidos al crear carrera → 400.
+  const catBad1 = await callErr('race-create', { name: 'Carrera Mala 1', eventDate: '2027-09-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350, categories: [{ minAge: 18, maxAge: 25 }, { minAge: 25, maxAge: 35 }] }] }, orgId);
+  check('categorías: crear con rangos traslapados → 400', !catBad1.ok && catBad1.status === 400, catBad1.result);
+  const catBad2 = await callErr('race-create', { name: 'Carrera Mala 2', eventDate: '2027-09-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350, categories: [{ minAge: 30, maxAge: 20 }] }] }, orgId);
+  check('categorías: crear con min > max → 400', !catBad2.ok && catBad2.status === 400, catBad2.result);
+  const catBad3 = await callErr('race-create', { name: 'Carrera Mala 3', eventDate: '2027-09-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350, categories: [{ minAge: 18, maxAge: 100 }] }] }, orgId);
+  check('categorías: crear con edad fuera de rango → 400', !catBad3.ok && catBad3.status === 400, catBad3.result);
+  // Crear carrera con categorías en 5K y sin ellas en 10K (con venta en
+  // sitio para probar el flujo en sitio más abajo).
+  const catRace = await callErr('race-create', { name: 'Carrera Categorías', eventDate: '2027-09-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350, categories: [{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }] }, { label: '10K', priceMxn: 400 }], onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
+  const catRaceId = catRace.ok ? catRace.result.data.race.id : null;
+  check('categorías: crear carrera con categorías por distancia → 201', catRace.ok && catRace.result.status === 201, catRace.result);
+  const catGet = await callErr('race-get', {}, null, { raceId: catRaceId });
+  check('categorías: race-get muestra las categorías de la 5K y null en la 10K', catGet.ok && JSON.stringify(catGet.result.data.race.distances.find(d => d.label === '5K').categories) === JSON.stringify([{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }]) && catGet.result.data.race.distances.find(d => d.label === '10K').categories === null, catGet.result && catGet.result.data);
+  check('categorías: crear con categorías no cambia los precios base', catGet.ok && catGet.result.data.race.distances.find(d => d.label === '5K').priceMxn === 350 && catGet.result.data.race.distances.find(d => d.label === '10K').priceMxn === 400);
+  await payFee(catRaceId);
+  // Inscripción en línea: 5K personalizada y 10K con bandas fijas.
+  const catOnline = await callErr('registration-checkout-create', Object.assign({ raceId: catRaceId }, REG_BODY({ distanceLabel: '5K', birthDate: '2003-06-01' })), 2);
+  check('categorías: en línea, 24 años en 5K → Varonil 18-25', catOnline.ok && (() => { const r = readDb().registrations.find(x => Number(x.raceId) === Number(catRaceId) && Number(x.userId) === 2); return r && r.category === 'Varonil 18-25'; })(), catOnline);
+  const catOnline10 = await callErr('registration-checkout-create', Object.assign({ raceId: catRaceId }, REG_BODY({ distanceLabel: '10K', birthDate: '2003-06-01', gender: 'F', fullName: 'Atleta Dos' })), 3);
+  check('categorías: en línea, 24 años en 10K sin personalizar → Femenil Libre', catOnline10.ok && (() => { const r = readDb().registrations.find(x => Number(x.raceId) === Number(catRaceId) && Number(x.userId) === 3); return r && r.category === 'Femenil Libre'; })(), catOnline10);
+  const catOnlineOld = await callErr('registration-checkout-create', Object.assign({ raceId: catRaceId }, REG_BODY({ distanceLabel: '5K', birthDate: '1982-01-01', fullName: 'Atleta Cuatro' })), 4);
+  check('categorías: en línea, 45 años fuera de los rangos → Varonil Veteranos', catOnlineOld.ok && (() => { const r = readDb().registrations.find(x => Number(x.raceId) === Number(catRaceId) && Number(x.userId) === 4); return r && r.category === 'Varonil Veteranos'; })(), catOnlineOld);
+  // Inscripción manual.
+  const ctBody = (o) => ({ raceId: catRaceId, fullName: 'Corredor Manual', birthDate: '1990-05-01', gender: 'M', distanceLabel: '5K', shirtSize: 'M', emergencyName: 'Emergencia Manual', emergencyPhone: '5550000000', waiverName: 'Corredor Manual', ...o });
+  const catManual = await callErr('registration-manual', ctBody({ fullName: 'Corredor Manual 27', birthDate: '2000-01-01' }), orgId);
+  check('categorías: manual, 27 años en 5K → Varonil 26-35', catManual.ok && catManual.result.data.registration.category === 'Varonil 26-35', catManual);
+  // Venta en sitio: efectivo y tarjeta.
+  const catCash = await callErr('onsite-sale', osBody({ raceId: catRaceId, fullName: 'Corredor Sitio 20', birthDate: '2007-01-01', email: 'sitio20@test.mx' }), orgId);
+  check('categorías: en sitio efectivo, 20 años en 5K → Varonil 18-25', catCash.ok && catCash.result.data.registration.category === 'Varonil 18-25' && catCash.result.data.registration.status === 'completed', catCash.result && catCash.result.data);
+  const catCard = await callErr('onsite-sale', osBody({ raceId: catRaceId, fullName: 'Corredor Sitio 30', birthDate: '1997-01-01', email: 'sitio30@test.mx', paymentMethod: 'card' }), orgId);
+  const catCardId = catCard.ok ? catCard.result.data.registrationId : null;
+  check('categorías: en sitio tarjeta, 30 años en 5K → Varonil 26-35 (pendiente)', catCard.ok && (() => { const r = readDb().registrations.find(x => x.id === catCardId); return r && r.category === 'Varonil 26-35' && r.status === 'pending'; })(), catCard);
+  if (catCardId) {
+    const dbCard = readDb(); const rowCard = dbCard.registrations.find(x => x.id === catCardId); rowCard.clipPaymentRequestId = 'clip-catcard-29'; seedDb(dbCard);
+    const whCard = await callErr('clip-webhook', { id: 'clip-catcard-29' }, null);
+    check('categorías: en sitio tarjeta se confirma y conserva su categoría', whCard.ok && (() => { const r = readDb().registrations.find(x => x.id === catCardId); return r && r.status === 'completed' && r.category === 'Varonil 26-35' && r.bib != null; })(), whCard.result);
+  }
+  // Editar categorías sin cambiar precios base; la inscripción ya hecha
+  // conserva la categoría que se le calculó al inscribirse.
+  const catEdit = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 29 }, { minAge: 30, maxAge: 39 }] }] }, orgId);
+  check('categorías: editar categorías sin tocar precios → 200', catEdit.ok && catEdit.result.status === 200, catEdit.result);
+  const catGet2 = await callErr('race-get', {}, null, { raceId: catRaceId });
+  check('categorías: después de editar, la 5K trae los rangos nuevos y el precio sigue $350', catGet2.ok && JSON.stringify(catGet2.result.data.race.distances.find(d => d.label === '5K').categories) === JSON.stringify([{ minAge: 18, maxAge: 29 }, { minAge: 30, maxAge: 39 }]) && catGet2.result.data.race.distances.find(d => d.label === '5K').priceMxn === 350);
+  check('categorías: la inscripción ya hecha conserva su categoría al editar', (() => { const r = readDb().registrations.find(x => Number(x.raceId) === Number(catRaceId) && Number(x.userId) === 2); return r && r.category === 'Varonil 18-25'; })());
+  const catEditBad = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 25 }, { minAge: 20, maxAge: 30 }] }] }, orgId);
+  check('categorías: editar con rangos traslapados → 400', !catEditBad.ok && catEditBad.status === 400, catEditBad.result);
+  // Quitar las personalizadas (lista vacía) vuelve a las bandas fijas;
+  // luego se vuelven a poner para el resto de la sección.
+  const catClear = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [] }] }, orgId);
+  const catGet3 = await callErr('race-get', {}, null, { raceId: catRaceId });
+  check('categorías: mandar la lista vacía quita las personalizadas (null)', catClear.ok && catGet3.ok && catGet3.result.data.race.distances.find(d => d.label === '5K').categories === null);
+  const catSetBack = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 25 }, { minAge: 26, maxAge: 35 }] }] }, orgId);
+  check('categorías: se pueden volver a poner después de quitarlas', catSetBack.ok);
+  // Permisos: otro organizador y atleta → 403; sin sesión → 401.
+  const catOther = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 25 }] }] }, orgId2);
+  check('categorías: otro organizador no puede editarlas → 403', !catOther.ok && catOther.status === 403, catOther.result);
+  const catAth = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 25 }] }] }, 2);
+  check('categorías: un atleta no puede editarlas → 403', !catAth.ok && catAth.status === 403, catAth.result);
+  const catAnon = await callErr('race-update', { raceId: catRaceId, distances: [{ label: '5K', categories: [{ minAge: 18, maxAge: 25 }] }] }, null);
+  check('categorías: sin sesión no se pueden editar → 401', !catAnon.ok && catAnon.status === 401, catAnon.result);
+  // Resultados por categoría: en 5K el lugar es por distancia Y categoría;
+  // en 10K (sin personalizar) sigue siendo por distancia.
+  const catResA = await callErr('registration-manual', ctBody({ fullName: 'Resultado A 24', birthDate: '2003-06-01' }), orgId);
+  const catResB = await callErr('registration-manual', ctBody({ fullName: 'Resultado B 23', birthDate: '2004-01-01' }), orgId);
+  const catResC = await callErr('registration-manual', ctBody({ fullName: 'Resultado C 35', birthDate: '1992-01-01' }), orgId);
+  const catResD = await callErr('registration-manual', ctBody({ fullName: 'Resultado D 37', birthDate: '1990-01-01', distanceLabel: '10K' }), orgId);
+  const catIdA = catResA.ok ? catResA.result.data.registration.id : null;
+  const catIdB = catResB.ok ? catResB.result.data.registration.id : null;
+  const catIdC = catResC.ok ? catResC.result.data.registration.id : null;
+  const catIdD = catResD.ok ? catResD.result.data.registration.id : null;
+  check('categorías: los 4 corredores de resultados se crearon con su categoría', catResA.ok && catResA.result.data.registration.category === 'Varonil 18-25' && catResB.ok && catResB.result.data.registration.category === 'Varonil 18-25' && catResC.ok && catResC.result.data.registration.category === 'Varonil 26-35' && catResD.ok && catResD.result.data.registration.category === 'Varonil Máster');
+  await callErr('race-result-set', { raceId: catRaceId, registrationId: catIdA, finishTime: '00:25:00' }, orgId);
+  await callErr('race-result-set', { raceId: catRaceId, registrationId: catIdB, finishTime: '00:27:00' }, orgId);
+  await callErr('race-result-set', { raceId: catRaceId, registrationId: catIdC, finishTime: '00:26:00' }, orgId);
+  await callErr('race-result-set', { raceId: catRaceId, registrationId: catIdD, finishTime: '00:50:00' }, orgId);
+  const catPub = await callErr('race-results-publish', { raceId: catRaceId, publish: true }, orgId);
+  check('categorías: publicar resultados de la carrera de categorías', catPub.ok, catPub.result);
+  const catResults = await callErr('race-results', {}, null, { raceId: catRaceId });
+  const cr = catResults.ok ? catResults.result.data.results : [];
+  const catRowA = cr.find(x => Number(x.registrationId) === Number(catIdA));
+  const catRowB = cr.find(x => Number(x.registrationId) === Number(catIdB));
+  const catRowC = cr.find(x => Number(x.registrationId) === Number(catIdC));
+  const catRowD = cr.find(x => Number(x.registrationId) === Number(catIdD));
+  check('categorías: en 5K el lugar es por categoría (A 1° y B 2° en 18-25)', catRowA && catRowA.position === 1 && catRowA.positionScope === 'category' && catRowB && catRowB.position === 2 && catRowB.positionScope === 'category', cr);
+  check('categorías: C es 1° en 26-35 aunque fue más rápido que B', catRowC && catRowC.position === 1 && catRowC.positionScope === 'category' && catRowC.category === 'Varonil 26-35', cr);
+  check('categorías: en 10K sin personalizar el lugar sigue siendo por distancia', catRowD && catRowD.position === 1 && catRowD.positionScope === 'distance', cr);
+  // Certificado: muestra la categoría y el lugar dentro de ella.
+  const catCertA = await callErr('registration-certificate', {}, orgId, { registrationId: catIdA });
+  check('certificado: A trae posición 1, scope category y su categoría', catCertA.ok && catCertA.result.data.position === 1 && catCertA.result.data.positionScope === 'category' && catCertA.result.data.category === 'Varonil 18-25', catCertA.result && catCertA.result.data);
+  const catCertD = await callErr('registration-certificate', {}, orgId, { registrationId: catIdD });
+  check('certificado: D trae posición 1, scope distance y su categoría', catCertD.ok && catCertD.result.data.position === 1 && catCertD.result.data.positionScope === 'distance' && catCertD.result.data.category === 'Varonil Máster', catCertD.result && catCertD.result.data);
+  // Frontend: botón "Modificar categorías" por distancia, editor de
+  // rangos, bandas actuales como punto de partida y texto en la página
+  // de la carrera; certificado con lugar por categoría.
+  check('categorías: el frontend tiene el control "Modificar categorías"', appJs.includes('Modificar categorías') && appJs.includes('toggleRaceCatCreate') && appJs.includes('toggleRaceCatEdit'));
+  check('categorías: el frontend prellena las bandas actuales como punto de partida', appJs.includes('DEFAULT_RACE_CATEGORIES') && appJs.includes('Infantil (0-14)') && appJs.includes('60 y más (60-99)'));
+  check('categorías: el frontend tiene el editor de rangos (agregar/quitar)', appJs.includes('addRaceCatRow') && appJs.includes('raceCatRowsHtml') && appJs.includes('+ Agregar rango') && appJs.includes('rcCatRows-') && appJs.includes('reCatRows-'));
+  check('categorías: la página de la carrera muestra las categorías por distancia', appJs.includes('raceDistCategoriesText') && appJs.includes('categorías: '));
+  check('categorías: el certificado y la tarjeta muestran el lugar dentro de la categoría', appJs.includes("positionScope === 'category'") && appJs.includes('Lugar: '));
+  check('categorías: el frontend valida rangos (máximo 10, sin traslaparse)', appJs.includes('raceCatValidateRanges') && appJs.includes('Máximo 10 categorías por distancia'));
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
