@@ -1059,6 +1059,7 @@ const WAIVER_HTML = '<p><strong>Carta responsiva / Deslinde de responsabilidad</
   + '<p>4. Acepto seguir las reglas e indicaciones del organizador y del personal del evento en todo momento.</p>'
   + '<p>5. Autorizo que se me brinde atención médica de emergencia si la necesito.</p>'
   + '<p>6. Acepto que la inscripción no es reembolsable, salvo que el organizador diga lo contrario.</p>'
+  + '<p>7. Autorizo al organizador, a OnlyClick y a los fotógrafos del evento a tomarme fotografías y videos durante la carrera, a publicarlos en baja calidad con marca de agua para que pueda encontrarlos con mi número de dorsal o mi selfie, y a venderme las fotos en alta calidad para mi uso personal. Entiendo que las fotos son propiedad del fotógrafo que las tomó y que al comprarlas adquiero una licencia de uso personal, no los derechos de la foto. Las fotos no se venderán a terceros para publicidad. Puedo pedir que se retire una foto mía escribiendo al organizador o a OnlyClick.</p>'
   + '<p>Al marcar la casilla y firmar con mi nombre completo, acepto todo lo anterior.</p>';
 // Espejo en cliente del gross-up del servidor (grossUpRegTotal):
 // total = precio / (1 - 0.0406), redondeado a centavos.
