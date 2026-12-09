@@ -32,6 +32,19 @@
 //     dueño lo edita en su panel (POST /api/set-organizer-whatsapp).
 //     El botón "Compartir por WhatsApp" del comprobante abre DIRECTO
 //     el chat wa.me/52 + número; sin número guardado, selector genérico.
+// 12. Calendario de carreras (2026-12-08, Orlan): las inscripciones
+//     viven APARTE de las fotos. Pestaña "Calendario" en la navegación
+//     (arriba y abajo) que abre la vista con las carreras próximas
+//     (fecha, lugar, distancias, precios, cupo); el inicio sigue
+//     siendo solo fotos; la tarjeta de organizadores enlaza al calendario.
+// 13. Deslinde digital (2026-12-08, Orlan): el corredor acepta la carta
+//     responsiva ANTES de pagar (casilla + nombre completo de quien
+//     firma); la aceptación con fecha/hora se guarda en la inscripción
+//     (registrations.waiver_accepted / waiver_name / waiver_accepted_at)
+//     y el organizador ve quién firmó y quién falta. Sin deslinde no
+//     se crea la inscripción; un pendiente creado antes del deslinde
+//     puede firmarlo después (POST /api/registration-waiver) mientras
+//     siga pendiente; una confirmada ya no se puede firmar.
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
 // No toca la red ni usa credenciales reales. Al final borra data/db.json.
@@ -121,6 +134,7 @@ const REG_BODY = (over) => Object.assign({
   fullName: 'Atleta Uno', birthDate: '1990-05-01', gender: 'M',
   distanceLabel: '10K', shirtSize: 'M', whatsapp: '6461234567',
   emergencyName: 'Mamá', emergencyPhone: '6467654321',
+  waiverAccepted: true, waiverName: 'Atleta Uno',
 }, over || {});
 
 (async () => {
@@ -333,15 +347,15 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261207b', html.includes('/app.js?v=20261207b'));
+  check('frontend: index.html usa /app.js?v=20261208a', html.includes('/app.js?v=20261208a'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
   check('frontend: existe el panel organizador (view-organizer)', html.includes('id="view-organizer"'));
-  check('frontend: el inicio tiene sección de carreras', html.includes('id="homeRaces"'));
+  check('frontend: el inicio ya NO mezcla carreras (viven en el calendario)', !html.includes('id="homeRaces"') && !appJs.includes("$('#homeRaces')"));
   check('frontend: app.js carga la página de carrera', appJs.includes('function loadRace') && appJs.includes('/api/race-get'));
   check('frontend: el formulario muestra el desglose (inscripción + Clip = total)', appJs.includes('Inscripción $') && appJs.includes('comisión Clip $') && appJs.includes('regGrossUp'));
-  check('frontend: el inicio lista inscripciones abiertas', appJs.includes('Inscripciones abiertas') && appJs.includes('/api/races'));
+  check('frontend: el calendario lista inscripciones abiertas', appJs.includes('Próximas carreras') && appJs.includes('function loadCalendar') && appJs.includes('/api/races'));
   check('frontend: el panel organizador crea carreras y pide el pago', appJs.includes('function loadOrganizer') && appJs.includes('/api/race-create') && appJs.includes('Solicitar pago'));
   check('frontend: el panel organizador exporta CSV', appJs.includes('Exportar CSV') && appJs.includes('downloadRaceCsv'));
   check('frontend: el dueño ve organizadores y sus pagos en Gestión', appJs.includes('organizersHtml') && appJs.includes('/api/list-organizers') && appJs.includes('/api/organizer-payout-requests'));
@@ -468,6 +482,65 @@ const REG_BODY = (over) => Object.assign({
   check('frontend: compartir usa el selector genérico cuando no hay número', appJs.includes("'https://wa.me/?text=' + encodeURIComponent(text)"));
   // Limpieza: borrar el archivo de comprobante que escribió el fileStore.
   try { const row = (readDb().organizerPayouts || []).find(x => x.id === payoutId); if (row && row.receiptPath) fs.unlinkSync(row.receiptPath); } catch (_) {}
+
+  // ================= 14. Calendario + deslinde =================
+  section = '14-calendario-deslinde';
+  console.log('\n[14] Calendario de carreras y deslinde digital');
+  const race14 = await callErr('race-create', { name: 'Carrera Deslinde', eventDate: '2027-02-06', location: 'Tecate', distances: [{ label: '5K', priceMxn: 500 }] }, orgId);
+  check('calendario: carrera de prueba creada para el deslinde', race14.ok && race14.result.data.race.id, race14.result && race14.result.data);
+  const raceId14 = race14.ok ? race14.result.data.race.id : null;
+  const noWaiver = await callErr('registration-checkout-create', Object.assign({ raceId: raceId14 }, REG_BODY({ distanceLabel: '5K', waiverAccepted: false })), 2);
+  check('deslinde: sin casilla de aceptación → 400 con "deslinde"', !noWaiver.ok && noWaiver.status === 400 && /deslinde/i.test(noWaiver.message || ''), noWaiver);
+  const noWaiverName = await callErr('registration-checkout-create', Object.assign({ raceId: raceId14 }, REG_BODY({ distanceLabel: '5K', waiverName: '' })), 2);
+  check('deslinde: sin nombre de quien firma → 400 con "deslinde"', !noWaiverName.ok && noWaiverName.status === 400 && /deslinde/i.test(noWaiverName.message || ''), noWaiverName);
+  check('deslinde: los intentos sin deslinde NO dejan fila', readDb().registrations.filter(x => x.raceId === raceId14).length === 0);
+  clipCalls = [];
+  const co14 = await callErr('registration-checkout-create', Object.assign({ raceId: raceId14 }, REG_BODY({ distanceLabel: '5K', waiverName: 'Atleta Uno Firma' })), 2);
+  check('deslinde: con deslinde firmado → 201', co14.ok && co14.result.status === 201, co14.result && co14.result.data);
+  const regId14 = co14.ok ? co14.result.data.registrationId : null;
+  check('deslinde: la fila guarda aceptación + nombre + fecha/hora', (() => { const r = readDb().registrations.find(x => x.id === regId14); return r && r.waiverAccepted === true && r.waiverName === 'Atleta Uno Firma' && typeof r.waiverAcceptedAt === 'string' && r.waiverAcceptedAt.length > 0; })());
+  const my14 = await callErr('race-get', {}, 2, { raceId: raceId14 });
+  check('deslinde: race-get trae mi deslinde firmado', my14.ok && my14.result.data.myRegistration && my14.result.data.myRegistration.waiverAccepted === true && my14.result.data.myRegistration.waiverName === 'Atleta Uno Firma' && !!my14.result.data.myRegistration.waiverAcceptedAt, my14.result && my14.result.data.myRegistration);
+  const regs14 = await callErr('race-registrations', {}, orgId, { raceId: raceId14 });
+  check('deslinde: el organizador ve quién firmó el deslinde', regs14.ok && (regs14.result.data.registrations || []).some(x => x.id === regId14 && x.waiverAccepted === true && x.waiverName === 'Atleta Uno Firma'), regs14.result && regs14.result.data.registrations);
+  // Reuso: quitarle el deslinde a la fila pendiente y reenviar; el
+  // reenvío debe firmarlo para que ninguna inscripción quede sin firmar.
+  const db14 = readDb(); const row14 = db14.registrations.find(x => x.id === regId14); row14.waiverAccepted = false; row14.waiverName = ''; row14.waiverAcceptedAt = null; seedDb(db14);
+  const reuse14 = await callErr('registration-checkout-create', Object.assign({ raceId: raceId14 }, REG_BODY({ distanceLabel: '5K', waiverName: 'Atleta Uno Firma' })), 2);
+  check('deslinde: reuso de pendiente sin deslinde lo firma al reenviar', reuse14.ok && reuse14.result.data.reused === true && readDb().registrations.find(x => x.id === regId14).waiverAccepted === true, reuse14.result && reuse14.result.data);
+  // Endpoint registration-waiver: pendiente viejo sin deslinde.
+  const coOld = await callErr('registration-checkout-create', Object.assign({ raceId: raceId14 }, REG_BODY({ fullName: 'Atleta Dos', birthDate: '2012-03-01', gender: 'F', distanceLabel: '5K' })), 3);
+  check('deslinde: segunda inscripción (pendiente) creada con deslinde', coOld.ok && coOld.result.status === 201, coOld.result && coOld.result.data);
+  const regIdOld = coOld.ok ? coOld.result.data.registrationId : null;
+  const dbOld = readDb(); const rowOld = dbOld.registrations.find(x => x.id === regIdOld); rowOld.waiverAccepted = false; rowOld.waiverName = ''; rowOld.waiverAcceptedAt = null; seedDb(dbOld);
+  const waAnon = await callErr('registration-waiver', { registrationId: regIdOld, waiverName: 'Atleta Dos Firma' }, null);
+  check('deslinde: firmar sin sesión → 401', !waAnon.ok && waAnon.status === 401, waAnon);
+  const waOther = await callErr('registration-waiver', { registrationId: regIdOld, waiverName: 'Atleta Dos Firma' }, 2);
+  check('deslinde: otro atleta no puede firmar mi deslinde (403)', !waOther.ok && waOther.status === 403, waOther);
+  const waNoName = await callErr('registration-waiver', { registrationId: regIdOld, waiverName: '' }, 3);
+  check('deslinde: firmar sin nombre → 400', !waNoName.ok && waNoName.status === 400, waNoName);
+  const waOk = await callErr('registration-waiver', { registrationId: regIdOld, waiverName: 'Atleta Dos Firma' }, 3);
+  check('deslinde: el dueño de la inscripción firma → 200 con fecha/hora', waOk.ok && waOk.result.data.waiverAccepted === true && !!waOk.result.data.waiverAcceptedAt, waOk.result && waOk.result.data);
+  check('deslinde: la firma quedó guardada en la fila', (() => { const r = readDb().registrations.find(x => x.id === regIdOld); return r && r.waiverAccepted === true && r.waiverName === 'Atleta Dos Firma' && !!r.waiverAcceptedAt; })());
+  const waAgain = await callErr('registration-waiver', { registrationId: regIdOld, waiverName: 'Atleta Dos Firma' }, 3);
+  check('deslinde: firmar dos veces → 400', !waAgain.ok && waAgain.status === 400, waAgain);
+  const waMissing = await callErr('registration-waiver', { registrationId: 99999, waiverName: 'X' }, 3);
+  check('deslinde: inscripción inexistente → 404', !waMissing.ok && waMissing.status === 404, waMissing);
+  const waDone = await callErr('registration-waiver', { registrationId: regId1, waiverName: 'Atleta Uno' }, 2);
+  check('deslinde: inscripción confirmada ya no se puede firmar (400)', !waDone.ok && waDone.status === 400, waDone);
+  // Frontend: calendario y deslinde.
+  check('calendario: pestaña en navegación superior e inferior', (html.match(/data-view="calendar"/g) || []).length >= 2);
+  check('calendario: existe la vista (view-calendar) con título', html.includes('id="view-calendar"') && html.includes('Calendario de carreras'));
+  check('calendario: la tarjeta de organizadores enlaza al calendario', html.includes("showView('calendar')") && html.includes('Ver calendario de carreras'));
+  check('calendario: showView reconoce calendar y carga el calendario', appJs.includes("'calendar'") && appJs.includes("if (v === 'calendar') loadCalendar();"));
+  check('calendario: el calendario separa próximas de pasadas', appJs.includes('Próximas carreras') && appJs.includes('Carreras pasadas'));
+  check('calendario: el inicio ya no mezcla carreras', !html.includes('id="homeRaces"') && !appJs.includes('homeRaces'));
+  check('deslinde: el formulario tiene casilla + nombre + texto de la carta', appJs.includes('regWaiverCheck') && appJs.includes('regWaiverName') && appJs.includes('Carta responsiva'));
+  check('deslinde: sin aceptar no se genera el link de pago', appJs.includes('Para inscribirte tienes que aceptar el deslinde'));
+  check('deslinde: el checkout manda la aceptación y el nombre', appJs.includes('waiverAccepted') && appJs.includes('waiverName') && appJs.includes('/api/registration-checkout-create'));
+  check('deslinde: pendiente sin firmar puede firmar antes de pagar', appJs.includes('signMyWaiver') && appJs.includes('/api/registration-waiver'));
+  check('deslinde: el organizador ve columna Deslinde (+ CSV)', appJs.includes('<th>Deslinde</th>') && appJs.includes('Deslinde firmado'));
+  check('deslinde: la inscripción confirmada muestra la firma', appJs.includes('Deslinde firmado el'));
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
