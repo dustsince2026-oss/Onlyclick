@@ -1129,7 +1129,7 @@ async function loadRace(raceId) {
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
-  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p></div>`;
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p>${my.resultsPublished && my.finishTimeMs != null ? `<p><button class="secondary" onclick="showCertificate(${Number(my.id)}, 'certBox')">Ver mi certificado</button> <span class="muted">Lugar ${Number(my.position)}° · ${esc(my.finishTime || '')}</span></p><div id="certBox"></div>` : ''}</div>`;
   else if (my && my.status === 'pending') {
     if (my.waiverAccepted) {
       myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt || '').slice(0, 10))} por ${esc(my.waiverName || '')}.</p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
@@ -1191,9 +1191,10 @@ async function loadRace(raceId) {
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
     <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
     ${deleteRaceHtml}
-  </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}`;
+  </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
   regCoupon = null;
   updateRegTotal();
+  loadRaceResults(raceId);
 }
 function updateRegTotal() {
   const sel = $('#regDistance'), out = $('#regBreakdown');
@@ -1364,8 +1365,9 @@ async function loadMyRegistrations() {
   box.innerHTML = regs.map(r => `<div class="sec-subcard">
     <p><strong>${esc(r.raceName || '')}</strong> · ${esc(fmtFechaCorta(r.raceDate || ''))} · ${esc(r.raceLocation || '')}</p>
     <p class="muted">${esc(r.distanceLabel)} · Categoría ${esc(r.category)} · Talla ${esc(r.shirtSize)}${r.bib != null ? ' · Dorsal ' + Number(r.bib) : ''} · ${r.status === 'completed' ? '<span class="ok">Confirmada</span>' : 'Pendiente de pago'}</p>
-    ${r.status === 'completed' ? `<button type="button" class="secondary" onclick="showMyTicket(${Number(r.id)}, 'myTicketBox')">Ver mi boleto QR</button>` : `<button type="button" class="primary" onclick="showView('race'); loadRace(${Number(r.raceId)})">Pagar inscripción</button>`}
+    ${r.status === 'completed' ? `<button type="button" class="secondary" onclick="showMyTicket(${Number(r.id)}, 'myTicketBox')">Ver mi boleto QR</button>${r.resultsPublished && r.finishTimeMs != null ? ` <button type="button" class="secondary" onclick="showCertificate(${Number(r.id)}, 'myCertBox')">Ver mi certificado</button>` : ''}` : `<button type="button" class="primary" onclick="showView('race'); loadRace(${Number(r.raceId)})">Pagar inscripción</button>`}
   </div>`).join('');
+  box.innerHTML += '<div id="myCertBox"></div>';
 }
 // Boleto QR grande: el QR lo genera el servidor; aquí solo se muestra.
 // boxId es el contenedor donde se pinta (Mi cuenta o la página de la
@@ -1383,6 +1385,85 @@ async function showMyTicket(registrationId, boxId) {
     <div style="max-width:260px;margin:0 auto">${t.qrSvg}</div>
     <p class="muted">Código: <strong>${esc(t.code)}</strong> · Muéstralo en la entrega de kits (o di tu código o tu dorsal).</p>
   </div>`;
+}
+
+// ---- Resultados y certificados (2026-12-09) ----
+function fmtFinishTime(ms) {
+  const total = Math.floor(Number(ms || 0) / 1000);
+  if (!Number.isFinite(total) || total <= 0) return '';
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const p2 = n => String(n).padStart(2, '0');
+  return p2(h) + ':' + p2(m) + ':' + p2(s);
+}
+// Tabla pública de resultados de la carrera (solo cuando el organizador
+// los publica). Agrupada por distancia, ordenada por tiempo.
+function resultsTableHtml(results) {
+  const groups = {};
+  const order = [];
+  for (const r of (results || [])) {
+    if (!groups[r.distanceLabel]) { groups[r.distanceLabel] = []; order.push(r.distanceLabel); }
+    groups[r.distanceLabel].push(r);
+  }
+  return order.map(label => `<h4>${esc(label)}</h4><div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Lugar</th><th>Nombre</th><th>Dorsal</th><th>Categoría</th><th>Tiempo</th></tr></thead><tbody>${groups[label].map(r => `<tr><td><strong>${Number(r.position)}</strong></td><td>${esc(r.fullName)}</td><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.category || '')}</td><td><strong>${esc(r.finishTime)}</strong></td></tr>`).join('')}</tbody></table></div>`).join('');
+}
+async function loadRaceResults(raceId) {
+  const box = $('#raceResultsBox');
+  if (!box) return;
+  let data;
+  try { data = await api('/api/race-results?raceId=' + Number(raceId)); }
+  catch (_) { return; }
+  if (!data.published || !(data.results || []).length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="card"><h3>Resultados</h3>${resultsTableHtml(data.results)}</div>`;
+}
+// Certificado: se dibuja en el navegador (canvas → PNG), sin librerías
+// del servidor. El botón de descarga guarda la imagen en el teléfono.
+function drawCertificate(canvas, c) {
+  const x = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  x.fillStyle = '#fffdf5'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#b8860b'; x.lineWidth = 6; x.strokeRect(18, 18, W - 36, H - 36);
+  x.strokeStyle = '#14532d'; x.lineWidth = 2; x.strokeRect(34, 34, W - 68, H - 68);
+  x.fillStyle = '#14532d'; x.textAlign = 'center';
+  x.font = 'bold 44px Arial, sans-serif'; x.fillText('ONLYCLICK', W / 2, 110);
+  x.fillStyle = '#b8860b'; x.font = 'bold 30px Georgia, serif'; x.fillText('CERTIFICADO DE FINALIZACIÓN', W / 2, 175);
+  x.fillStyle = '#333'; x.font = '22px Georgia, serif'; x.fillText('Se otorga a', W / 2, 235);
+  x.fillStyle = '#111'; x.font = 'bold 52px Georgia, serif'; x.fillText(c.fullName, W / 2, 305);
+  x.fillStyle = '#333'; x.font = '24px Georgia, serif'; x.fillText('por completar la carrera', W / 2, 360);
+  x.fillStyle = '#14532d'; x.font = 'bold 34px Georgia, serif'; x.fillText(c.raceName, W / 2, 415);
+  x.fillStyle = '#333'; x.font = '26px Arial, sans-serif';
+  x.fillText('Distancia: ' + c.distanceLabel + (c.category ? '  ·  Categoría: ' + c.category : ''), W / 2, 480);
+  x.fillText('Tiempo: ' + c.finishTime + '  ·  Lugar: ' + c.position + '° en ' + c.distanceLabel, W / 2, 530);
+  x.fillStyle = '#666'; x.font = '22px Arial, sans-serif';
+  x.fillText((c.raceLocation ? c.raceLocation + ', ' : '') + fmtFechaCorta(c.raceDate || ''), W / 2, 600);
+  x.fillStyle = '#999'; x.font = '18px Arial, sans-serif'; x.fillText('onlyclick.com.mx', W / 2, H - 60);
+}
+async function showCertificate(registrationId, boxId) {
+  const box = document.getElementById(boxId || 'certBox');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando tu certificado…</p>';
+  let c;
+  try { c = await api('/api/registration-certificate?registrationId=' + Number(registrationId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo cargar el certificado.') + '</p>'; return; }
+  box.innerHTML = `<div class="card" style="text-align:center;border:1px solid #d4af37">
+    <p><strong>Tu certificado</strong> · ${esc(c.raceName)} · ${esc(fmtFechaCorta(c.raceDate || ''))}</p>
+    <p>${esc(c.fullName)} · ${esc(c.distanceLabel)} · Lugar <strong>${Number(c.position)}°</strong> · Tiempo <strong>${esc(c.finishTime)}</strong></p>
+    <canvas id="certCanvas-${Number(registrationId)}" width="1200" height="850" style="width:100%;max-width:600px;border-radius:8px"></canvas>
+    <p><button type="button" class="primary" onclick="downloadCertificate(${Number(registrationId)}, ${c.bib != null ? Number(c.bib) : 0})">Descargar certificado (PNG)</button></p>
+  </div>`;
+  const canvas = document.getElementById('certCanvas-' + Number(registrationId));
+  if (canvas) drawCertificate(canvas, c);
+}
+function downloadCertificate(registrationId, bib) {
+  const canvas = document.getElementById('certCanvas-' + Number(registrationId));
+  if (!canvas) return;
+  canvas.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'certificado-dorsal-' + Number(bib) + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
 }
 
 // ---- Panel organizador ----
@@ -1679,7 +1760,83 @@ async function loadRaceRegs(raceId) {
       <p class="muted">Códigos de descuento para esta carrera: tú defines el código y el %; el tope de usos y la expiración son opcionales.</p>
       <button type="button" onclick="toggleRaceCoupons(${Number(raceId)})">Ver cupones</button>
       <div id="raceCoupons-${Number(raceId)}" class="hidden" style="margin-top:8px"></div>
+    </div>
+    <div class="sec-subcard" style="margin-top:10px">
+      <h4>Resultados y certificados</h4>
+      <p class="muted">Captura el tiempo final por corredor (HH:MM:SS o MM:SS). Solo tú los ves hasta que los publiques.</p>
+      <div id="raceResultsPanel-${Number(raceId)}"><p class="muted">Cargando resultados…</p></div>
+      <p style="margin-top:8px"><button type="button" onclick="toggleResultsImport(${Number(raceId)})">Importar por CSV</button> <button type="button" class="primary" id="publishResultsBtn-${Number(raceId)}" onclick="togglePublishResults(${Number(raceId)})">Publicar resultados</button></p>
+      <div id="resultsImport-${Number(raceId)}" class="hidden" style="margin-top:8px">
+        <p class="muted">Una línea por corredor: dorsal,tiempo — ej. 12,01:23:45. La primera línea puede ser el encabezado.</p>
+        <textarea id="resultsCsv-${Number(raceId)}" rows="5" placeholder="dorsal,tiempo&#10;12,01:23:45&#10;13,58:20"></textarea>
+        <p><input type="file" id="resultsCsvFile-${Number(raceId)}" accept=".csv,text/csv,text/plain"> <button type="button" onclick="importResultsCsv(${Number(raceId)})">Importar tiempos</button></p>
+        <p class="muted" id="resultsImportStatus-${Number(raceId)}"></p>
+      </div>
+      <p class="muted" id="resultsStatus-${Number(raceId)}"></p>
     </div>`;
+  loadRaceResultsPanel(raceId);
+}
+// ---- Resultados en el panel del organizador (2026-12-09) ----
+const raceResultsPublished = {};
+async function loadRaceResultsPanel(raceId) {
+  const box = $('#raceResultsPanel-' + raceId);
+  if (!box) return;
+  let data;
+  try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
+  const confirmed = (data.registrations || []).filter(r => r.status === 'completed');
+  if (!confirmed.length) { box.innerHTML = '<p class="muted">Todavía no hay corredores confirmados.</p>'; return; }
+  box.innerHTML = `<div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Distancia</th><th>Tiempo final</th><th></th></tr></thead><tbody>${confirmed.map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}</td><td>${esc(r.distanceLabel)}</td><td><input id="resTime-${Number(r.id)}" placeholder="HH:MM:SS" value="${esc(r.finishTimeMs != null ? fmtFinishTime(r.finishTimeMs) : '')}" style="max-width:130px"></td><td><button type="button" onclick="saveRaceResult(${Number(raceId)}, ${Number(r.id)})">Guardar</button></td></tr>`).join('')}</tbody></table></div>`;
+  try {
+    const res = await api('/api/race-results?raceId=' + Number(raceId));
+    raceResultsPublished[raceId] = !!res.published;
+    const btn = $('#publishResultsBtn-' + raceId);
+    if (btn) btn.textContent = res.published ? 'Quitar publicación' : 'Publicar resultados';
+  } catch (_) {}
+}
+async function saveRaceResult(raceId, registrationId) {
+  const st = $('#resultsStatus-' + raceId);
+  const input = $('#resTime-' + registrationId);
+  if (!input) return;
+  if (st) st.textContent = 'Guardando…';
+  try {
+    await api('/api/race-result-set', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), registrationId: Number(registrationId), finishTime: input.value.trim() }) });
+    if (st) st.textContent = 'Tiempo guardado.';
+    loadRaceResultsPanel(raceId);
+  } catch (e) { if (st) st.textContent = e.message || 'No se pudo guardar el tiempo.'; }
+}
+function toggleResultsImport(raceId) {
+  const box = $('#resultsImport-' + raceId);
+  if (box) box.classList.toggle('hidden');
+}
+async function importResultsCsv(raceId) {
+  const st = $('#resultsImportStatus-' + raceId);
+  const ta = $('#resultsCsv-' + raceId);
+  const fileInput = $('#resultsCsvFile-' + raceId);
+  let csv = ta ? ta.value : '';
+  if (!csv.trim() && fileInput && fileInput.files[0]) {
+    csv = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.readAsText(fileInput.files[0]); });
+  }
+  if (!csv.trim()) { if (st) st.textContent = 'Pega los tiempos o elige un archivo CSV.'; return; }
+  if (st) st.textContent = 'Importando…';
+  try {
+    const r = await api('/api/race-results-import', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), csv }) });
+    const errs = (r.errors || []).map(e => 'línea ' + e.line + ' (dorsal ' + e.bib + '): ' + e.reason).join(' · ');
+    if (st) st.textContent = 'Se importaron ' + Number(r.imported || 0) + ' tiempo(s).' + (errs ? ' No entraron: ' + errs : '');
+    loadRaceResultsPanel(raceId);
+  } catch (e) { if (st) st.textContent = e.message || 'No se pudieron importar los tiempos.'; }
+}
+async function togglePublishResults(raceId) {
+  const st = $('#resultsStatus-' + raceId);
+  const next = !raceResultsPublished[raceId];
+  if (st) st.textContent = next ? 'Publicando resultados…' : 'Quitando la publicación…';
+  try {
+    const r = await api('/api/race-results-publish', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), published: next }) });
+    raceResultsPublished[raceId] = !!r.published;
+    const btn = $('#publishResultsBtn-' + raceId);
+    if (btn) btn.textContent = r.published ? 'Quitar publicación' : 'Publicar resultados';
+    if (st) st.textContent = r.published ? 'Resultados publicados: ya se ven en la página de la carrera.' : 'Resultados ocultos: solo tú los ves.';
+  } catch (e) { if (st) st.textContent = e.message || 'No se pudo cambiar la publicación.'; }
 }
 async function downloadRaceCsv(raceId) {
   let data;
