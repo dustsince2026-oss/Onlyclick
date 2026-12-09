@@ -169,7 +169,7 @@ function effectiveDistancePrice(d, nowStr) {
 // Distancia para el público: precio vigente + si hay pronto pago activo.
 function publicDistance(d) {
   const eff = effectiveDistancePrice(d);
-  return { label: d.label, priceMxn: Math.round(Number(d.priceMxn || 0) * 100) / 100, earlyPriceMxn: d.earlyPriceMxn != null ? Math.round(Number(d.earlyPriceMxn) * 100) / 100 : null, earlyUntil: d.earlyUntil || null, effectivePriceMxn: eff.price, earlyActive: eff.earlyActive };
+  return { label: d.label, priceMxn: Math.round(Number(d.priceMxn || 0) * 100) / 100, earlyPriceMxn: d.earlyPriceMxn != null ? Math.round(Number(d.earlyPriceMxn) * 100) / 100 : null, earlyUntil: d.earlyUntil || null, effectivePriceMxn: eff.price, earlyActive: eff.earlyActive, categories: Array.isArray(d.categories) && d.categories.length ? d.categories.map(c => ({ minAge: Number(c.minAge), maxAge: Number(c.maxAge) })) : null };
 }
 // Edad cumplida a la fecha de la carrera (ISO 'YYYY-MM-DD').
 function ageAtDate(birthIso, atIso) {
@@ -189,6 +189,64 @@ function raceCategory(birthIso, gender, raceDateIso) {
   if (age == null || age < 0) return 'General';
   const band = age < 15 ? 'Infantil' : age <= 19 ? 'Juvenil' : age <= 29 ? 'Libre' : age <= 39 ? 'Máster' : age <= 49 ? 'Veteranos' : age <= 59 ? 'Veteranos Plus' : '60 y más';
   return rama ? rama + ' ' + band : band;
+}
+// ---- Categorías personalizadas por distancia (2026-12-09, Orlan) ----
+// Las bandas fijas de arriba QUEDAN como base por defecto. El
+// organizador puede, por distancia, cambiar los rangos de edad a su
+// gusto (más o menos categorías) con el control "Modificar categorías".
+// Cada distancia puede llevar opcionalmente `categories`: lista de
+// rangos {minAge, maxAge}. La etiqueta se genera sola como "min-max"
+// y la rama se antepone igual que en las bandas fijas ("Femenil 18-25").
+// Si una distancia no trae categorías, se usan las bandas fijas. Las
+// categorías viven dentro del JSON de distances (jsonb en Supabase):
+// no hace falta migración. Si la edad no cae en ningún rango definido,
+// se usan las bandas fijas como respaldo. Las inscripciones ya hechas
+// conservan la categoría que se les calculó al inscribirse: editar las
+// categorías NO recalcula inscripciones viejas.
+const MAX_RACE_CATEGORIES = 10;
+const DEFAULT_RACE_CATEGORY_RANGES = [[0, 14], [15, 19], [20, 29], [30, 39], [40, 49], [50, 59], [60, 99]];
+// Valida y normaliza las categorías de UNA distancia. Devuelve null
+// si no viene nada (no se toca), [] si viene lista vacía (quitar las
+// personalizadas y volver a las fijas), o los rangos ordenados.
+// minAge/maxAge enteros 0-99, minAge <= maxAge, sin traslaparse,
+// máximo 10 por distancia; si algo falla → 400.
+function normalizeCategories(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) throw err(400, 'Las categorías de la distancia no son válidas.');
+  if (raw.length > MAX_RACE_CATEGORIES) throw err(400, 'Máximo ' + MAX_RACE_CATEGORIES + ' categorías por distancia.');
+  const ranges = raw.map(c => {
+    const min = Number(c && c.minAge);
+    const max = Number(c && c.maxAge);
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max > 99) throw err(400, 'Las edades de las categorías deben ser enteros entre 0 y 99.');
+    if (min > max) throw err(400, 'La edad mínima no puede ser mayor que la máxima en una categoría.');
+    return { minAge: min, maxAge: max };
+  });
+  ranges.sort((a, b) => a.minAge - b.minAge);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].minAge <= ranges[i - 1].maxAge) throw err(400, 'Las categorías no se pueden traslapar (' + ranges[i - 1].minAge + '-' + ranges[i - 1].maxAge + ' y ' + ranges[i].minAge + '-' + ranges[i].maxAge + ').');
+  }
+  return ranges;
+}
+// Categoría de UN corredor para UNA distancia: si la distancia trae
+// categorías personalizadas y la edad cae en un rango, usa ese rango;
+// si no, las bandas fijas de siempre.
+function categoryForDistance(birthIso, gender, raceDateIso, categories) {
+  const age = ageAtDate(birthIso, raceDateIso);
+  const g = String(gender || '').toUpperCase();
+  const rama = g === 'F' ? 'Femenil' : g === 'M' ? 'Varonil' : '';
+  if (age == null || age < 0) return 'General';
+  if (Array.isArray(categories) && categories.length) {
+    const hit = categories.find(c => age >= Number(c.minAge) && age <= Number(c.maxAge));
+    if (hit) {
+      const label = Number(hit.minAge) + '-' + Number(hit.maxAge);
+      return rama ? rama + ' ' + label : label;
+    }
+  }
+  return raceCategory(birthIso, gender, raceDateIso);
+}
+// ¿Esta distancia trae categorías personalizadas?
+function distanceHasCustomCategories(d) {
+  return !!(d && Array.isArray(d.categories) && d.categories.length);
 }
 // Siguiente dorsal: el mayor de los confirmados + 1, o el inicial.
 function nextBib(race, confirmedRegs) {
@@ -4330,38 +4388,49 @@ function formatFinishTime(ms) {
   return p2(h) + ':' + p2(m) + ':' + p2(s);
 }
 // Posiciones por distancia: cada distancia es su propia tabla, ordenada
-// por tiempo (desempate por id, el primero en inscribirse). Devuelve
-// filas { registrationId, position, fullName, bib, distanceLabel,
-// category, finishTimeMs, finishTime }.
+// por tiempo (desempate por id, el primero en inscribirse). Cuando la
+// distancia trae categorías personalizadas, el lugar es POR DISTANCIA Y
+// CATEGORÍA (ej. 2° en 5K Femenil 18-25); sin ellas, el lugar sigue
+// siendo por distancia como siempre. Devuelve filas { registrationId,
+// position, fullName, bib, distanceLabel, category, finishTimeMs,
+// finishTime, positionScope }.
 function computeResults(race, confirmedRegs) {
   const withTime = (confirmedRegs || []).filter(r => r.status === 'completed' && r.finishTimeMs != null);
   const order = new Map((race.distances || []).map((d, i) => [String(d.label || '').toLowerCase(), i]));
+  const distByLabel = new Map((race.distances || []).map(d => [String(d.label || '').toLowerCase(), d]));
   const groups = new Map();
   for (const r of withTime) {
     const key = String(r.distanceLabel || '');
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(r);
+    const custom = distanceHasCustomCategories(distByLabel.get(key.toLowerCase()));
+    const gkey = custom ? key + '\u0000' + String(r.category || '') : key;
+    if (!groups.has(gkey)) groups.set(gkey, []);
+    groups.get(gkey).push(r);
   }
   const keys = [...groups.keys()].sort((a, b) => {
-    const ia = order.has(a.toLowerCase()) ? order.get(a.toLowerCase()) : 999;
-    const ib = order.has(b.toLowerCase()) ? order.get(b.toLowerCase()) : 999;
-    return (ia - ib) || String(a).localeCompare(String(b));
+    const da = a.split('\u0000')[0], db = b.split('\u0000')[0];
+    const ia = order.has(da.toLowerCase()) ? order.get(da.toLowerCase()) : 999;
+    const ib = order.has(db.toLowerCase()) ? order.get(db.toLowerCase()) : 999;
+    return (ia - ib) || String(da).localeCompare(String(db)) || String(a).localeCompare(String(b));
   });
   const rows = [];
   for (const key of keys) {
     const list = groups.get(key).slice().sort((a, b) => (Number(a.finishTimeMs) - Number(b.finishTimeMs)) || (a.id - b.id));
-    list.forEach((r, i) => rows.push({ registrationId: r.id, position: i + 1, fullName: r.fullName, bib: r.bib, distanceLabel: r.distanceLabel, category: r.category || '', finishTimeMs: Number(r.finishTimeMs), finishTime: formatFinishTime(Number(r.finishTimeMs)) }));
+    const scope = key.includes('\u0000') ? 'category' : 'distance';
+    list.forEach((r, i) => rows.push({ registrationId: r.id, position: i + 1, fullName: r.fullName, bib: r.bib, distanceLabel: r.distanceLabel, category: r.category || '', finishTimeMs: Number(r.finishTimeMs), finishTime: formatFinishTime(Number(r.finishTimeMs)), positionScope: scope }));
   }
   return rows;
 }
 // Info de resultado para UNA inscripción: tiempo, posición y si los
 // resultados están publicados. Sin tiempo, position es null.
+// positionScope: 'category' cuando el lugar es por distancia y
+// categoría (distancia con categorías personalizadas), 'distance'
+// cuando es por distancia como siempre.
 function resultInfoFor(reg, race, confirmedRegs) {
   const published = !!(race && race.resultsPublished);
   const ms = reg && reg.finishTimeMs != null ? Number(reg.finishTimeMs) : null;
-  if (ms == null) return { finishTimeMs: null, finishTime: '', position: null, resultsPublished: published };
+  if (ms == null) return { finishTimeMs: null, finishTime: '', position: null, positionScope: 'distance', resultsPublished: published };
   const row = computeResults(race, confirmedRegs || []).find(x => Number(x.registrationId) === Number(reg.id));
-  return { finishTimeMs: ms, finishTime: formatFinishTime(ms), position: row ? row.position : null, resultsPublished: published };
+  return { finishTimeMs: ms, finishTime: formatFinishTime(ms), position: row ? row.position : null, positionScope: row ? row.positionScope : 'distance', resultsPublished: published };
 }
 // CSV de tiempos: una línea por corredor, "dorsal,tiempo" (coma o punto
 // y coma). La primera línea puede ser el encabezado (dorsal,tiempo).
@@ -4525,10 +4594,13 @@ async function onsiteFeePayments(store, user) {
 }
 
 // POST /api/race-create { name, eventDate, location, description,
-//   distances: [{label, priceMxn, earlyPriceMxn?, earlyUntil?}], shirtSizes, maxRunners, startBib,
+//   distances: [{label, priceMxn, earlyPriceMxn?, earlyUntil?,
+//     categories?: [{minAge, maxAge}]}], shirtSizes, maxRunners, startBib,
 //   registrationDeadline } — solo organizador aprobado. El pronto pago es
 //   opcional por distancia: precio con descuento + fecha límite; sin esos
-//   campos, la distancia cobra su precio normal (como antes).
+//   campos, la distancia cobra su precio normal (como antes). Las
+//   categorías personalizadas son opcionales por distancia: si no vienen,
+//   esa distancia usa las bandas fijas de siempre.
 async function createRace(store, user, body) {
   requireOrganizer(user);
   const name = String(body.name || '').trim();
@@ -4546,7 +4618,10 @@ async function createRace(store, user, body) {
     if (!Number.isFinite(price) || price < 1 || price > 5000) throw err(400, 'El precio de cada distancia debe ser entre $1 y $5,000 MXN.');
     const base = Math.round(price * 100) / 100;
     const early = normalizeEarly(d, base);
-    return early.earlyPriceMxn != null ? { label, priceMxn: base, earlyPriceMxn: early.earlyPriceMxn, earlyUntil: early.earlyUntil } : { label, priceMxn: base };
+    const cats = normalizeCategories(d && d.categories);
+    const out = early.earlyPriceMxn != null ? { label, priceMxn: base, earlyPriceMxn: early.earlyPriceMxn, earlyUntil: early.earlyUntil } : { label, priceMxn: base };
+    if (cats && cats.length) out.categories = cats;
+    return out;
   });
   const seen = new Set();
   for (const d of distances) { if (seen.has(d.label.toLowerCase())) throw err(400, 'No repitas la distancia ' + d.label + '.'); seen.add(d.label.toLowerCase()); }
@@ -4582,10 +4657,13 @@ async function createRace(store, user, body) {
 
 // POST /api/race-update { raceId, description?, registrationDeadline?,
 //   maxRunners?, status?, distances? } — solo el organizador dueño de la carrera.
-//   distances: [{label, earlyPriceMxn?, earlyUntil?}] — solo toca el PRONTO
-//   PAGO de cada distancia (por nombre); el precio base NO se puede cambiar
-//   (esa restricción se mantiene). Mandar los dos campos vacíos quita el
-//   pronto pago de esa distancia; las distancias que no vienen no se tocan.
+//   distances: [{label, earlyPriceMxn?, earlyUntil?, categories?}] — solo toca
+//   el PRONTO PAGO y las CATEGORÍAS de cada distancia (por nombre); el precio
+//   base NO se puede cambiar (esa restricción se mantiene). Mandar los dos
+//   campos del pronto pago vacíos quita el pronto pago de esa distancia;
+//   mandar `categories` vacía (o null) quita las personalizadas y vuelve a
+//   las bandas fijas; si `categories` no viene, las categorías de esa
+//   distancia no se tocan. Las inscripciones ya hechas conservan su categoría.
 async function updateRace(store, user, body) {
   requireOrganizer(user);
   const race = await store.getRace(Number(body.raceId));
@@ -4604,6 +4682,11 @@ async function updateRace(store, user, body) {
       const early = normalizeEarly(u, Number(target.priceMxn));
       if (early.earlyPriceMxn != null) { target.earlyPriceMxn = early.earlyPriceMxn; target.earlyUntil = early.earlyUntil; }
       else { delete target.earlyPriceMxn; delete target.earlyUntil; }
+      if (u.categories !== undefined) {
+        const cats = normalizeCategories(u.categories);
+        if (cats && cats.length) target.categories = cats;
+        else delete target.categories;
+      }
     }
     patch.distances = next;
   }
@@ -4805,7 +4888,7 @@ async function createRegistrationCheckout(store, user, body) {
     ? Math.round(Number(eff.price) * (1 - Number(couponRow.discountPercent) / 100) * 100) / 100
     : eff.price;
   const b = grossUpRegTotal(discountedPrice);
-  const category = raceCategory(birthDate, gender, race.eventDate);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
   const base = publicBase();
   let link;
@@ -5118,7 +5201,7 @@ async function createManualRegistration(store, user, body) {
   const dup = regs.find(r => r.status === 'completed' && ((userId != null && r.userId != null && Number(r.userId) === Number(userId)) || (email && r.athleteEmail && String(r.athleteEmail).trim().toLowerCase() === email)));
   if (dup) throw err(400, 'Ese corredor ya tiene una inscripción confirmada en esta carrera (dorsal ' + dup.bib + ').');
   const eff = effectiveDistancePrice(dist);
-  const category = raceCategory(birthDate, gender, race.eventDate);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
   const bib = nextBib(race, confirmed);
   const now = new Date().toISOString();
   const reg = await store.createRegistration({ raceId: race.id, userId, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: eff.price, clipFeeMxn: 0, totalMxn: eff.price, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'completed', bib, paidAt: now, waiverAccepted: true, waiverName, waiverAcceptedAt: now, athleteEmail: email, origin: 'manual' });
@@ -5199,7 +5282,7 @@ async function createOnsiteSale(store, user, body) {
   const discountedPrice = couponRow
     ? Math.round(Number(eff.price) * (1 - Number(couponRow.discountPercent) / 100) * 100) / 100
     : eff.price;
-  const category = raceCategory(birthDate, gender, race.eventDate);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
   const now = new Date().toISOString();
   const base = publicBase();
   if (paymentMethod === 'cash') {
@@ -5495,7 +5578,7 @@ async function registrationCertificate(store, user, query) {
   const info = resultInfoFor(reg, race || {}, confirmed);
   if (info.finishTimeMs == null) throw err(400, 'Todavía no tienes tiempo registrado en esta carrera.');
   if (!info.resultsPublished && !isOrganizer && !user.isOwner) throw err(403, 'Los resultados de esta carrera aún no se publican.');
-  return { status: 200, data: { registrationId: reg.id, fullName: reg.fullName, bib: reg.bib, raceName: race ? race.name : '', raceDate: race ? race.eventDate : '', raceLocation: race ? race.location : '', distanceLabel: reg.distanceLabel, category: reg.category || '', finishTimeMs: info.finishTimeMs, finishTime: info.finishTime, position: info.position, resultsPublished: info.resultsPublished } };
+  return { status: 200, data: { registrationId: reg.id, fullName: reg.fullName, bib: reg.bib, raceName: race ? race.name : '', raceDate: race ? race.eventDate : '', raceLocation: race ? race.location : '', distanceLabel: reg.distanceLabel, category: reg.category || '', finishTimeMs: info.finishTimeMs, finishTime: info.finishTime, position: info.position, positionScope: info.positionScope, resultsPublished: info.resultsPublished } };
 }
 
 async function confirmRegistration(store, reg, clipData) {
@@ -5671,4 +5754,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };
