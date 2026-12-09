@@ -45,6 +45,20 @@
 //     se crea la inscripción; un pendiente creado antes del deslinde
 //     puede firmarlo después (POST /api/registration-waiver) mientras
 //     siga pendiente; una confirmada ya no se puede firmar.
+// 15. Eliminar carrera (2026-12-08, Orlan): el organizador dueño (o el
+//     dueño de la plataforma) borra su carrera de prueba (POST
+//     /api/race-delete). Si tiene inscripciones CONFIRMADAS (pagadas)
+//     no se puede borrar: hay que pausarla o cerrarla. Las pendientes
+//     se borran junto con la carrera (y su portada).
+// 16. Precios por fecha / pronto pago (2026-12-08, Orlan): cada
+//     distancia puede llevar earlyPriceMxn + earlyUntil (opcional).
+//     El precio EFECTIVO se decide en el SERVIDOR según la fecha de
+//     hoy (America/Tijuana): antes de la fecha límite se cobra el
+//     pronto pago, después el precio normal; el gross-up de Clip se
+//     calcula sobre el precio efectivo. El organizador edita el pronto
+//     pago (race-update) sin poder cambiar el precio base. El reuso de
+//     un pendiente cobra lo que ya se cobró al crearlo, aunque el
+//     pronto pago haya cambiado después.
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
 // No toca la red ni usa credenciales reales. Al final borra data/db.json.
@@ -347,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261208b', html.includes('/app.js?v=20261208b'));
+  check('frontend: index.html usa /app.js?v=20261208d', html.includes('/app.js?v=20261208d'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -542,6 +556,142 @@ const REG_BODY = (over) => Object.assign({
   check('deslinde: pendiente sin firmar puede firmar antes de pagar', appJs.includes('signMyWaiver') && appJs.includes('/api/registration-waiver'));
   check('deslinde: el organizador ve columna Deslinde (+ CSV)', appJs.includes('<th>Deslinde</th>') && appJs.includes('Deslinde firmado'));
   check('deslinde: la inscripción confirmada muestra la firma', appJs.includes('Deslinde firmado el'));
+
+  // ================= 15. Eliminar carrera =================
+  section = '15-race-delete';
+  console.log('\n[15] Eliminar carrera: dueño, bloqueo con pagadas, pendientes');
+  // Aprobar al segundo organizador (creado en la sección 12) para el 403.
+  const approveOrg2 = await callErr('approve-organizer', { userId: orgId2, approve: true }, 1);
+  check('eliminar: el dueño aprueba al segundo organizador', approveOrg2.ok && approveOrg2.result.data.organizer.approved === true, approveOrg2.result && approveOrg2.result.data);
+  // Carrera con confirmadas (sección 5): no se puede borrar.
+  const delConfirmed = await callErr('race-delete', { raceId }, orgId);
+  check('eliminar: con inscripciones pagadas → 400 con el motivo', !delConfirmed.ok && delConfirmed.status === 400 && /pagada/.test(delConfirmed.message || ''), delConfirmed);
+  const stillThere = await callErr('race-get', {}, 1, { raceId });
+  check('eliminar: la carrera con pagadas sigue existiendo', stillThere.ok && stillThere.result.data.race.id === raceId, stillThere.result && stillThere.result.data);
+  // Carrera sin inscripciones: permisos.
+  const raceDelA = await callErr('race-create', { name: 'Carrera A Borrar', eventDate: '2027-03-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
+  check('eliminar: carrera de prueba sin inscripciones creada', raceDelA.ok && raceDelA.result.data.race.id, raceDelA.result && raceDelA.result.data);
+  const raceDelAId = raceDelA.ok ? raceDelA.result.data.race.id : null;
+  const delAnon = await callErr('race-delete', { raceId: raceDelAId }, null);
+  check('eliminar: sin sesión → 401', !delAnon.ok && delAnon.status === 401, delAnon);
+  const delAthlete = await callErr('race-delete', { raceId: raceDelAId }, 2);
+  check('eliminar: un atleta no puede borrar la carrera (403)', !delAthlete.ok && delAthlete.status === 403, delAthlete);
+  const delOther = await callErr('race-delete', { raceId: raceDelAId }, orgId2);
+  check('eliminar: otro organizador no puede borrarla (403)', !delOther.ok && delOther.status === 403, delOther);
+  const delMissing = await callErr('race-delete', { raceId: 99999 }, orgId);
+  check('eliminar: carrera inexistente → 404', !delMissing.ok && delMissing.status === 404, delMissing);
+  const delOwner = await callErr('race-delete', { raceId: raceDelAId }, 1);
+  check('eliminar: el dueño (Orlan) borra una carrera sin inscripciones → 200', delOwner.ok && delOwner.result.data.ok === true && delOwner.result.data.deletedPending === 0, delOwner.result && delOwner.result.data);
+  const goneA = await callErr('race-get', {}, 1, { raceId: raceDelAId });
+  check('eliminar: la carrera borrada ya no existe (404)', !goneA.ok && goneA.status === 404, goneA);
+  check('eliminar: la carrera borrada ya no sale en la lista pública', !(await callErr('races', {}, null)).result.data.races.some(r => r.id === raceDelAId));
+  // Carrera solo con pendientes: el organizador la borra y se borran las pendientes.
+  const raceDelB = await callErr('race-create', { name: 'Carrera Solo Pendientes', eventDate: '2027-03-02', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
+  const raceDelBId = raceDelB.ok ? raceDelB.result.data.race.id : null;
+  clipCalls = [];
+  const coB = await callErr('registration-checkout-create', Object.assign({ raceId: raceDelBId }, REG_BODY({ distanceLabel: '5K' })), 2);
+  check('eliminar: pendiente creado en la carrera B → 201', coB.ok && coB.result.status === 201, coB.result && coB.result.data);
+  const regIdB = coB.ok ? coB.result.data.registrationId : null;
+  const delB = await callErr('race-delete', { raceId: raceDelBId }, orgId);
+  check('eliminar: solo pendientes → 200 y dice cuántas borró', delB.ok && delB.result.data.ok === true && delB.result.data.deletedPending === 1, delB.result && delB.result.data);
+  check('eliminar: la pendiente se borró con la carrera', !readDb().registrations.some(x => x.id === regIdB) && !readDb().races.some(x => x.id === raceDelBId));
+  // Carrera con una confirmada: bloqueo y la carrera sigue.
+  const raceDelC = await callErr('race-create', { name: 'Carrera Con Pagada', eventDate: '2027-03-03', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }] }, orgId);
+  const raceDelCId = raceDelC.ok ? raceDelC.result.data.race.id : null;
+  const coC = await callErr('registration-checkout-create', Object.assign({ raceId: raceDelCId }, REG_BODY({ distanceLabel: '5K' })), 2);
+  check('eliminar: pendiente creado en la carrera C → 201', coC.ok && coC.result.status === 201, coC.result && coC.result.data);
+  const regIdC = coC.ok ? coC.result.data.registrationId : null;
+  // La confirmación por webhook ya se prueba en la sección 7; aquí se
+  // siembra la confirmación directo en la BD porque el mock de Clip
+  // reutiliza los ids 'clip-test-N' entre secciones y el webhook
+  // encontraría la inscripción vieja ya confirmada.
+  const dbC = readDb(); const rowC = dbC.registrations.find(x => x.id === regIdC); rowC.status = 'completed'; rowC.bib = 1; rowC.paidAt = new Date().toISOString(); seedDb(dbC);
+  check('eliminar: la inscripción de la carrera C quedó confirmada', (() => { const r = readDb().registrations.find(x => x.id === regIdC); return r && r.status === 'completed' && r.bib === 1; })());
+  const delC = await callErr('race-delete', { raceId: raceDelCId }, orgId);
+  check('eliminar: con 1 pagada → 400 con el motivo', !delC.ok && delC.status === 400 && /pagada/.test(delC.message || ''), delC);
+  const stillC = await callErr('race-get', {}, 1, { raceId: raceDelCId });
+  check('eliminar: la carrera con 1 pagada sigue existiendo', stillC.ok && stillC.result.data.race.id === raceDelCId, stillC.result && stillC.result.data);
+  // Frontend: botón, confirmación y motivo.
+  check('eliminar: el panel del organizador tiene botón Eliminar carrera', appJs.includes('Eliminar carrera') && appJs.includes("'/api/race-delete'") && appJs.includes('function deleteRace'));
+  check('eliminar: la confirmación pregunta antes de borrar', appJs.includes('¿Seguro que quieres eliminar esta carrera?'));
+  check('eliminar: con pagadas el botón muestra el motivo', appJs.includes('Tiene inscripciones pagadas: no se puede eliminar'));
+  check('eliminar: la página de la carrera muestra el botón a su dueño', appJs.includes('canDeleteRace') && appJs.includes('deleteRaceHtml'));
+  const delFn = appJs.slice(appJs.indexOf('async function deleteRace'));
+  check('eliminar: tras borrar se refrescan panel y calendario', delFn.includes('loadOrganizer(true)') && delFn.includes('loadCalendar()') && delFn.includes("showView('calendar')"));
+
+  // ================= 16. Precios por fecha / pronto pago =================
+  section = '16-early-bird';
+  console.log('\n[16] Pronto pago: precio efectivo en el servidor, edición del organizador');
+  // Validación al crear: pronto pago mayor o igual que el normal, solo
+  // precio sin fecha, solo fecha sin precio, fecha inválida → 400.
+  const ebBadHigh = await callErr('race-create', { name: 'EB Malo 1', eventDate: '2027-06-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 550, earlyPriceMxn: 550, earlyUntil: '2999-01-01' }] }, orgId);
+  check('pronto pago: precio igual al normal → 400', !ebBadHigh.ok && ebBadHigh.status === 400 && /menor/.test(ebBadHigh.message || ''), ebBadHigh);
+  const ebBadNoDate = await callErr('race-create', { name: 'EB Malo 2', eventDate: '2027-06-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 550, earlyPriceMxn: 500 }] }, orgId);
+  check('pronto pago: precio sin fecha límite → 400', !ebBadNoDate.ok && ebBadNoDate.status === 400, ebBadNoDate);
+  const ebBadNoPrice = await callErr('race-create', { name: 'EB Malo 3', eventDate: '2027-06-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 550, earlyUntil: '2999-01-01' }] }, orgId);
+  check('pronto pago: fecha sin precio → 400', !ebBadNoPrice.ok && ebBadNoPrice.status === 400, ebBadNoPrice);
+  const ebBadDate = await callErr('race-create', { name: 'EB Malo 4', eventDate: '2027-06-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 550, earlyPriceMxn: 500, earlyUntil: '2027-13-40' }] }, orgId);
+  check('pronto pago: fecha inválida → 400', !ebBadDate.ok && ebBadDate.status === 400, ebBadDate);
+  // Carrera con pronto pago activo (5K), vencido (10K) y sin pronto pago (15K).
+  const ebRace = await callErr('race-create', { name: 'Carrera Pronto Pago', eventDate: '2027-06-01', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 550, earlyPriceMxn: 500, earlyUntil: '2999-01-01' }, { label: '10K', priceMxn: 700, earlyPriceMxn: 650, earlyUntil: '2000-01-01' }, { label: '15K', priceMxn: 800 }] }, orgId);
+  check('pronto pago: carrera con pronto pago creada → 201', ebRace.ok && ebRace.result.status === 201, ebRace.result && ebRace.result.data);
+  const ebRaceId = ebRace.ok ? ebRace.result.data.race.id : null;
+  const ebGet = await callErr('race-get', {}, null, { raceId: ebRaceId });
+  const ebDists = ebGet.ok ? ebGet.result.data.race.distances : [];
+  const eb5 = ebDists.find(d => d.label === '5K');
+  const eb10 = ebDists.find(d => d.label === '10K');
+  const eb15 = ebDists.find(d => d.label === '15K');
+  check('pronto pago: race-get muestra precio vigente 5K $500 activo', eb5 && eb5.effectivePriceMxn === 500 && eb5.earlyActive === true && eb5.earlyPriceMxn === 500 && eb5.earlyUntil === '2999-01-01', eb5);
+  check('pronto pago: race-get muestra 10K vencido a precio normal $700', eb10 && eb10.effectivePriceMxn === 700 && eb10.earlyActive === false, eb10);
+  check('pronto pago: race-get muestra 15K sin pronto pago a $800', eb15 && eb15.effectivePriceMxn === 800 && eb15.earlyActive === false && eb15.earlyPriceMxn == null, eb15);
+  // Checkout: el precio efectivo viene del servidor.
+  clipCalls = [];
+  const ebCo1 = await callErr('registration-checkout-create', Object.assign({ raceId: ebRaceId }, REG_BODY({ distanceLabel: '5K' })), 2);
+  check('pronto pago: checkout 5K activo cobra $500 → total $521.16', ebCo1.ok && ebCo1.result.data.price === 500 && ebCo1.result.data.clipFee === 21.16 && ebCo1.result.data.total === 521.16 && ebCo1.result.data.earlyActive === true, ebCo1.result && ebCo1.result.data);
+  check('pronto pago: el link de Clip se creó con el total del pronto pago', clipCalls.length === 1 && clipCalls[0].amount === 521.16, clipCalls[0]);
+  const ebRegId1 = ebCo1.ok ? ebCo1.result.data.registrationId : null;
+  check('pronto pago: la fila guarda el precio efectivo $500', (() => { const r = readDb().registrations.find(x => x.id === ebRegId1); return r && r.priceMxn === 500 && r.totalMxn === 521.16; })());
+  clipCalls = [];
+  const ebCo2 = await callErr('registration-checkout-create', Object.assign({ raceId: ebRaceId }, REG_BODY({ distanceLabel: '10K' })), 3);
+  check('pronto pago: checkout 10K vencido cobra el normal $700 → total $729.62', ebCo2.ok && ebCo2.result.data.price === 700 && ebCo2.result.data.total === 729.62 && ebCo2.result.data.earlyActive === false, ebCo2.result && ebCo2.result.data);
+  // El cliente no decide el precio: manda priceMxn/totalMxn y el
+  // servidor los ignora.
+  const ebCoForce = await callErr('registration-checkout-create', Object.assign({ raceId: ebRaceId }, REG_BODY({ distanceLabel: '5K' }), { priceMxn: 1, totalMxn: 1 }), 1);
+  check('pronto pago: el cliente no puede forzar otro precio (manda $1, cobra $500)', ebCoForce.ok && ebCoForce.result.data.price === 500 && ebCoForce.result.data.total === 521.16, ebCoForce.result && ebCoForce.result.data);
+  // Edición por el organizador: cambia el pronto pago, no el base.
+  const ebUpdBad = await callErr('race-update', { raceId: ebRaceId, distances: [{ label: '5K', earlyPriceMxn: 600, earlyUntil: '2999-01-01' }] }, orgId);
+  check('pronto pago: editar a precio mayor que el normal → 400', !ebUpdBad.ok && ebUpdBad.status === 400, ebUpdBad);
+  const ebUpdUnknown = await callErr('race-update', { raceId: ebRaceId, distances: [{ label: '21K', earlyPriceMxn: 500, earlyUntil: '2999-01-01' }] }, orgId);
+  check('pronto pago: editar una distancia que no existe → 400', !ebUpdUnknown.ok && ebUpdUnknown.status === 400, ebUpdUnknown);
+  const ebUpdOther = await callErr('race-update', { raceId: ebRaceId, distances: [{ label: '5K', earlyPriceMxn: 450, earlyUntil: '2999-06-01' }] }, 2);
+  check('pronto pago: otro usuario no puede editar el pronto pago (403)', !ebUpdOther.ok && ebUpdOther.status === 403, ebUpdOther);
+  const ebUpd = await callErr('race-update', { raceId: ebRaceId, distances: [{ label: '5K', earlyPriceMxn: 450, earlyUntil: '2999-06-01' }] }, orgId);
+  check('pronto pago: el organizador cambia el pronto pago → 200', ebUpd.ok && ebUpd.result.data.race.distances.find(d => d.label === '5K').earlyPriceMxn === 450, ebUpd.result && ebUpd.result.data);
+  const ebGet2 = await callErr('race-get', {}, null, { raceId: ebRaceId });
+  const eb5b = ebGet2.ok ? ebGet2.result.data.race.distances.find(d => d.label === '5K') : null;
+  check('pronto pago: el precio base sigue en $550 tras editar el pronto pago', eb5b && eb5b.priceMxn === 550 && eb5b.effectivePriceMxn === 450, eb5b);
+  clipCalls = [];
+  const ebCo3 = await callErr('registration-checkout-create', Object.assign({ raceId: ebRaceId }, REG_BODY({ distanceLabel: '5K' })), orgId2);
+  check('pronto pago: checkout con el nuevo pronto pago cobra $450 → total $469.04', ebCo3.ok && ebCo3.result.data.price === 450 && ebCo3.result.data.total === 469.04, ebCo3.result && ebCo3.result.data);
+  // Quitar el pronto pago: campos vacíos lo borran, el base no cambia.
+  const ebClear = await callErr('race-update', { raceId: ebRaceId, distances: [{ label: '5K', earlyPriceMxn: null, earlyUntil: null }] }, orgId);
+  check('pronto pago: quitarlo con campos vacíos → 200', ebClear.ok, ebClear.result && ebClear.result.data);
+  const ebGet3 = await callErr('race-get', {}, null, { raceId: ebRaceId });
+  const eb5c = ebGet3.ok ? ebGet3.result.data.race.distances.find(d => d.label === '5K') : null;
+  check('pronto pago: sin pronto pago el vigente vuelve al normal $550', eb5c && eb5c.effectivePriceMxn === 550 && eb5c.earlyActive === false && eb5c.earlyPriceMxn == null, eb5c);
+  // Reuso: el pendiente creado con pronto pago $500 sigue cobrando $500
+  // aunque el pronto pago ya se haya quitado.
+  const ebReuse = await callErr('registration-checkout-create', Object.assign({ raceId: ebRaceId }, REG_BODY({ distanceLabel: '5K' })), 2);
+  check('pronto pago: el reuso cobra lo ya cobrado ($500), no el precio nuevo', ebReuse.ok && ebReuse.result.data.reused === true && ebReuse.result.data.price === 500 && ebReuse.result.data.total === 521.16 && ebReuse.result.data.registrationId === ebRegId1, ebReuse.result && ebReuse.result.data);
+  // Sin pronto pago (carrera vieja de la sección 5): todo igual que antes.
+  const oldGet = await callErr('race-get', {}, null, { raceId });
+  const oldDists = oldGet.ok ? oldGet.result.data.race.distances : [];
+  check('pronto pago: carreras viejas sin pronto pago no cambian (vigente = normal)', oldDists.length === 2 && oldDists.every(d => d.effectivePriceMxn === Number(d.priceMxn) && d.earlyActive === false), oldDists);
+  // Frontend: precio vigente, fecha límite y edición.
+  check('pronto pago: el calendario muestra el precio vigente y la fecha límite', appJs.includes('raceDistText') && appJs.includes('pronto pago hasta el') && appJs.includes('raceDistPrice'));
+  check('pronto pago: la página de la carrera muestra el vigente en el selector y el desglose', appJs.includes('Pronto pago hasta el') && appJs.includes('raceDistPrice(d)'));
+  check('pronto pago: el formulario de crear carrera tiene precio + fecha de pronto pago', appJs.includes('rcD1E') && appJs.includes('rcD1U') && appJs.includes('Pronto pago (opcional)'));
+  check('pronto pago: el panel del organizador edita el pronto pago por distancia', appJs.includes('reEarlyP-') && appJs.includes('reEarlyU-') && appJs.includes('El pronto pago (precio y fecha límite) sí se puede cambiar'));
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
