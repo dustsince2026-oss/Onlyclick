@@ -1047,6 +1047,9 @@ async function pollPayment(photoId) {
 // organizador recibe el precio íntegro y cobra cuando lo pida.
 // =================================================================
 let currentRace = null;
+// Cupón de inscripción aplicado en el formulario (2026-12-09): solo
+// espejo para mostrar el total; el precio real lo decide el servidor.
+let regCoupon = null;
 // Deslinde digital (2026-12-08): carta responsiva genérica para carreras.
 // El corredor la acepta ANTES de pagar (casilla + nombre completo de
 // quien firma); la fecha/hora se guarda en la inscripción. El organizador
@@ -1126,7 +1129,7 @@ async function loadRace(raceId) {
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
-  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}</div>`;
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p></div>`;
   else if (my && my.status === 'pending') {
     if (my.waiverAccepted) {
       myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt || '').slice(0, 10))} por ${esc(my.waiverName || '')}.</p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
@@ -1158,6 +1161,9 @@ async function loadRace(raceId) {
       <input id="regWhatsapp" placeholder="WhatsApp (10 dígitos)" required>
       <input id="regEmName" placeholder="Contacto de emergencia — nombre" required>
       <input id="regEmPhone" placeholder="Contacto de emergencia — teléfono" required>
+      <label class="muted">Código de descuento (opcional)</label>
+      <div style="display:flex;gap:6px"><input id="regCoupon" placeholder="Código (ej. EQUIPO10)"><button type="button" class="secondary" onclick="applyRegCoupon()">Aplicar</button></div>
+      <p class="muted" id="regCouponStatus"></p>
       <div class="card" style="background:#101014">
         <p><strong>Deslinde de responsabilidad</strong></p>
         <div style="max-height:180px;overflow-y:auto;border:1px solid #4d4d57;border-radius:8px;padding:10px;font-size:14px;line-height:1.55">${WAIVER_HTML}</div>
@@ -1185,7 +1191,8 @@ async function loadRace(raceId) {
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
     <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
     ${deleteRaceHtml}
-  </div>${myHtml}${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}`;
+  </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}`;
+  regCoupon = null;
   updateRegTotal();
 }
 function updateRegTotal() {
@@ -1193,8 +1200,29 @@ function updateRegTotal() {
   if (!sel || !out || !currentRace) return;
   const d = (currentRace.distances || []).find(x => String(x.label) === sel.value);
   if (!d) { out.textContent = ''; return; }
-  const b = regGrossUp(raceDistPrice(d));
-  out.textContent = 'Inscripción $' + b.price.toFixed(2) + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
+  let effPrice = raceDistPrice(d);
+  if (regCoupon) effPrice = Math.round(effPrice * (1 - Number(regCoupon.discountPercent) / 100) * 100) / 100;
+  const b = regGrossUp(effPrice);
+  out.textContent = 'Inscripción $' + b.price.toFixed(2) + (regCoupon ? ' (cupón ' + regCoupon.code + ' −' + Number(regCoupon.discountPercent) + '%)' : '') + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
+}
+// Cupón de inscripción (2026-12-09): se valida en el servidor; aquí
+// solo se guarda para mostrar el total y mandarlo en el checkout.
+async function applyRegCoupon() {
+  const st = $('#regCouponStatus');
+  const code = ($('#regCoupon') ? $('#regCoupon').value.trim() : '');
+  if (!code) { if (st) st.textContent = 'Escribe tu código de descuento.'; return; }
+  if (!currentRace) return;
+  if (st) st.textContent = 'Revisando código…';
+  try {
+    const r = await api('/api/validate-race-coupon', { method: 'POST', body: JSON.stringify({ raceId: currentRace.id, code }) });
+    regCoupon = { code: r.code, discountPercent: Number(r.discountPercent) };
+    if (st) st.textContent = 'Código aplicado: ' + regCoupon.discountPercent + '% de descuento.';
+    updateRegTotal();
+  } catch (e) {
+    regCoupon = null;
+    if (st) st.textContent = e.message || 'Ese código no es válido.';
+    updateRegTotal();
+  }
 }
 async function submitRegistration(e) {
   e.preventDefault();
@@ -1226,6 +1254,7 @@ async function submitRegistration(e) {
     whatsapp: $('#regWhatsapp').value.trim(),
     emergencyName: $('#regEmName').value.trim(),
     emergencyPhone: $('#regEmPhone').value.trim(),
+    couponCode: regCoupon ? regCoupon.code : '',
     waiverAccepted,
     waiverName,
   };
@@ -1317,6 +1346,43 @@ async function verifyMyRegistration(raceId) {
       startRegPoll(raceId);
     }
   } catch (e) { alert(e.message); }
+}
+
+// ---- Mis inscripciones + boleto QR (2026-12-09) ----
+// La lista vive en Mi cuenta: inscripciones en línea y manuales
+// ligadas por correo. El boleto QR solo aparece cuando la inscripción
+// está confirmada.
+async function loadMyRegistrations() {
+  const box = $('#myRegsBox');
+  if (!box || !me) return;
+  box.innerHTML = '<p class="muted">Cargando tus inscripciones…</p>';
+  let data;
+  try { data = await api('/api/my-registrations'); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudieron cargar tus inscripciones.') + '</p>'; return; }
+  const regs = data.registrations || [];
+  if (!regs.length) { box.innerHTML = '<p class="muted">Todavía no tienes inscripciones. Busca tu carrera en el Calendario.</p>'; return; }
+  box.innerHTML = regs.map(r => `<div class="sec-subcard">
+    <p><strong>${esc(r.raceName || '')}</strong> · ${esc(fmtFechaCorta(r.raceDate || ''))} · ${esc(r.raceLocation || '')}</p>
+    <p class="muted">${esc(r.distanceLabel)} · Categoría ${esc(r.category)} · Talla ${esc(r.shirtSize)}${r.bib != null ? ' · Dorsal ' + Number(r.bib) : ''} · ${r.status === 'completed' ? '<span class="ok">Confirmada</span>' : 'Pendiente de pago'}</p>
+    ${r.status === 'completed' ? `<button type="button" class="secondary" onclick="showMyTicket(${Number(r.id)}, 'myTicketBox')">Ver mi boleto QR</button>` : `<button type="button" class="primary" onclick="showView('race'); loadRace(${Number(r.raceId)})">Pagar inscripción</button>`}
+  </div>`).join('');
+}
+// Boleto QR grande: el QR lo genera el servidor; aquí solo se muestra.
+// boxId es el contenedor donde se pinta (Mi cuenta o la página de la
+// carrera o el panel del organizador).
+async function showMyTicket(registrationId, boxId) {
+  const box = document.getElementById(boxId || 'ticketBox');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando tu boleto…</p>';
+  let t;
+  try { t = await api('/api/registration-ticket?registrationId=' + Number(registrationId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo cargar el boleto.') + '</p>'; return; }
+  box.innerHTML = `<div class="card" style="text-align:center;border:1px solid #d4af37">
+    <p><strong>Tu boleto</strong> · ${esc(t.raceName)} · ${esc(fmtFechaCorta(t.raceDate || ''))}</p>
+    <p>${esc(t.fullName)} · ${esc(t.distanceLabel)} · Dorsal <strong>${Number(t.bib)}</strong></p>
+    <div style="max-width:260px;margin:0 auto">${t.qrSvg}</div>
+    <p class="muted">Código: <strong>${esc(t.code)}</strong> · Muéstralo en la entrega de kits (o di tu código o tu dorsal).</p>
+  </div>`;
 }
 
 // ---- Panel organizador ----
@@ -1562,23 +1628,68 @@ async function loadRaceRegs(raceId) {
   try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
   catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
   const t = data.totals;
-  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
+  // Kit (2026-12-09): Pendiente / Entregado + fecha. Boleto: el
+  // organizador ve y comparte el QR de cualquier inscrito confirmado.
+  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}${r.origin === 'manual' ? ' <span class="muted">(manual)</span>' : ''}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${r.kitDeliveredAt ? 'Entregado ' + esc(String(r.kitDeliveredAt).slice(0, 10)) : (r.status === 'completed' ? 'Pendiente' : '—')}</td><td>${r.status === 'completed' ? `<button type="button" onclick="showMyTicket(${Number(r.id)}, 'raceTicketBox-${Number(raceId)}')">Boleto</button>` : ''}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
   box.innerHTML = `
     <p class="muted">Inscritos: ${Number(t.total || 0)} · Confirmados: ${Number(t.confirmed || 0)} · Pendientes: ${Number(t.pending || 0)} · Cobrado bruto ${fmtMxn(t.grossCollected)} · Clip ${fmtMxn(t.clipFees)} · Neto ${fmtMxn(t.net)} · Pendiente por cobrar ${fmtMxn(t.pendingPayout)} · Ya pagado ${fmtMxn(t.paidOut)}</p>
-    <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Deslinde</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="12" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
+    <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Deslinde</th><th>Kit</th><th>Boleto</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="14" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
     <p class="muted">*La edad se calcula a la fecha de la carrera; la categoría sale de la fecha de nacimiento y el género.</p>
     <button type="button" onclick="downloadRaceCsv(${Number(raceId)})">Exportar CSV</button>
-    ${t.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(raceId)}, this)">Solicitar pago (${fmtMxn(t.pendingPayout)})</button>` : ''}`;
+    ${t.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(raceId)}, this)">Solicitar pago (${fmtMxn(t.pendingPayout)})</button>` : ''}
+    <div id="raceTicketBox-${Number(raceId)}"></div>
+    <div class="sec-subcard" style="margin-top:10px">
+      <h4>Entrega de kits</h4>
+      <p class="muted">Escanea el QR del boleto del corredor o escribe su código o su dorsal.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input id="kitCode-${Number(raceId)}" placeholder="Código del boleto (OC-123-…)">
+        <button type="button" onclick="deliverKitByCode(${Number(raceId)})">Marcar entregado</button>
+        <input id="kitBib-${Number(raceId)}" type="number" placeholder="Dorsal" style="max-width:110px">
+        <button type="button" onclick="deliverKitByBib(${Number(raceId)})">Entregar por dorsal</button>
+        <button type="button" onclick="scanKitQr(${Number(raceId)})">Escanear con cámara</button>
+      </div>
+      <video id="kitVideo-${Number(raceId)}" style="display:none;width:100%;max-width:320px;border-radius:8px;margin-top:8px" playsinline></video>
+      <p class="muted" id="kitStatus-${Number(raceId)}"></p>
+    </div>
+    <div class="sec-subcard" style="margin-top:10px">
+      <h4>Agregar corredor manualmente</h4>
+      <p class="muted">Para quien se inscribió en persona (efectivo). Nace confirmado con dorsal; el deslinde se firmó en físico.</p>
+      <button type="button" onclick="toggleManualReg(${Number(raceId)})">Agregar corredor manualmente</button>
+      <div id="manualReg-${Number(raceId)}" class="hidden" style="margin-top:8px">
+        <input id="mrName-${Number(raceId)}" placeholder="Nombre completo">
+        <label class="muted">Fecha de nacimiento</label>
+        <input id="mrBirth-${Number(raceId)}" type="date">
+        <label class="muted">Género</label>
+        <select id="mrGender-${Number(raceId)}"><option value="M">Masculino</option><option value="F">Femenino</option></select>
+        <label class="muted">Distancia</label>
+        <select id="mrDistance-${Number(raceId)}">${(data.race.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} · $${raceDistPrice(d)}</option>`).join('')}</select>
+        <label class="muted">Talla de playera</label>
+        <select id="mrSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+        <input id="mrWhatsapp-${Number(raceId)}" placeholder="WhatsApp (opcional)">
+        <input id="mrEmName-${Number(raceId)}" placeholder="Contacto de emergencia — nombre">
+        <input id="mrEmPhone-${Number(raceId)}" placeholder="Contacto de emergencia — teléfono">
+        <input id="mrWaiver-${Number(raceId)}" placeholder="Nombre de quien firmó el deslinde en persona">
+        <input id="mrEmail-${Number(raceId)}" type="email" placeholder="Correo del corredor (opcional)">
+        <p><button type="button" class="primary" onclick="submitManualReg(${Number(raceId)})">Agregar corredor</button></p>
+      </div>
+      <p class="muted" id="manualRegStatus-${Number(raceId)}"></p>
+    </div>
+    <div class="sec-subcard" style="margin-top:10px">
+      <h4>Cupones de inscripción</h4>
+      <p class="muted">Códigos de descuento para esta carrera: tú defines el código y el %; el tope de usos y la expiración son opcionales.</p>
+      <button type="button" onclick="toggleRaceCoupons(${Number(raceId)})">Ver cupones</button>
+      <div id="raceCoupons-${Number(raceId)}" class="hidden" style="margin-top:8px"></div>
+    </div>`;
 }
 async function downloadRaceCsv(raceId) {
   let data;
   try { data = await api('/api/race-registrations?raceId=' + Number(raceId)); }
   catch (e) { alert(e.message); return; }
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Deslinde firmado,Fecha del deslinde,Quien firmo el deslinde,Fecha inscripción'];
+  const lines = ['Dorsal,Nombre,Fecha de nacimiento,Edad a la carrera,Género,Categoría,Distancia,Precio MXN,Comisión Clip MXN,Total pagado MXN,Talla,WhatsApp,Contacto emergencia,Teléfono emergencia,Estado pago,Deslinde firmado,Fecha del deslinde,Quien firmo el deslinde,Kit entregado,Cupón,Origen,Fecha inscripción'];
   for (const r of (data.registrations || [])) {
     const age = r.birthDate && data.race && data.race.eventDate ? (new Date(data.race.eventDate).getFullYear() - new Date(r.birthDate).getFullYear()) : '';
-    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, r.waiverAccepted ? 'Sí' : 'Falta', r.waiverAcceptedAt || '', r.waiverName || '', String(r.createdAt || '').slice(0, 10)].map(q).join(','));
+    lines.push([r.bib != null ? r.bib : '', r.fullName, r.birthDate, age, r.gender, r.category, r.distanceLabel, r.priceMxn, r.clipFeeMxn, r.totalMxn, r.shirtSize, r.whatsapp, r.emergencyName, r.emergencyPhone, r.status, r.waiverAccepted ? 'Sí' : 'Falta', r.waiverAcceptedAt || '', r.waiverName || '', r.kitDeliveredAt || '', r.couponCode || '', r.origin === 'manual' ? 'Manual' : 'En línea', String(r.createdAt || '').slice(0, 10)].map(q).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -1587,6 +1698,152 @@ async function downloadRaceCsv(raceId) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+// ---- Entrega de kits con QR (2026-12-09) ----
+// El organizador marca el kit como entregado con el código del boleto
+// (escaneado o escrito) o con el dorsal como respaldo. La validación
+// del código la hace el servidor.
+async function deliverKitByCode(raceId) {
+  const st = $('#kitStatus-' + raceId);
+  const code = ($('#kitCode-' + raceId).value || '').trim();
+  if (!code) { if (st) st.textContent = 'Escribe o escanea el código del boleto.'; return; }
+  if (st) st.textContent = 'Revisando boleto…';
+  try {
+    const r = await api('/api/kit-deliver', { method: 'POST', body: JSON.stringify({ raceId, code }) });
+    if (st) st.textContent = 'Kit entregado: ' + r.registration.fullName + ' (dorsal ' + r.registration.bib + ').';
+    loadRaceRegs(raceId);
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function deliverKitByBib(raceId) {
+  const st = $('#kitStatus-' + raceId);
+  const bib = ($('#kitBib-' + raceId).value || '').trim();
+  if (!bib) { if (st) st.textContent = 'Escribe el dorsal del corredor.'; return; }
+  if (st) st.textContent = 'Buscando dorsal…';
+  try {
+    const r = await api('/api/kit-deliver', { method: 'POST', body: JSON.stringify({ raceId, bib: Number(bib) }) });
+    if (st) st.textContent = 'Kit entregado: ' + r.registration.fullName + ' (dorsal ' + r.registration.bib + ').';
+    loadRaceRegs(raceId);
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+// Escaneo con cámara: BarcodeDetector de Chrome/Android; si el teléfono
+// no lo tiene, se usa el código escrito a mano.
+let kitScanStream = null;
+function stopKitScan() {
+  if (kitScanStream) { kitScanStream.getTracks().forEach(t => t.stop()); kitScanStream = null; }
+  document.querySelectorAll('video[id^="kitVideo-"]').forEach(v => { v.style.display = 'none'; v.srcObject = null; });
+}
+async function scanKitQr(raceId) {
+  const st = $('#kitStatus-' + raceId);
+  const video = $('#kitVideo-' + raceId);
+  if (!('BarcodeDetector' in window)) { if (st) st.textContent = 'Este teléfono no tiene lector de QR en el navegador: escribe el código del boleto a mano.'; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (st) st.textContent = 'No se puede usar la cámara: escribe el código del boleto a mano.'; return; }
+  try {
+    stopKitScan();
+    kitScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (!video) return;
+    video.srcObject = kitScanStream;
+    video.style.display = '';
+    await video.play();
+    if (st) st.textContent = 'Apunta la cámara al QR del boleto…';
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    const tick = async () => {
+      if (!kitScanStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes && codes.length) {
+          const code = codes[0].rawValue || '';
+          stopKitScan();
+          const input = $('#kitCode-' + raceId);
+          if (input) input.value = code;
+          deliverKitByCode(raceId);
+          return;
+        }
+      } catch (_) {}
+      if (kitScanStream) setTimeout(tick, 400);
+    };
+    tick();
+  } catch (e) {
+    if (st) st.textContent = 'No se pudo abrir la cámara: escribe el código del boleto a mano.';
+    stopKitScan();
+  }
+}
+
+// ---- Registro manual por el organizador (2026-12-09) ----
+function toggleManualReg(raceId) {
+  const box = $('#manualReg-' + raceId);
+  if (box) box.classList.toggle('hidden');
+}
+async function submitManualReg(raceId) {
+  const st = $('#manualRegStatus-' + raceId);
+  const body = {
+    raceId,
+    fullName: ($('#mrName-' + raceId).value || '').trim(),
+    birthDate: $('#mrBirth-' + raceId).value,
+    gender: $('#mrGender-' + raceId).value,
+    distanceLabel: $('#mrDistance-' + raceId).value,
+    shirtSize: $('#mrSize-' + raceId).value,
+    whatsapp: ($('#mrWhatsapp-' + raceId).value || '').trim(),
+    emergencyName: ($('#mrEmName-' + raceId).value || '').trim(),
+    emergencyPhone: ($('#mrEmPhone-' + raceId).value || '').trim(),
+    waiverName: ($('#mrWaiver-' + raceId).value || '').trim(),
+    email: ($('#mrEmail-' + raceId).value || '').trim(),
+  };
+  if (st) st.textContent = 'Agregando corredor…';
+  try {
+    const r = await api('/api/registration-manual', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = 'Corredor agregado: ' + r.registration.fullName + ' · dorsal ' + r.registration.bib + '.';
+    loadRaceRegs(raceId);
+    loadOrganizer();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+
+// ---- Cupones de inscripción (2026-12-09) ----
+function toggleRaceCoupons(raceId) {
+  const box = $('#raceCoupons-' + raceId);
+  if (!box) return;
+  box.classList.toggle('hidden');
+  if (!box.classList.contains('hidden')) loadRaceCoupons(raceId);
+}
+async function loadRaceCoupons(raceId) {
+  const box = $('#raceCoupons-' + raceId);
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Cargando cupones…</p>';
+  let data;
+  try { data = await api('/api/list-race-coupons?raceId=' + Number(raceId)); }
+  catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
+  const list = (data.coupons || []).map(c => `<div class="sec-kv"><span><strong>${esc(c.code)}</strong> · ${Number(c.discountPercent)}% · ${c.maxUses != null ? 'usado ' + Number(c.uses) + '/' + Number(c.maxUses) : 'usado ' + Number(c.uses) + ' veces'}${c.expiresAt ? ' · vence ' + esc(String(c.expiresAt).slice(0, 10)) : ''} · ${c.active ? '<span class="ok">Activo</span>' : '<span class="error">Apagado</span>'}</span>${c.active ? `<button type="button" onclick="deactivateRaceCoupon(${Number(c.id)}, ${Number(raceId)})">Apagar</button>` : ''}</div>`).join('');
+  box.innerHTML = `${list || '<p class="muted">Todavía no tienes cupones para esta carrera.</p>'}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">
+      <input id="rcCouponCode-${Number(raceId)}" placeholder="Código (ej. EQUIPO10)">
+      <input id="rcCouponPct-${Number(raceId)}" type="number" min="1" max="100" placeholder="Descuento %">
+      <input id="rcCouponMax-${Number(raceId)}" type="number" min="1" max="1000" placeholder="Tope de usos (opcional)">
+      <input id="rcCouponExp-${Number(raceId)}" type="date" title="Fecha de expiración (opcional)">
+    </div>
+    <p><button type="button" class="primary" onclick="submitRaceCoupon(${Number(raceId)})">Crear cupón</button></p>
+    <p class="muted" id="rcCouponStatus-${Number(raceId)}"></p>`;
+}
+async function submitRaceCoupon(raceId) {
+  const st = $('#rcCouponStatus-' + raceId);
+  const body = {
+    raceId,
+    code: ($('#rcCouponCode-' + raceId).value || '').trim(),
+    discountPercent: Number($('#rcCouponPct-' + raceId).value),
+    maxUses: $('#rcCouponMax-' + raceId).value ? Number($('#rcCouponMax-' + raceId).value) : null,
+    expiresAt: $('#rcCouponExp-' + raceId).value || '',
+  };
+  try {
+    await api('/api/race-coupon-create', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = 'Cupón creado: ' + body.code.toUpperCase() + '.';
+    loadRaceCoupons(raceId);
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function deactivateRaceCoupon(couponId, raceId) {
+  if (!confirm('¿Apagar este cupón? Ya no se podrá usar, pero los usos que tiene quedan registrados.')) return;
+  try {
+    await api('/api/deactivate-race-coupon', { method: 'POST', body: JSON.stringify({ couponId }) });
+    loadRaceCoupons(raceId);
+  } catch (e) { alert(e.message); }
+}
+
 async function requestOrgPayout(raceId, btn) {
   if (!confirm('¿Pedir tu pago de esta carrera? Orlan te transfiere a tu CLABE y marca pagado.')) return;
   if (btn) btn.disabled = true;
@@ -4263,6 +4520,7 @@ function showView(v) {
   if (v === 'rewards') loadRewards();
   if (v === 'account' && me && me.role === 'photographer') loadPhotographer();
   if (v === 'account' && me && me.role === 'organizer') loadOrganizer();
+  if (v === 'account' && me) loadMyRegistrations();
 }
 
 // ---- Notificaciones: avisos del dueño a los fotógrafos, noticias para
