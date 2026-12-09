@@ -1527,8 +1527,14 @@ async function loadOrganizer(onlyRender) {
       <input id="rcDeadline" type="date">
       <label class="muted">Portada de la carrera (opcional)</label>
       <input id="rcCover" type="file" accept="image/*">
-      <label><input id="rcOnsite" type="checkbox"> Venta en sitio el día de la carrera</label>
+      <label><input id="rcOnsite" type="checkbox" onchange="document.getElementById('rcFeeZone').classList.toggle('hidden', !this.checked)"> Venta en sitio el día de la carrera</label>
       <p class="muted">Si la prendes, en tu panel aparece el modo "Venta en sitio" para vender inscripciones en la mesa de registro (efectivo o tarjeta). Puedes prenderla o apagarla cuando quieras en Editar.</p>
+      <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
+      <div id="rcFeeZone" class="hidden">
+        <p class="muted">Zona para la cuota (la eliges tú):</p>
+        <label><input type="radio" name="rcFeeZone" value="city"> Dentro de la ciudad — $800 MXN</label><br>
+        <label><input type="radio" name="rcFeeZone" value="out_of_city"> Fuera de la ciudad, dentro del estado — $1,500 MXN</label>
+      </div>
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
@@ -1546,6 +1552,7 @@ async function loadOrganizer(onlyRender) {
       ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
       <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
+      ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
@@ -1571,8 +1578,14 @@ async function loadOrganizer(onlyRender) {
           <option value="paused"${r.status === 'paused' ? ' selected' : ''}>En pausa</option>
           <option value="closed"${r.status === 'closed' ? ' selected' : ''}>Cerrada</option>
         </select>
-        <label><input id="reOnsite-${Number(r.id)}" type="checkbox"${r.onsiteSale ? ' checked' : ''}> Venta en sitio el día de la carrera</label>
+        <label><input id="reOnsite-${Number(r.id)}" type="checkbox"${r.onsiteSale ? ' checked' : ''} onchange="document.getElementById('reFeeZone-${Number(r.id)}').classList.toggle('hidden', !this.checked)"> Venta en sitio el día de la carrera</label>
         <p class="muted">Prendida: en "Ver inscritos" aparece el modo "Venta en sitio" para vender en la mesa (efectivo o tarjeta). Apagada: nadie puede vender en sitio en esta carrera.</p>
+        <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
+        <div id="reFeeZone-${Number(r.id)}" class="${r.onsiteSale ? '' : 'hidden'}">
+          <p class="muted">Zona para la cuota (la eliges tú):</p>
+          <label><input type="radio" name="reFeeZone-${Number(r.id)}" value="city"${r.onsiteFeeZone === 'city' ? ' checked' : ''}> Dentro de la ciudad — $800 MXN</label><br>
+          <label><input type="radio" name="reFeeZone-${Number(r.id)}" value="out_of_city"${r.onsiteFeeZone === 'out_of_city' ? ' checked' : ''}> Fuera de la ciudad, dentro del estado — $1,500 MXN</label>
+        </div>
         <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
@@ -1629,8 +1642,12 @@ async function saveRaceEdit(raceId) {
     maxRunners: $('#reMax-' + raceId).value ? Number($('#reMax-' + raceId).value) : null,
     status: $('#reStatus-' + raceId).value,
     onsiteSale: !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked),
+    onsiteFeeZone: (() => { const on = !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked); if (!on) return ''; const picked = document.querySelector('input[name="reFeeZone-' + raceId + '"]:checked'); return picked ? picked.value : ''; })(),
     distances,
   };
+  // Con la cuota ya pagada no hace falta elegir zona de nuevo (el
+  // servidor no vuelve a cobrar); sin pagar, la zona es obligatoria.
+  if (body.onsiteSale && !body.onsiteFeeZone && race.onsiteFeeStatus !== 'paid') { if (st) st.textContent = 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).'; return; }
   try {
     await api('/api/race-update', { method: 'POST', body: JSON.stringify(body) });
     loadOrganizer();
@@ -1673,6 +1690,9 @@ async function submitRaceCreate(e) {
     }
   }
   if (!distances.length) { if (st) st.textContent = 'Agrega al menos una distancia con su precio.'; return; }
+  const rcOnsiteOn = !!($('#rcOnsite') && $('#rcOnsite').checked);
+  const rcFeeZone = rcOnsiteOn ? (((document.querySelector('input[name="rcFeeZone"]:checked') || {}).value) || '') : '';
+  if (rcOnsiteOn && !rcFeeZone) { if (st) st.textContent = 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).'; return; }
   const body = {
     name: $('#rcName').value.trim(),
     eventDate: $('#rcDate').value,
@@ -1683,7 +1703,8 @@ async function submitRaceCreate(e) {
     maxRunners: $('#rcMax').value ? Number($('#rcMax').value) : null,
     startBib: $('#rcStartBib').value ? Number($('#rcStartBib').value) : 1,
     registrationDeadline: $('#rcDeadline').value || '',
-    onsiteSale: !!($('#rcOnsite') && $('#rcOnsite').checked),
+    onsiteSale: rcOnsiteOn,
+    onsiteFeeZone: rcFeeZone,
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
@@ -1706,6 +1727,35 @@ async function submitRaceCreate(e) {
     orgTab = 'mis-eventos';
     loadOrganizer();
   } catch (err) { if (st) st.textContent = err.message; }
+}
+// Cuota de venta en sitio (2026-12-09): caja que ve el organizador.
+// Si está pendiente, muestra el link de Clip con el monto; si está
+// pagada, confirma que la venta ya funciona.
+function onsiteFeeBoxHtml(fee, raceId) {
+  if (!fee) return '<p class="muted">Venta en sitio prendida: la cuota aún no se generó. Guarda los cambios de la carrera para generar el cobro.</p>';
+  const label = fee.zone === 'city' ? 'Dentro de la ciudad' : 'Fuera de la ciudad, dentro del estado';
+  if (fee.status === 'completed') return `<p class="ok">Cuota de venta en sitio pagada: $${Number(fee.amountMxn || 0)} MXN (${label}). La venta en sitio ya funciona.</p>`;
+  if (fee.status !== 'pending') return '';
+  return `<div class="sec-subcard"><p><strong>Cuota de venta en sitio pendiente: $${Number(fee.amountMxn || 0)} MXN (${label})</strong></p>
+  <p class="muted">Total a pagar con Clip: $${Number(fee.totalMxn || 0)} MXN (la comisión de Clip, $${Number(fee.clipFeeMxn || 0)} MXN, va incluida para que a OnlyClick le lleguen íntegros los $${Number(fee.amountMxn || 0)} MXN). Sin pagar la cuota, la venta en sitio no funciona.</p>
+  ${fee.paymentUrl ? `<p><button type="button" class="primary sec-btn-gold" onclick="window.open('${esc(fee.paymentUrl)}', '_blank', 'noopener')">Pagar $${Number(fee.totalMxn || 0)} MXN con Clip</button></p>` : `<p class="muted">El link de pago aún no se generó.</p><p><button type="button" class="primary" onclick="regenOnsiteFeeLink(${Number(raceId)})">Generar link de pago</button></p>`}
+  <button type="button" class="secondary" onclick="verifyOnsiteFee(${Number(raceId)})">Verificar pago</button>
+  <p class="muted" id="osFeeStatus-${Number(raceId)}"></p></div>`;
+}
+async function verifyOnsiteFee(raceId) {
+  const st = $('#osFeeStatus-' + raceId);
+  try {
+    const r = await api('/api/onsite-fee-status', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId) }) });
+    if (r.feePayment && r.feePayment.status === 'completed') { if (st) st.textContent = 'Cuota pagada. La venta en sitio ya funciona.'; loadOrganizer(); }
+    else if (st) st.textContent = 'Todavía no se refleja el pago. Si ya pagaste, espera un momento y vuelve a picar.';
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function regenOnsiteFeeLink(raceId) {
+  const st = $('#osFeeStatus-' + raceId);
+  try {
+    await api('/api/onsite-fee-create', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId) }) });
+    loadOrganizer();
+  } catch (e) { if (st) st.textContent = e.message; }
 }
 async function loadRaceRegs(raceId) {
   const box = $('#raceRegs-' + raceId);
@@ -1761,9 +1811,10 @@ async function loadRaceRegs(raceId) {
       </div>
       <p class="muted" id="manualRegStatus-${Number(raceId)}"></p>
     </div>
-    ${data.race.onsiteSale ? `<div class="sec-subcard" style="margin-top:10px">
+    ${data.race.onsiteSale ? (data.onsiteFeePayment && data.onsiteFeePayment.status === 'pending' ? onsiteFeeBoxHtml(data.onsiteFeePayment, raceId) : `<div class="sec-subcard" style="margin-top:10px">
       <h4>Venta en sitio</h4>
       <p class="muted">Para vender en la mesa de registro el día de la carrera. En efectivo queda confirmado con dorsal al momento; con tarjeta se genera el link de pago y queda pendiente hasta que se pague.</p>
+      <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
         <input id="osName-${Number(raceId)}" placeholder="Nombre completo">
         <input id="osWhatsapp-${Number(raceId)}" placeholder="WhatsApp (opcional)">
@@ -1787,7 +1838,7 @@ async function loadRaceRegs(raceId) {
       <p><button type="button" class="primary" onclick="submitOnsiteSale(${Number(raceId)})">Vender en sitio</button></p>
       <div id="osResult-${Number(raceId)}"></div>
       <p class="muted" id="osStatus-${Number(raceId)}"></p>
-    </div>` : ''}
+    </div>`) : ''}
     <div class="sec-subcard" style="margin-top:10px">
       <h4>Cupones de inscripción</h4>
       <p class="muted">Códigos de descuento para esta carrera: tú defines el código y el %; el tope de usos y la expiración son opcionales.</p>
@@ -3676,7 +3727,8 @@ function planPaymentsHtml(planPayments) {
 }
 // Organizadores (solo el dueño, sección en Gestión): aprobar cuentas de
 // organizador y pagar sus solicitudes de inscripciones (a pedido).
-function organizersHtml(organizers, orgPayouts) {
+function organizersHtml(organizers, orgPayouts, onsiteFees) {
+  const fees = (onsiteFees && onsiteFees.feePayments) || [];
   const orgs = (organizers && organizers.organizers) || [];
   const reqs = (orgPayouts && orgPayouts.requests) || [];
   ownerOrgPayoutReqs = reqs;
@@ -3699,6 +3751,15 @@ function organizersHtml(organizers, orgPayouts) {
       <p class="muted" id="orgReceiptStatus-${Number(r.id)}"></p>` : ''}
       ${r.status === 'pending' ? `<button data-org-pay="${Number(r.id)}" class="primary sec-btn-gold">Marcar como pagado</button>` : ''}
     </div>`).join('') : '<p class="muted">No hay solicitudes de pago de organizadores.</p>'}
+    </div>
+    <div class="panel-sec">Cuotas de venta en sitio</div><div class="sec-card">
+    <p class="muted">Cuota que paga el organizador a OnlyClick por vender en sitio ($800 dentro de la ciudad, $1,500 fuera dentro del estado). "Marcar pagado" activa la venta en sitio sin que entre dinero por Clip.</p>
+    ${fees.length ? fees.map(f => `<div class="sec-subcard">
+      <p><strong>${esc(f.organizerName || '')}</strong> · ${esc(f.raceName || '')} · ${f.zone === 'city' ? 'Dentro de la ciudad' : 'Fuera de la ciudad, dentro del estado'} · $${Number(f.amountMxn || 0)} MXN · Total Clip $${Number(f.totalMxn || 0)} MXN · ${esc(f.status || '')} · ${String(f.createdAt || '').slice(0, 10)}</p>
+      ${f.paidAt ? `<p class="muted">Pagado el ${String(f.paidAt).slice(0, 10)}</p>` : ''}
+      ${f.paymentUrl ? `<p style="word-break:break-all"><a href="${esc(f.paymentUrl)}" target="_blank" rel="noopener">Abrir link de pago</a></p>` : ''}
+      ${f.status === 'pending' ? `<div class="sec-actions"><button type="button" data-onsite-fee-markpaid="${Number(f.id)}">Marcar pagado</button></div>` : ''}
+    </div>`).join('') : '<p class="muted">Todavía no hay cuotas de venta en sitio.</p>'}
     </div>`;
 }
 // aquí, al terminar de redibujar el panel (la subida redibuja el panel
@@ -3807,6 +3868,7 @@ async function loadPhotographer() {
     me.isOwner ? panelApi('/api/plan-payments', { planPayments: [] }, 'planPayments') : Promise.resolve({ planPayments: [] }),
     me.isOwner ? panelApi('/api/list-organizers', { organizers: [] }, 'organizers') : Promise.resolve({ organizers: [] }),
     me.isOwner ? panelApi('/api/organizer-payout-requests', { requests: [] }, 'orgPayouts') : Promise.resolve({ requests: [] }),
+    me.isOwner ? panelApi('/api/onsite-fee-payments', { feePayments: [] }, 'onsiteFeePayments') : Promise.resolve({ feePayments: [] }),
     me.isOwner ? panelApi('/api/count-users', null, 'userCounts') : Promise.resolve(null),
   ]).catch(() => null);
   const panelFailedAny = Object.keys(panelFailed).length > 0;
@@ -3816,7 +3878,7 @@ async function loadPhotographer() {
       '<p class="error">No se pudo cargar el panel. Revisa tu conexión.</p><button class="primary" onclick="loadPhotographer()">Reintentar</button>';
     return;
   }
-  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, userCounts] = panelResults;
+  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, onsiteFeePayments, userCounts] = panelResults;
   const events = eventsRes.events;
   // Cada fotógrafo ve solo SUS eventos en el panel; el dueño ve todos.
   const myEvents = me.isOwner ? events : events.filter(e => e.photographerId === me.id);
@@ -4074,7 +4136,7 @@ async function loadPhotographer() {
     <div data-pg-controls="photogs"></div>
     </div>
     ${planPaymentsHtml(planPayments)}
-    ${organizersHtml(organizers, orgPayouts)}
+    ${organizersHtml(organizers, orgPayouts, onsiteFeePayments)}
     </section>` : ''}
     <section data-tabpanel="estadisticas">
     <h2 class="sec-title">Estadísticas</h2>
@@ -4259,6 +4321,14 @@ async function loadPhotographer() {
     if (!confirm('¿Marcar este pago de plan como pagado? Se activa el plan del fotógrafo por 30 días.')) return;
     b.disabled = true;
     try { await api('/api/plan-payment-mark-paid', { method: 'POST', body: JSON.stringify({ planPaymentId: Number(b.dataset.planMarkpaid) }) }); alert('Pago de plan registrado y plan activado.'); loadPhotographer(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
+  // Dueño: marcar una cuota de venta en sitio como pagada a mano
+  // (transferencia o efectivo): activa la venta en sitio en la carrera.
+  document.querySelectorAll('[data-onsite-fee-markpaid]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Marcar esta cuota de venta en sitio como pagada? La venta en sitio se activa en esa carrera.')) return;
+    b.disabled = true;
+    try { await api('/api/onsite-fee-mark-paid', { method: 'POST', body: JSON.stringify({ feePaymentId: Number(b.dataset.onsiteFeeMarkpaid) }) }); alert('Cuota de venta en sitio registrada y venta activada.'); loadPhotographer(); }
     catch (e) { alert(e.message); b.disabled = false; }
   });
   $('#evCreate').onclick = async () => {
