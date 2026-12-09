@@ -53,6 +53,7 @@ const ROUTES = {
   'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'registration-waiver': 'registration-waiver', 'my-registrations': 'my-registrations',
   'race-coupon-create': 'race-coupon-create', 'list-race-coupons': 'list-race-coupons', 'deactivate-race-coupon': 'deactivate-race-coupon', 'validate-race-coupon': 'validate-race-coupon',
   'registration-ticket': 'registration-ticket', 'kit-deliver': 'kit-deliver', 'registration-manual': 'registration-manual',
+  'onsite-sale': 'onsite-sale',
   'race-result-set': 'race-result-set', 'race-results-import': 'race-results-import', 'race-results-publish': 'race-results-publish', 'race-results': 'race-results', 'registration-certificate': 'registration-certificate',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
