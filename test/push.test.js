@@ -296,7 +296,7 @@ function decryptPushCall(c, priv) {
   check('fuente sw: evento push con showNotification', /addEventListener\('push'/.test(swJs) && /showNotification\(title/.test(swJs));
   check('fuente sw: notificationclick abre o enfoca la URL', /addEventListener\('notificationclick'/.test(swJs) && /clients\.openWindow\(url\)/.test(swJs));
   check('fuente sw: el caché subió a onlyclick-shell-v4', /onlyclick-shell-v4/.test(swJs) && !/onlyclick-shell-v3/.test(swJs));
-  check('fuente index: usa /app.js?v=20261209f', html.includes('/app.js?v=20261209f'));
+  check('fuente index: usa /app.js?v=20261210a', html.includes('/app.js?v=20261210a'));
 
   // ---- K) Frontend con jsdom: el botón sale en el panel del dueño ----
   async function makeDom(role) {
