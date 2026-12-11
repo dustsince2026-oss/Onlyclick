@@ -19,10 +19,10 @@
 //  6. Carga masiva en el orden del formato (dorsal, nombre, sexo,
 //     edad, categoría, teléfono): las líneas malas se reportan en
 //     errors y no rompen las demás.
-//  7. Escaneo: QR inválido → 400; dorsal sin corredor → 404;
-//     duplicado → 400 con mensaje claro; sin hora de inicio el
-//     escaneo guarda la hora y el tiempo queda en null; con hora de
-//     inicio, tiempo = escaneo menos inicio, en HH:MM:SS.
+//  7. Escaneo: solo con la carrera iniciada (antes de iniciar → 400
+//     avisando que primero hay que iniciar); QR inválido → 400;
+//     dorsal sin corredor → 404; duplicado → 400 con mensaje claro;
+//     tiempo = escaneo menos inicio real, en HH:MM:SS.
 //  8. Resultados: lugar general + lugar por categoría + lugar por
 //     categoría y rama (medallas: 3 primeros de cada categoría y
 //     rama); 👕 a los primeros 100. Borrar un escaneo deja volver a
@@ -31,6 +31,15 @@
 // 10. Frontend (app.js real, sin jsdom): sección "Cronometraje QR"
 //     solo para el dueño, formulario con los datos CICE, cámara con
 //     BarcodeDetector + entrada manual, lugares por categoría y CSV.
+// 11. Iniciar carrera: el evento nace Programada; "Iniciar carrera"
+//     fija started_at (hora programada o la de ahorita) y pasa a En
+//     curso; con llegadas no se puede reiniciar; terminar exige haber
+//     iniciado; al reabrir vuelve a En curso.
+// 12. Hora en Tijuana: lo guardado es el instante UTC correcto
+//     (08:30 Tijuana = 16:30Z); la pantalla lo muestra en hora de
+//     Tijuana con timingStartTimeLocal (nunca el slice UTC, que
+//     mostraba 16:30); el formulario de edición prellena la hora de
+//     Tijuana, para no corromper el inicio al guardar.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -219,20 +228,31 @@ async function callErr(route, body, userId, query) {
   const r455 = getAfterBulk.ok && getAfterBulk.result.data.runners.find(r => r.bib === 455);
   check('el 455 quedó con edad null y teléfono guardado', r455 && r455.age === null && r455.phone === '6460000000', r455);
 
-  // ---- 8) Escaneo ----
+  // ---- 8) Escaneo (solo con la carrera iniciada) ----
   section = 'escaneo en meta';
-  // Evento SIN hora de inicio: el escaneo guarda la hora, tiempo null.
+  // Evento SIN iniciar: el escaneo se rechaza avisando que primero
+  // hay que iniciar la carrera. El reloj oficial arranca con
+  // "Iniciar carrera"; la hora programada sola ya no basta.
   const evNoStart = await callErr('timing-event-create', { name: 'Prueba sin inicio', eventDate: '2026-12-20' }, 1);
   const evNoStartId = evNoStart.ok ? evNoStart.result.data.event.id : 0;
   await callErr('timing-runners-generate', { eventId: evNoStartId, count: 5 }, 1);
+  const scanBeforeStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
+  check('antes de iniciar: escaneo rechazado → 400 avisando que hay que iniciar', !scanBeforeStart.ok && scanBeforeStart.status === 400 && /inicia la carrera/.test(scanBeforeStart.message), scanBeforeStart);
+  const startNoProg = await callErr('timing-event-start', { eventId: evNoStartId, useProgrammed: true }, 1);
+  check('iniciar con hora programada sin haberla puesto → 400', !startNoProg.ok && startNoProg.status === 400, startNoProg);
+  const startNow = await callErr('timing-event-start', { eventId: evNoStartId, useProgrammed: false }, 1);
+  check('iniciar con la hora de ahorita fija startedAt', startNow.ok && !!startNow.result.data.startedAt && startNow.result.data.event.startedAt === startNow.result.data.startedAt, startNow.ok && startNow.result.data);
   const scanNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
-  check('sin hora de inicio: escaneo ok, tiempo null, "sin hora de inicio"', scanNoStart.ok && scanNoStart.result.data.finishTimeMs === null && scanNoStart.result.data.hasStartTime === false && scanNoStart.result.data.finishTime === '', scanNoStart.ok && scanNoStart.result.data);
+  check('tras iniciar: escaneo ok, tiempo ≈ 0 (recién iniciada)', scanNoStart.ok && scanNoStart.result.data.finishTimeMs != null && scanNoStart.result.data.finishTimeMs >= 0 && scanNoStart.result.data.finishTimeMs < 120000 && scanNoStart.result.data.hasStartTime === true, scanNoStart.ok && scanNoStart.result.data);
   const dupNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
   check('duplicado → 400 con mensaje claro', !dupNoStart.ok && dupNoStart.status === 400 && /ya tiene su llegada registrada/.test(dupNoStart.message), dupNoStart);
-  // Evento CON hora de inicio: tiempo = escaneo menos inicio.
+  // Evento CON hora programada: se inicia con la programada y el
+  // tiempo = escaneo menos inicio.
   const startAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const evTimed = await callErr('timing-event-create', { name: 'Prueba con inicio', eventDate: '2026-12-20', startAt }, 1);
   const evTimedId = evTimed.ok ? evTimed.result.data.event.id : 0;
+  const startProg = await callErr('timing-event-start', { eventId: evTimedId, useProgrammed: true }, 1);
+  check('iniciar con la hora programada fija startedAt = startAt', startProg.ok && startProg.result.data.startedAt === startAt, startProg.ok && startProg.result.data);
   await callErr('timing-runners-generate', { eventId: evTimedId, count: 5 }, 1);
   await callErr('timing-runner-update', { eventId: evTimedId, runnerId: (await callErr('timing-event-get', {}, 1, { id: evTimedId })).result.data.runners.find(r => r.bib === 1).id, name: 'Ana', gender: 'F', category: '15-19' }, 1);
   await callErr('timing-runner-update', { eventId: evTimedId, runnerId: (await callErr('timing-event-get', {}, 1, { id: evTimedId })).result.data.runners.find(r => r.bib === 2).id, name: 'Beto', gender: 'V', category: '15-19' }, 1);
@@ -285,7 +305,7 @@ async function callErr(route, body, userId, query) {
     { bib: 21, name: 'Luis Gómez', category: '15-19', finishTimeMs: 1600000, finishTime: '00:26:40', position: 4, categoryPosition: 3 },
     { bib: 33, name: 'Sofía Díaz', category: '15-19', finishTimeMs: 1700000, finishTime: '00:28:20', position: 5, categoryPosition: 4 },
   ];
-  const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'], finishedAt: '2026-12-20T17:00:00.000Z' };
+  const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:00:00.000Z' };
   const shareText = H.buildTimingWhatsAppText(shareEv, shareRows, 450);
   check('el texto lleva nombre y fecha en español', shareText.includes('12va. Carrera Atlética 6K CICE 2026') && shareText.includes('domingo 20 de diciembre de 2026'), shareText);
   check('el texto dice "Carrera terminada" cuando está finalizada', shareText.includes('✅ Carrera terminada') && !shareText.includes('en curso'), shareText);
@@ -295,6 +315,8 @@ async function callErr(route, body, userId, query) {
   check('el texto lleva el total que cruzó la meta', shareText.includes('Cruzaron la meta: 5 de 450 corredores.'), shareText);
   const shareTextLive = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, shareRows, 450);
   check('en curso el texto dice "Carrera en curso (avance)"', shareTextLive.includes('⏳ Carrera en curso (avance)') && !shareTextLive.includes('Carrera terminada'), shareTextLive);
+  const shareProg = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null, startedAt: null }, shareRows, 450);
+  check('programada el texto dice "Carrera programada (todavía no inicia)"', shareProg.includes('📅 Carrera programada (todavía no inicia)') && !shareProg.includes('en curso') && !shareProg.includes('Carrera terminada'), shareProg);
   const shareEmpty = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, [], 450);
   check('sin llegadas: el texto lo dice y no inventa podio', shareEmpty.includes('Todavía no hay llegadas registradas.') && !shareEmpty.includes('Podio general'), shareEmpty);
   // Flujo: finalizar → escaneo bloqueado → compartir → reabrir → escaneo libre.
@@ -334,7 +356,66 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210a'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210b'));
+
+  // ---- 13) Iniciar carrera y hora de Tijuana ----
+  section = 'iniciar carrera y hora de Tijuana';
+  // Extrae una función pura de app.js (por nombre, con balance de
+  // llaves) para probarla en Node sin DOM.
+  function extractFn(src, name) {
+    const start = src.indexOf('function ' + name + '(');
+    if (start < 0) return null;
+    let i = src.indexOf('{', start);
+    if (i < 0) return null;
+    let depth = 0;
+    for (; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') { depth--; if (depth === 0) return new Function('return (' + src.slice(start, i + 1) + ')')(); }
+    }
+    return null;
+  }
+  // El bug reportado: Orlan creó el evento con salida 08:30 Tijuana
+  // y la pantalla mostraba 16:30. El valor guardado era el instante
+  // correcto (08:30 Tijuana = 16:30 UTC); solo la pantalla cortaba
+  // el ISO y mostraba la hora UTC.
+  const evTj = await callErr('timing-event-create', { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', startAt: '2026-12-20T16:30:00.000Z', location: 'Colegio de Ingenieros Civiles de Ensenada, A.C. (Calle Lisboa #53, Col. Ampliación Moderna)', distance: '6 km', organizer: 'Colegio de Ingenieros Civiles de Ensenada, A.C.' }, 1);
+  const evTjId = evTj.ok ? evTj.result.data.event.id : 0;
+  check('crear con 08:30 Tijuana guarda 16:30Z (instante correcto)', evTj.ok && evTj.result.data.event.startAt === '2026-12-20T16:30:00.000Z', evTj.ok && evTj.result.data.event);
+  check('el evento nace Programada (sin startedAt ni finishedAt)', evTj.ok && evTj.result.data.event.startedAt === null && evTj.result.data.event.finishedAt === null, evTj.ok && evTj.result.data.event);
+  const finishNoStart = await callErr('timing-event-finish', { eventId: evTjId, finished: true }, 1);
+  check('terminar sin haber iniciado → 400', !finishNoStart.ok && finishNoStart.status === 400 && /inicia la carrera/.test(finishNoStart.message), finishNoStart);
+  const scanTjBefore = await callErr('timing-scan', { eventId: evTjId, code: 'OC-T-1' }, 1);
+  check('escanear antes de iniciar → 400 avisando que hay que iniciar', !scanTjBefore.ok && scanTjBefore.status === 400 && /inicia la carrera/.test(scanTjBefore.message), scanTjBefore);
+  const startTj = await callErr('timing-event-start', { eventId: evTjId, useProgrammed: true }, 1);
+  check('iniciar con la programada fija startedAt = 16:30Z', startTj.ok && startTj.result.data.startedAt === '2026-12-20T16:30:00.000Z', startTj.ok && startTj.result.data);
+  // Escaneo determinista: reloj congelado a las 09:00 Tijuana.
+  await callErr('timing-runners-generate', { eventId: evTjId, count: 5 }, 1);
+  const RealDate = Date;
+  const fakeNow = new RealDate('2026-12-20T17:00:00.000Z').getTime(); // 09:00 Tijuana
+  global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [fakeNow])); } static now() { return fakeNow; } };
+  let scanTj;
+  try { scanTj = await callErr('timing-scan', { eventId: evTjId, code: 'OC-T-1' }, 1); } finally { global.Date = RealDate; }
+  check('escaneo a las 09:00 Tijuana → tiempo 00:30:00 exacto', scanTj.ok && scanTj.result.data.finishTimeMs === 1800000 && scanTj.result.data.finishTime === '00:30:00', scanTj.ok && scanTj.result.data);
+  const restartTj = await callErr('timing-event-start', { eventId: evTjId, useProgrammed: false }, 1);
+  check('con llegadas no se puede reiniciar → 400', !restartTj.ok && restartTj.status === 400 && /llegadas registradas/.test(restartTj.message), restartTj);
+  const startAthlete = await callErr('timing-event-start', { eventId: evTjId, useProgrammed: false }, 2);
+  check('un atleta no puede iniciar → 403', !startAthlete.ok && startAthlete.status === 403, startAthlete);
+  const startAnon = await callErr('timing-event-start', { eventId: evTjId, useProgrammed: false }, null);
+  check('sin sesión no puede iniciar → 401', !startAnon.ok && startAnon.status === 401, startAnon);
+  // Hora en pantalla: el helper de app.js convierte a Tijuana.
+  const timingStartTimeLocal = extractFn(appJs, 'timingStartTimeLocal');
+  check('el helper timingStartTimeLocal existe en app.js', typeof timingStartTimeLocal === 'function');
+  check('16:30Z se muestra como 08:30 (Tijuana)', timingStartTimeLocal && timingStartTimeLocal('2026-12-20T16:30:00.000Z') === '08:30');
+  check('17:00Z se muestra como 09:00 (Tijuana)', timingStartTimeLocal && timingStartTimeLocal('2026-12-20T17:00:00.000Z') === '09:00');
+  check('el formato de Supabase (+00:00) también da 08:30', timingStartTimeLocal && timingStartTimeLocal('2026-12-20T16:30:00+00:00') === '08:30');
+  check('sin hora o inválida → cadena vacía', timingStartTimeLocal && timingStartTimeLocal(null) === '' && timingStartTimeLocal('x') === '');
+  check('el detalle ya no corta el ISO con slice(11, 16)', !/String\(ev\.startAt\)\.slice\(11, 16\)/.test(appJs));
+  check('el detalle usa timingStartTimeLocal para la salida', appJs.includes('timingStartTimeLocal(ev.startAt)'));
+  check('el formulario de edición prellena la hora de Tijuana', !/const startTime = ev\.startAt \? String\(ev\.startAt\)/.test(appJs));
+  check('el detalle separa Lugar y Organiza sin repetir el nombre', appJs.includes('Lugar:') && appJs.includes('Organiza:') && appJs.includes('indexOf(ev.organizer)'));
+  check('el detalle muestra Iniciar carrera solo cuando está Programada', appJs.includes('Iniciar carrera') && appJs.includes("state === 'Programada'") && appJs.includes('toggleTimingStart') && appJs.includes('startTimingEvent(true)') && appJs.includes('startTimingEvent(false)'));
+  check('el escáner avisa que primero hay que iniciar', appJs.includes('Primero inicia la carrera') && appJs.includes('todavía no inicia'));
+  check('el estado Programada / En curso / Terminada está en el detalle', appJs.includes("timingState(ev)") && appJs.includes('Carrera programada') && appJs.includes('Carrera en curso') && appJs.includes('Carrera terminada'));
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
