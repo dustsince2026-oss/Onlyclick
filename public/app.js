@@ -2144,6 +2144,15 @@ let timingEditId = null;
 // autollena si el campo está vacío o trae la banda que el propio
 // autollenado puso antes.
 let timingAutoCategory = '';
+// Paginación de la lista de corredores (Orlan 2026-12-11): con los
+// 450 dorsales generados la lista salía completita. Se muestra de
+// 50 en 50. La página y la búsqueda se conservan al refrescar el
+// evento (después de agregar/editar/borrar/generar) para no
+// regresar a Orlan a la página 1 cada vez que guarda un corredor;
+// al abrir otro evento se vuelve a la página 1 sin búsqueda.
+let timingRunnerPage = 1;
+let timingRunnerQuery = '';
+const TM_RUNNERS_PER_PAGE = 50;
 
 // Datos de la 12va. Carrera Atlética 6K CICE 2026 (flyer oficial):
 // fecha confirmada 2026-12-20 (reprogramada del 13), salida 08:30.
@@ -2227,6 +2236,9 @@ async function createTimingEvent() {
 async function openTimingEvent(id) {
   const box = $('#timingBox');
   if (!box) return;
+  // Otro evento: la lista de corredores nace en la página 1 y sin
+  // búsqueda. Reabrir el mismo evento conserva página y búsqueda.
+  if (Number(id) !== Number(timingCurrentId)) { timingRunnerPage = 1; timingRunnerQuery = ''; }
   timingCurrentId = id;
   timingEditId = null;
   timingAutoCategory = '';
@@ -2245,6 +2257,10 @@ async function refreshTimingEvent() {
   // evento."
   timingEditId = null;
   timingAutoCategory = '';
+  // La página y la búsqueda de la lista NO se resetean aquí: se
+  // conservan para que guardar un corredor no regrese a Orlan a la
+  // página 1 (timingRunnerListHtml ajusta la página si ya no
+  // existe).
   try { timingCurrent = await api('/api/timing-event-get?id=' + Number(timingCurrentId)); renderTimingDetail(); } catch (_) {}
 }
 function timingShowTab(tab) {
@@ -2333,19 +2349,61 @@ function timingRunnersHtml(ev, runners) {
   <p id="tmBulkStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Corredores (${runners.length})</div>
-  <input id="tmSearch" placeholder="Buscar dorsal o nombre…" oninput="timingFilterRunners()">
-  <div id="tmRunnerList">${timingRunnerRows(runners)}</div>`;
+  <input id="tmSearch" value="${esc(timingRunnerQuery)}" placeholder="Buscar dorsal o nombre…" oninput="timingFilterRunners()">
+  <div id="tmRunnerList">${timingRunnerListHtml(runners)}</div>`;
 }
 function timingRunnerRows(runners) {
   if (!runners.length) return '<p class="muted">Todavía no hay corredores. Genera los dorsales o agrégalos a mano.</p>';
   return runners.map(r => `<div class="sec-kv tm-runner" data-bib="${Number(r.bib)}" data-name="${esc((r.name || '').toLowerCase())}"><span><strong>#${Number(r.bib)}</strong> ${esc(r.name || '(sin nombre)')}<br><span class="muted">${esc(r.gender || '—')} · ${r.age != null ? r.age + ' años' : 'sin edad'} · ${esc(r.category || 'sin categoría')}${r.phone ? ' · ' + esc(r.phone) : ''}</span></span><span><button onclick="timingEditRunner(${Number(r.id)})">Editar</button> <button onclick="timingDeleteRunner(${Number(r.id)})">Borrar</button></span></div>`).join('');
 }
+// El buscador filtra sobre TODOS los corredores del evento, no solo
+// sobre la página visible. Dorsal: contiene el texto buscado, y
+// "001" también encuentra el dorsal 1.
+function timingFilteredRunners(runners) {
+  const q = String(timingRunnerQuery || '').trim().toLowerCase();
+  const all = runners || [];
+  if (!q) return all;
+  return all.filter(r => String(Number(r.bib)).includes(q) || (/^\d+$/.test(q) && Number(r.bib) === Number(q)) || String(r.name || '').toLowerCase().includes(q));
+}
+function timingRunnerPaginationHtml(total, page, pages, start, end) {
+  if (total <= TM_RUNNERS_PER_PAGE) return '';
+  return `<div class="row tm-pagination" style="align-items:center;margin:8px 0"><button class="secondary" style="flex:0 0 auto;min-width:0" onclick="timingChangeRunnerPage(-1)"${page <= 1 ? ' disabled' : ''}>Anterior</button><span class="muted" style="flex:1;min-width:120px;text-align:center">${start}-${end} de ${total} · Página ${page} de ${pages}</span><button class="secondary" style="flex:0 0 auto;min-width:0" onclick="timingChangeRunnerPage(1)"${page >= pages ? ' disabled' : ''}>Siguiente</button></div>`;
+}
+// Lista de corredores de 50 en 50 (controles arriba y abajo para no
+// tener que bajar toda la página para avanzar). La página guardada
+// se ajusta si ya no existe (p. ej. tras borrar corredores).
+function timingRunnerListHtml(runners) {
+  const all = runners || [];
+  if (!all.length) return '<p class="muted">Todavía no hay corredores. Genera los dorsales o agrégalos a mano.</p>';
+  const filtered = timingFilteredRunners(all);
+  if (!filtered.length) {
+    timingRunnerPage = 1;
+    return '<p class="muted">No hay corredores que coincidan con la búsqueda.</p>';
+  }
+  const pages = Math.ceil(filtered.length / TM_RUNNERS_PER_PAGE);
+  timingRunnerPage = Math.min(Math.max(1, Math.floor(Number(timingRunnerPage)) || 1), pages);
+  const start = (timingRunnerPage - 1) * TM_RUNNERS_PER_PAGE;
+  const pageRunners = filtered.slice(start, start + TM_RUNNERS_PER_PAGE);
+  const controls = timingRunnerPaginationHtml(filtered.length, timingRunnerPage, pages, start + 1, start + pageRunners.length);
+  return controls + timingRunnerRows(pageRunners) + controls;
+}
+// Al cambiar la búsqueda se vuelve a la página 1 de las
+// coincidencias. Solo se re-renderiza la lista: el buscador no
+// pierde el foco ni el formulario de arriba se toca.
 function timingFilterRunners() {
-  const q = ($('#tmSearch').value || '').trim().toLowerCase();
-  document.querySelectorAll('.tm-runner').forEach(row => {
-    const hit = !q || String(row.dataset.bib).includes(q) || String(row.dataset.name || '').includes(q);
-    row.style.display = hit ? '' : 'none';
-  });
+  const input = $('#tmSearch');
+  timingRunnerQuery = input ? (input.value || '') : '';
+  timingRunnerPage = 1;
+  const list = $('#tmRunnerList');
+  if (list) list.innerHTML = timingRunnerListHtml((timingCurrent && timingCurrent.runners) || []);
+}
+function timingChangeRunnerPage(delta) {
+  timingRunnerPage = (Math.floor(Number(timingRunnerPage)) || 1) + (Number(delta) || 0);
+  const list = $('#tmRunnerList');
+  if (!list) return;
+  list.innerHTML = timingRunnerListHtml((timingCurrent && timingCurrent.runners) || []);
+  const search = $('#tmSearch');
+  if (search && search.scrollIntoView) search.scrollIntoView({ block: 'start' });
 }
 async function timingGenerateBibs() {
   const st = $('#tmGenStatus');
