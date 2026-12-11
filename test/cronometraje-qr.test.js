@@ -87,6 +87,13 @@
 //     rama. WhatsApp: podio general varonil y femenil por
 //     separado y podios de categoría/rama sin generales. Pantalla
 //     y CSV marcan "General".
+// 19. Consulta pública de tiempos (2026-12-11): interruptor por
+//     evento (solo el dueño, apagado por defecto); apagado el
+//     evento no aparece ni responde (404 sin filtrar); encendido,
+//     sin sesión se consulta por dorsal con lugares correctos
+//     (incluido ganador general y camiseta), también en curso;
+//     sin cruzar / inexistente / sin nombre dan mensaje sin
+//     filtrar datos; nunca sale el teléfono.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -407,7 +414,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210i'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210j'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -1079,6 +1086,85 @@ async function callErr(route, body, userId, query) {
   global.URL = RealUrl2;
   if (savedDocument2) Object.defineProperty(global, 'document', savedDocument2); else delete global.document;
   delete global.$; delete global.esc; delete global.api; delete global.timingCurrent; delete global.timingCurrentId; delete global.alert;
+
+  // ---- 19) Consulta pública de tiempos por dorsal ----
+  section = 'consulta pública de tiempos';
+  seedDb(baseDb());
+  const pubEv = (await call('timing-event-create', { name: 'Carrera Consulta Pública', eventDate: '2026-12-20', distance: '6 km' }, 1)).data.event;
+  check('evento nuevo nace con consulta pública apagada', pubEv.publicLookup === false, pubEv);
+  let pubList = (await call('timing-public-events', {}, null)).data.events;
+  check('apagado: no aparece en la lista pública (sin sesión)', !pubList.some(e => e.id === pubEv.id), pubList);
+  let pubErr = await callErr('timing-public-result', {}, null, { eventId: pubEv.id, bib: 1 });
+  check('apagado: la consulta responde 404 sin filtrar el evento', pubErr.ok === false && pubErr.status === 404, pubErr);
+  pubErr = await callErr('timing-event-update', { eventId: pubEv.id, publicLookup: true }, 2);
+  check('atleta no puede encender la consulta pública (403)', pubErr.ok === false && pubErr.status === 403, pubErr);
+  pubErr = await callErr('timing-event-update', { eventId: pubEv.id, publicLookup: true }, null);
+  check('sin sesión no se puede encender la consulta pública (401)', pubErr.ok === false && pubErr.status === 401, pubErr);
+  // Corredores: 4 varonil 30-39 (el 4º gana la categoría), 1
+  // femenil, uno sin cruzar y un dorsal vacío. Con teléfono para
+  // probar que nunca sale.
+  const pubRunners = [
+    [1, 'Primero Varonil', 'V', 35, '30-39', '6461111111'],
+    [2, 'Segundo Varonil', 'V', 36, '30-39', '6462222222'],
+    [3, 'Tercero Varonil', 'V', 37, '30-39', '6463333333'],
+    [4, 'Cuarto Varonil', 'V', 38, '30-39', '6464444444'],
+    [5, 'Primera Femenil', 'F', 33, '30-39', '6465555555'],
+    [6, 'Todavía No Cruza', 'F', 34, '30-39', '6466666666'],
+    [7, '', 'V', null, '', ''],
+  ];
+  for (const [bib, name, gender, age, category, phone] of pubRunners) {
+    await call('timing-runner-add', { eventId: pubEv.id, bib, name, gender, age, category, phone }, 1);
+  }
+  await call('timing-event-start', { eventId: pubEv.id }, 1);
+  const pubStart = Date.now();
+  const pubScanAt = min => new Date(pubStart + min * 60000).toISOString();
+  // scannedAt futuro >2 min se ajusta a ahora en el servidor; para
+  // tiempos distintos se siembran los escaneos directo en la base
+  // local (mismo patrón que computeTimingResults arriba).
+  const pubDb = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  pubDb.timingScans = [1, 2, 3, 4, 5].map((bib, i) => ({ id: bib, eventId: pubEv.id, runnerId: bib, bib, finishTimeMs: (20 + i) * 60000, scannedAt: pubScanAt(20 + i), scannedBy: 1, createdAt: pubScanAt(20 + i) }));
+  pubDb.seq.timingScan = 6;
+  seedDb(pubDb);
+  const pubOn = (await call('timing-event-update', { eventId: pubEv.id, publicLookup: true }, 1)).data.event;
+  check('el dueño enciende la consulta pública', pubOn.publicLookup === true, pubOn);
+  pubList = (await call('timing-public-events', {}, null)).data.events;
+  const pubCard = pubList.find(e => e.id === pubEv.id);
+  check('encendido: aparece en la lista pública con nombre, fecha y estado en curso', !!pubCard && pubCard.name === 'Carrera Consulta Pública' && pubCard.eventDate === '2026-12-20' && pubCard.state === 'En curso', pubList);
+  const pubWin = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 1 })).data;
+  check('ganador general: tarjeta con tiempo, lugar general 1 y generalWinner, sin lugar de categoría', pubWin.found === true && pubWin.hasTime === true && pubWin.name === 'Primero Varonil' && pubWin.finishTime === '00:20:00' && pubWin.position === 1 && pubWin.genderPosition === 1 && pubWin.generalWinner === true && pubWin.categoryPosition === null && pubWin.shirt === true && pubWin.branch === 'Varonil', pubWin);
+  const pubFourth = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 4 })).data;
+  check('4º varonil: lugar 1 de categoría y categoría/rama en curso', pubFourth.hasTime === true && pubFourth.position === 4 && pubFourth.generalWinner === false && pubFourth.categoryPosition === 1 && pubFourth.categoryGenderPosition === 1, pubFourth);
+  const pubFem = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 5 })).data;
+  check('primera femenil: general femenil 1 con camiseta', pubFem.branch === 'Femenil' && pubFem.genderPosition === 1 && pubFem.generalWinner === true && pubFem.shirt === true, pubFem);
+  check('nunca sale el teléfono ni la edad en la respuesta pública', ![pubWin, pubFourth, pubFem].some(d => 'phone' in d || 'age' in d || JSON.stringify(d).includes('646')), [pubWin, pubFourth, pubFem]);
+  const pubNoTime = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 6 })).data;
+  check('sin cruzar: mensaje claro de sin tiempo, sin DNF', pubNoTime.found === true && pubNoTime.hasTime === false && /Todavía no hay tiempo registrado/.test(pubNoTime.message) && !JSON.stringify(pubNoTime).includes('DNF'), pubNoTime);
+  const pubMissing = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 999 })).data;
+  const pubEmpty = (await call('timing-public-result', {}, null, { eventId: pubEv.id, bib: 7 })).data;
+  check('inexistente y sin nombre: mismo mensaje sin filtrar datos', pubMissing.found === false && pubEmpty.found === false && pubMissing.message === pubEmpty.message && !('name' in pubMissing) && !('name' in pubEmpty), [pubMissing, pubEmpty]);
+  pubErr = await callErr('timing-public-result', {}, null, { eventId: pubEv.id, bib: 'abc' });
+  check('dorsal no numérico → 400', pubErr.ok === false && pubErr.status === 400, pubErr);
+  pubErr = await callErr('timing-public-result', {}, null, { eventId: 999999, bib: 1 });
+  check('evento inexistente → 404 igual que apagado', pubErr.ok === false && pubErr.status === 404, pubErr);
+  const pubOff = (await call('timing-event-update', { eventId: pubEv.id, publicLookup: false }, 1)).data.event;
+  pubList = (await call('timing-public-events', {}, null)).data.events;
+  pubErr = await callErr('timing-public-result', {}, null, { eventId: pubEv.id, bib: 1 });
+  check('al apagarla deja de aparecer y de responder', pubOff.publicLookup === false && !pubList.some(e => e.id === pubEv.id) && pubErr.ok === false && pubErr.status === 404, [pubOff, pubList, pubErr]);
+  // Frontend real: interruptor en el detalle y tarjeta pública.
+  check('frontend: interruptor Consulta pública de tiempos en el detalle', appJs.includes('Consulta pública de tiempos') && appJs.includes('toggleTimingPublicLookup') && appJs.includes('onlyclick.com.mx/?tiempos=1'));
+  check('frontend: ?tiempos=1 abre la página pública sin cuenta', appJs.includes("get('tiempos')") && appJs.includes("showView('tiempos')") && appJs.includes('/api/timing-public-events') && appJs.includes('/api/timing-public-result'));
+  const fePubCard = extractFn(appJs, 'publicTimingCardHtml');
+  global.esc = s => String(s == null ? '' : s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
+  const feWinHtml = fePubCard(pubWin);
+  check('tarjeta pública: ganador general se ve como General con camiseta', feWinHtml.includes('Primero Varonil') && feWinHtml.includes('00:20:00') && feWinHtml.includes('General varonil 1') && feWinHtml.includes('Te tocó camiseta'), feWinHtml);
+  const feFourthHtml = fePubCard(pubFourth);
+  check('tarjeta pública: 4º de rama ve su lugar de categoría', feFourthHtml.includes('Lugar en tu categoría y rama: <strong>1</strong>') && !feFourthHtml.includes('General varonil'), feFourthHtml);
+  check('tarjeta pública: sin tiempo e inexistente muestran su mensaje', fePubCard(pubNoTime).includes('Todavía no hay tiempo registrado') && fePubCard(pubMissing).includes('No encontramos ese dorsal'));
+  delete global.esc;
+  const pubIndexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('frontend: vista pública de tiempos en index.html', pubIndexHtml.includes('id="view-tiempos"') && pubIndexHtml.includes('Consulta tu tiempo') && pubIndexHtml.includes('id="ptBib"'));
+  const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  check('server.js: rutas públicas en el mapa explícito (si no, 404 en vivo)', serverJs.includes("'timing-public-events': 'timing-public-events'") && serverJs.includes("'timing-public-result': 'timing-public-result'"));
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
