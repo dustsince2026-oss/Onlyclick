@@ -29,8 +29,9 @@
 //     tiempo = escaneo menos inicio real, en HH:MM:SS.
 //  8. Resultados: lugar general + lugar por categoría + lugar por
 //     categoría y rama (medallas: 3 primeros de cada categoría y
-//     rama); 👕 a los primeros 100. Borrar un escaneo deja volver a
-//     escanear (así se corrige).
+//     rama, sin contar a los ganadores generales); 👕 a los
+//     primeros 100. Borrar un escaneo deja volver a escanear (así
+//     se corrige).
 //  9. Solo el dueño ve y escanea: atleta → 403, sin sesión → 401.
 // 10. Frontend (app.js real, sin jsdom): sección "Cronometraje QR"
 //     solo para el dueño, formulario con los datos CICE, cámara con
@@ -79,6 +80,13 @@
 //     En curso y al reabrir no hay DNF. WhatsApp terminado lleva
 //     el conteo y el CSV las filas DNF al final, sin mover lugares,
 //     podios, camisetas ni el conteo de los que cruzaron.
+// 18. Ganadores generales separados (2026-12-11): los 3 primeros
+//     de cada rama (V/F) no cuentan para categoría ni categoría/
+//     rama; el 4º de cada rama empieza su categoría. Aplica a
+//     Discapacidad y CICE igual. Sin sexo no entra al top 3 de
+//     rama. WhatsApp: podio general varonil y femenil por
+//     separado y podios de categoría/rama sin generales. Pantalla
+//     y CSV marcan "General".
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -199,10 +207,10 @@ async function callErr(route, body, userId, query) {
   const rows = H.computeTimingResults({}, runners, scans);
   const byBib = new Map(rows.map(r => [r.bib, r]));
   check('orden general por tiempo (2, 4, 1, 3)', rows.map(r => r.bib).join(',') === '2,4,1,3', rows);
-  check('Beto lugar general 1, categoría 1, categoría+rama 1', byBib.get(2).position === 1 && byBib.get(2).categoryPosition === 1 && byBib.get(2).categoryGenderPosition === 1, byBib.get(2));
-  check('David lugar general 2 y 1° en 20-29', byBib.get(4).position === 2 && byBib.get(4).categoryPosition === 1 && byBib.get(4).categoryGenderPosition === 1, byBib.get(4));
-  check('Ana lugar general 3, categoría 2, pero 1ª en 15-19 F', byBib.get(1).position === 3 && byBib.get(1).categoryPosition === 2 && byBib.get(1).categoryGenderPosition === 1, byBib.get(1));
-  check('Carmen lugar general 4, categoría 3, 2ª en 15-19 F', byBib.get(3).position === 4 && byBib.get(3).categoryPosition === 3 && byBib.get(3).categoryGenderPosition === 2, byBib.get(3));
+  check('Beto lugar general 1 y ganador general varonil, sin lugar de categoría', byBib.get(2).position === 1 && byBib.get(2).genderPosition === 1 && byBib.get(2).generalWinner === true && byBib.get(2).categoryPosition === null && byBib.get(2).categoryGenderPosition === null, byBib.get(2));
+  check('David lugar general 2 y 2º varonil general, sin lugar 20-29', byBib.get(4).position === 2 && byBib.get(4).genderPosition === 2 && byBib.get(4).generalWinner === true && byBib.get(4).categoryPosition === null, byBib.get(4));
+  check('Ana lugar general 3 y 1ª femenil general, sin lugar 15-19', byBib.get(1).position === 3 && byBib.get(1).genderPosition === 1 && byBib.get(1).generalWinner === true && byBib.get(1).categoryPosition === null && byBib.get(1).categoryGenderPosition === null, byBib.get(1));
+  check('Carmen lugar general 4 y 2ª femenil general, sin lugar 15-19', byBib.get(3).position === 4 && byBib.get(3).genderPosition === 2 && byBib.get(3).generalWinner === true && byBib.get(3).categoryPosition === null, byBib.get(3));
   check('tiempo en HH:MM:SS', byBib.get(2).finishTime === '00:01:00' && byBib.get(1).finishTime === '00:01:30', byBib.get(2));
   check('los 4 llevan camiseta (primeros 100)', rows.every(r => r.shirt === true), rows);
   const rowsNoStart = H.computeTimingResults({}, runners, [{ id: 9, bib: 1, finishTimeMs: null, scannedAt: '2026-12-20T15:31:30.000Z' }]);
@@ -303,9 +311,9 @@ async function callErr(route, body, userId, query) {
   const scan1 = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-1' }, 1);
   check('con hora de inicio: tiempo ≈ 10 min', scan1.ok && scan1.result.data.finishTimeMs > 590000 && scan1.result.data.finishTimeMs < 660000, scan1.ok && scan1.result.data);
   check('tiempo en HH:MM:SS (00:10:xx)', scan1.ok && /^00:10:\d\d$/.test(scan1.result.data.finishTime), scan1.ok && scan1.result.data);
-  check('el escaneo devuelve lugar general 1 y lugar 15-19 F 1', scan1.ok && scan1.result.data.position === 1 && scan1.result.data.categoryPosition === 1 && scan1.result.data.categoryGenderPosition === 1, scan1.ok && scan1.result.data);
+  check('el escaneo devuelve lugar general 1, ganadora general femenil y sin lugar de categoría', scan1.ok && scan1.result.data.position === 1 && scan1.result.data.genderPosition === 1 && scan1.result.data.generalWinner === true && scan1.result.data.categoryPosition === null && scan1.result.data.categoryGenderPosition === null, scan1.ok && scan1.result.data);
   const scan2 = await callErr('timing-scan', { eventId: evTimedId, bib: 2 }, 1);
-  check('respaldo manual por dorsal también registra', scan2.ok && scan2.result.data.bib === 2 && scan2.result.data.position === 2 && scan2.result.data.categoryGenderPosition === 1, scan2.ok && scan2.result.data);
+  check('respaldo manual por dorsal también registra como ganador general varonil', scan2.ok && scan2.result.data.bib === 2 && scan2.result.data.position === 2 && scan2.result.data.genderPosition === 1 && scan2.result.data.generalWinner === true && scan2.result.data.categoryGenderPosition === null, scan2.ok && scan2.result.data);
   const badCode = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-2-abcdef12' }, 1);
   check('QR que no es OC-T-<n> → 400', !badCode.ok && badCode.status === 400, badCode);
   const noRunner = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-99' }, 1);
@@ -317,7 +325,7 @@ async function callErr(route, body, userId, query) {
   section = 'resultados y corrección';
   const res = await callErr('timing-results', {}, 1, { eventId: evTimedId });
   check('resultados ordenados por tiempo (1 antes que 2)', res.ok && res.result.data.results.map(r => r.bib).join(',') === '1,2', res.ok && res.result.data.results);
-  check('resultados traen lugar general y por categoría', res.ok && res.result.data.results[0].position === 1 && res.result.data.results[0].categoryPosition === 1, res.ok && res.result.data.results);
+  check('resultados traen lugar general y marca de ganadora general sin categoría', res.ok && res.result.data.results[0].position === 1 && res.result.data.results[0].generalWinner === true && res.result.data.results[0].categoryPosition === null, res.ok && res.result.data.results);
   check('resultados traen las categorías del evento', res.ok && res.result.data.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', res.ok && res.result.data.categories);
   const scanId1 = res.ok ? res.result.data.results[0].scanId : 0;
   const delScan = await callErr('timing-scan-delete', { eventId: evTimedId, scanId: scanId1 }, 1);
@@ -343,19 +351,18 @@ async function callErr(route, body, userId, query) {
   check('fecha en español: 2026-12-20 → domingo 20 de diciembre de 2026', H.formatTimingDateEs('2026-12-20') === 'domingo 20 de diciembre de 2026');
   check('fecha inválida se devuelve tal cual', H.formatTimingDateEs('x') === 'x');
   const shareRows = [
-    { bib: 12, name: 'Ana López', category: '15-19', finishTimeMs: 1471000, finishTime: '00:24:31', position: 1, categoryPosition: 1 },
-    { bib: 45, name: 'Juan Pérez', category: '20-29', finishTimeMs: 1502000, finishTime: '00:25:02', position: 2, categoryPosition: 1 },
-    { bib: 8, name: 'María Ruiz', category: '15-19', finishTimeMs: 1570000, finishTime: '00:26:10', position: 3, categoryPosition: 2 },
-    { bib: 21, name: 'Luis Gómez', category: '15-19', finishTimeMs: 1600000, finishTime: '00:26:40', position: 4, categoryPosition: 3 },
-    { bib: 33, name: 'Sofía Díaz', category: '15-19', finishTimeMs: 1700000, finishTime: '00:28:20', position: 5, categoryPosition: 4 },
+    { bib: 12, name: 'Ana López', gender: 'F', category: '15-19', finishTimeMs: 1471000, finishTime: '00:24:31', position: 1, genderPosition: 1, generalWinner: true, categoryPosition: null, categoryGenderPosition: null },
+    { bib: 45, name: 'Juan Pérez', gender: 'V', category: '20-29', finishTimeMs: 1502000, finishTime: '00:25:02', position: 2, genderPosition: 1, generalWinner: true, categoryPosition: null, categoryGenderPosition: null },
+    { bib: 8, name: 'María Ruiz', gender: 'F', category: '15-19', finishTimeMs: 1570000, finishTime: '00:26:10', position: 3, genderPosition: 2, generalWinner: true, categoryPosition: null, categoryGenderPosition: null },
+    { bib: 21, name: 'Luis Gómez', gender: 'V', category: '15-19', finishTimeMs: 1600000, finishTime: '00:26:40', position: 4, genderPosition: 2, generalWinner: true, categoryPosition: null, categoryGenderPosition: null },
+    { bib: 33, name: 'Sofía Díaz', gender: 'F', category: '15-19', finishTimeMs: 1700000, finishTime: '00:28:20', position: 5, genderPosition: 3, generalWinner: true, categoryPosition: null, categoryGenderPosition: null },
   ];
   const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:00:00.000Z' };
   const shareText = H.buildTimingWhatsAppText(shareEv, shareRows, 450);
   check('el texto lleva nombre y fecha en español', shareText.includes('12va. Carrera Atlética 6K CICE 2026') && shareText.includes('domingo 20 de diciembre de 2026'), shareText);
   check('el texto dice "Carrera terminada" cuando está finalizada', shareText.includes('✅ Carrera terminada') && !shareText.includes('en curso'), shareText);
-  check('el texto lleva el podio general (3 primeros con tiempo)', shareText.includes('1. Ana López (#12) — 00:24:31') && shareText.includes('2. Juan Pérez (#45) — 00:25:02') && shareText.includes('3. María Ruiz (#8) — 00:26:10'), shareText);
-  check('el texto lleva el podio de cada categoría (15-19 y 20-29)', shareText.includes('📋 15-19:') && shareText.includes('📋 20-29:') && shareText.includes('1. Juan Pérez (#45) — 00:25:02'), shareText);
-  check('el podio por categoría es solo 3 (Sofía, 4ª en 15-19, no sale)', !shareText.includes('Sofía Díaz'), shareText);
+  check('el texto lleva podio general varonil y femenil por separado', shareText.includes('🥇 Podio general varonil:') && shareText.includes('1. Juan Pérez (#45) — 00:25:02') && shareText.includes('2. Luis Gómez (#21) — 00:26:40') && shareText.includes('🥇 Podio general femenil:') && shareText.includes('1. Ana López (#12) — 00:24:31') && shareText.includes('2. María Ruiz (#8) — 00:26:10') && shareText.includes('3. Sofía Díaz (#33) — 00:28:20'), shareText);
+  check('con puros ganadores generales no hay podio de categoría', !shareText.includes('📋'), shareText);
   check('el texto lleva el total que cruzó la meta', shareText.includes('Cruzaron la meta: 5 de 450 corredores.'), shareText);
   const shareTextLive = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, shareRows, 450);
   check('en curso el texto dice "Carrera en curso (avance)"', shareTextLive.includes('⏳ Carrera en curso (avance)') && !shareTextLive.includes('Carrera terminada'), shareTextLive);
@@ -400,7 +407,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210h'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210i'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -869,7 +876,7 @@ async function callErr(route, body, userId, query) {
   for (const fnName of Object.keys(feQueueFns)) delete global[fnName];
 
 
-  // ---- 18) DNF al terminar: registrados que no cruzaron ----
+  // ---- 17) DNF al terminar: registrados que no cruzaron ----
   section = 'DNF al terminar';
   const dnfEvent = { categories: ['15-19', '20-29', '30-39', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:30:00.000Z' };
   const dnfRunners = [
@@ -894,7 +901,7 @@ async function callErr(route, body, userId, query) {
   check('dorsales vacíos o con solo espacios no salen como DNF', !dnfRows.some(r => r.bib === 6 || r.bib === 7), dnfRows.map(r => r.bib));
   const dnfOnly = dnfRows.filter(r => r.dnf);
   check('DNF sin tiempo, hora ni lugares y marcados DNF', dnfOnly.length === 7 && dnfOnly.every(r => r.finishTime === 'DNF' && r.finishTimeMs === null && r.scannedAt === null && r.position === null && r.categoryPosition === null && r.categoryGenderPosition === null && r.shirt === false && r.scanId === null), dnfOnly);
-  check('DNF no mueve lugares de los que cruzaron', dnfRows[0].position === 1 && dnfRows[0].categoryPosition === 1 && dnfRows[1].position === 2 && dnfRows[1].categoryPosition === 2 && dnfRows[1].categoryGenderPosition === 1, dnfRows.slice(0, 2));
+  check('DNF no mueve lugares de los que cruzaron (ambos generales de su rama)', dnfRows[0].position === 1 && dnfRows[0].generalWinner === true && dnfRows[0].categoryPosition === null && dnfRows[1].position === 2 && dnfRows[1].generalWinner === true && dnfRows[1].categoryPosition === null && dnfRows[1].categoryGenderPosition === null, dnfRows.slice(0, 2));
   const liveRows = H.computeTimingResults({ ...dnfEvent, finishedAt: null }, dnfRunners, dnfScans);
   check('en curso no salen DNF (todavía pueden llegar)', liveRows.map(r => r.bib).join(',') === '2,1' && !liveRows.some(r => r.dnf), liveRows);
   const manyFinishers = Array.from({ length: 102 }, (_, i) => ({ id: i + 1, bib: i + 1, name: 'Corredor ' + (i + 1), gender: i % 2 ? 'F' : 'V', age: 30, category: '30-39', phone: '' }));
@@ -936,7 +943,7 @@ async function callErr(route, body, userId, query) {
   const dnfReopenedResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
   check('al reabrir desaparecen los DNF', dnfReopenedResults.ok && dnfReopenedResults.result.data.results.map(r => r.bib).join(',') === '2,1' && dnfReopenedResults.result.data.dnf === 0, dnfReopenedResults.ok && dnfReopenedResults.result.data.results);
   const scanFormerDnf = await callErr('timing-scan', { eventId: evDnfId, code: 'OC-T-3' }, 1);
-  check('una ex DNF escaneada tras reabrir entra normal con lugar', scanFormerDnf.ok && scanFormerDnf.result.data.bib === 3 && scanFormerDnf.result.data.position === 3 && scanFormerDnf.result.data.categoryPosition === 1, scanFormerDnf.ok && scanFormerDnf.result.data);
+  check('una ex DNF escaneada tras reabrir entra normal como 2ª general femenil', scanFormerDnf.ok && scanFormerDnf.result.data.bib === 3 && scanFormerDnf.result.data.position === 3 && scanFormerDnf.result.data.genderPosition === 2 && scanFormerDnf.result.data.generalWinner === true && scanFormerDnf.result.data.categoryPosition === null, scanFormerDnf.ok && scanFormerDnf.result.data);
   await callErr('timing-event-finish', { eventId: evDnfId, finished: true }, 1);
   const dnfFinalResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
   check('al terminar otra vez quedan solo los DNF restantes', dnfFinalResults.ok && dnfFinalResults.result.data.results.map(r => r.bib).join(',') === '2,1,3,6,4' && dnfFinalResults.result.data.dnf === 2 && dnfFinalResults.result.data.results[2].dnf === false, dnfFinalResults.ok && dnfFinalResults.result.data.results);
@@ -948,7 +955,7 @@ async function callErr(route, body, userId, query) {
   check('las funciones de resultados/CSV existen en app.js', typeof feResultsHtml === 'function' && typeof feRecentHtml === 'function' && typeof feDownloadCsv === 'function');
   global.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const feRows = [
-    { scanId: 1, bib: 2, name: 'Beto', gender: 'V', category: '15-19', finishTime: '00:24:00', scannedAt: '2026-12-20T16:54:00.000Z', position: 1, categoryPosition: 1, categoryGenderPosition: 1, shirt: true, dnf: false },
+    { scanId: 1, bib: 2, name: 'Beto', gender: 'V', category: '15-19', finishTime: '00:24:00', scannedAt: '2026-12-20T16:54:00.000Z', position: 1, genderPosition: 1, generalWinner: true, categoryPosition: null, categoryGenderPosition: null, shirt: true, dnf: false },
     { scanId: null, bib: 6, name: 'Elena', gender: 'F', category: '15-19', finishTime: 'DNF', scannedAt: null, position: null, categoryPosition: null, categoryGenderPosition: null, shirt: false, dnf: true },
     { scanId: null, bib: 3, name: 'Carmen', gender: 'F', category: '20-29', finishTime: 'DNF', scannedAt: null, position: null, categoryPosition: null, categoryGenderPosition: null, shirt: false, dnf: true },
   ];
@@ -985,6 +992,93 @@ async function callErr(route, body, userId, query) {
   if (savedDocument) Object.defineProperty(global, 'document', savedDocument); else delete global.document;
   delete global.esc; delete global.timingCurrent; delete global.api; delete global.timingCurrentId; delete global.alert;
   check('frontend: el encabezado no cuenta DNF como llegadas', appJs.includes('results.filter(r => !r.dnf).length') && appJs.includes("dnfCount ? ' · ' + dnfCount + ' DNF'"));
+
+
+  // ---- 18) Ganadores generales separados de categoría ----
+  section = 'ganadores generales separados';
+  const genEvent = { name: 'Prueba generales', eventDate: '2026-12-20', categories: ['Discapacidad', '20-29', '30-39', '40-49', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:30:00.000Z' };
+  const genData = [
+    // bib, nombre, sexo, categoría (orden de llegada)
+    [1, 'Varonil Uno', 'V', '30-39'],
+    [2, 'Femenil Una', 'F', '30-39'],
+    [3, 'Varonil Dos CICE', 'V', 'CICE'],
+    [4, 'Femenil Dos Discapacidad', 'F', 'Discapacidad'],
+    [5, 'Varonil Tres', 'V', '20-29'],
+    [6, 'Femenil Tres', 'F', '20-29'],
+    [7, 'Varonil Cuatro', 'V', '30-39'],
+    [8, 'Femenil Cuatro', 'F', '40-49'],
+    [9, 'Varonil Cinco', 'V', '30-39'],
+    [10, 'Femenil Cinco', 'F', '40-49'],
+    [11, 'Varonil Seis CICE', 'V', 'CICE'],
+    [12, 'Femenil Seis CICE', 'F', 'CICE'],
+    [13, 'Varonil Siete Discapacidad', 'V', 'Discapacidad'],
+    [14, 'Femenil Siete Discapacidad', 'F', 'Discapacidad'],
+    [15, 'Sin Sexo Registrado', '', '30-39'],
+    [16, 'Femenil Ocho', 'F', '20-29'],
+    [17, 'Varonil Ocho', 'V', '20-29'],
+    [18, 'No Cruzó', 'F', '30-39'],
+    [19, '', 'V', '30-39'],
+  ];
+  const genRunners = genData.map(([bib, name, gender, category]) => ({ id: bib, bib, name, gender, age: 35, category, phone: '' }));
+  const genScans = genData.slice(0, 17).map(([bib], i) => ({ id: bib, bib, finishTimeMs: (i + 1) * 60000, scannedAt: new Date(Date.parse('2026-12-20T16:30:00.000Z') + (i + 1) * 60000).toISOString() }));
+  const genRows = H.computeTimingResults(genEvent, genRunners, genScans);
+  const genByBib = new Map(genRows.map(r => [r.bib, r]));
+  check('top 3 varonil y top 3 femenil son ganadores generales sin lugar de categoría',
+    [1, 3, 5].every((bib, i) => genByBib.get(bib).genderPosition === i + 1 && genByBib.get(bib).generalWinner === true && genByBib.get(bib).categoryPosition === null && genByBib.get(bib).categoryGenderPosition === null)
+    && [2, 4, 6].every((bib, i) => genByBib.get(bib).genderPosition === i + 1 && genByBib.get(bib).generalWinner === true && genByBib.get(bib).categoryPosition === null && genByBib.get(bib).categoryGenderPosition === null),
+    genRows.slice(0, 6));
+  check('el 4º varonil queda 1º de su categoría y categoría/rama', genByBib.get(7).genderPosition === 4 && genByBib.get(7).generalWinner === false && genByBib.get(7).categoryPosition === 1 && genByBib.get(7).categoryGenderPosition === 1, genByBib.get(7));
+  check('la 4ª femenil queda 1ª de su categoría y categoría/rama', genByBib.get(8).genderPosition === 4 && genByBib.get(8).generalWinner === false && genByBib.get(8).categoryPosition === 1 && genByBib.get(8).categoryGenderPosition === 1, genByBib.get(8));
+  check('los siguientes de categoría cuentan ya sin generales (30-39 y 40-49)', genByBib.get(9).categoryPosition === 2 && genByBib.get(9).categoryGenderPosition === 2 && genByBib.get(10).categoryPosition === 2 && genByBib.get(10).categoryGenderPosition === 2, [genByBib.get(9), genByBib.get(10)]);
+  check('CICE igual: el general CICE sale y el siguiente CICE es 1º de categoría', genByBib.get(3).generalWinner === true && genByBib.get(11).categoryPosition === 1 && genByBib.get(11).categoryGenderPosition === 1 && genByBib.get(12).categoryPosition === 2 && genByBib.get(12).categoryGenderPosition === 1, [genByBib.get(3), genByBib.get(11), genByBib.get(12)]);
+  check('Discapacidad igual: la general sale y los siguientes cuentan desde 1', genByBib.get(4).generalWinner === true && genByBib.get(13).categoryPosition === 1 && genByBib.get(13).categoryGenderPosition === 1 && genByBib.get(14).categoryPosition === 2 && genByBib.get(14).categoryGenderPosition === 1, [genByBib.get(4), genByBib.get(13), genByBib.get(14)]);
+  check('sin sexo: no entra al top 3 de rama y su categoría cuenta normal', genByBib.get(15).genderPosition === null && genByBib.get(15).generalWinner === false && genByBib.get(15).categoryPosition === 3 && genByBib.get(15).categoryGenderPosition === null, genByBib.get(15));
+  check('20-29 sin generales: 4ª femenil y 4º varonil de la rama pelean la categoría desde 1', genByBib.get(16).categoryPosition === 1 && genByBib.get(16).categoryGenderPosition === 1 && genByBib.get(17).categoryPosition === 2 && genByBib.get(17).categoryGenderPosition === 1, [genByBib.get(16), genByBib.get(17)]);
+  check('camisetas y DNF intactos con generales separados', genRows.slice(0, 17).every(r => r.shirt === true) && genByBib.get(18).dnf === true && genByBib.get(18).shirt === false && genByBib.get(18).generalWinner === false && !genByBib.has(19), genRows.slice(16));
+  const genShare = H.buildTimingWhatsAppText(genEvent, genRows, genRunners.length);
+  const occurrences = (txt, needle) => txt.split(needle).length - 1;
+  check('WhatsApp: podio general varonil separado', genShare.includes('🥇 Podio general varonil:\n1. Varonil Uno (#1)') && genShare.includes('2. Varonil Dos CICE (#3)') && genShare.includes('3. Varonil Tres (#5)'), genShare);
+  check('WhatsApp: podio general femenil separado', genShare.includes('🥇 Podio general femenil:\n1. Femenil Una (#2)') && genShare.includes('2. Femenil Dos Discapacidad (#4)') && genShare.includes('3. Femenil Tres (#6)'), genShare);
+  check('WhatsApp: ningún ganador general aparece en podio de categoría', [1, 2, 3, 4, 5, 6].every(bib => occurrences(genShare, genByBib.get(bib).name) === 1), genShare);
+  check('WhatsApp: podios de categoría/rama empiezan con el 4º de cada rama', genShare.includes('📋 30-39 varonil:\n1. Varonil Cuatro (#7)') && genShare.includes('📋 40-49 femenil:\n1. Femenil Cuatro (#8)') && genShare.includes('📋 CICE varonil:\n1. Varonil Seis CICE (#11)') && genShare.includes('📋 Discapacidad femenil:\n1. Femenil Siete Discapacidad (#14)'), genShare);
+  check('WhatsApp terminado conserva cruzaron y DNF', genShare.includes('Cruzaron la meta: 17 de 19 corredores.') && genShare.includes('No cruzaron (DNF): 1.'), genShare);
+  const genShareLive = H.buildTimingWhatsAppText({ ...genEvent, finishedAt: null }, H.computeTimingResults({ ...genEvent, finishedAt: null }, genRunners, genScans), genRunners.length);
+  check('WhatsApp avance: mismos podios separados y sin conteo DNF', genShareLive.includes('Carrera en curso (avance)') && genShareLive.includes('🥇 Podio general varonil:') && genShareLive.includes('🥇 Podio general femenil:') && genShareLive.includes('📋 30-39 varonil:\n1. Varonil Cuatro (#7)') && !genShareLive.includes('No cruzaron (DNF)'), genShareLive);
+
+  // Frontend real: tarjeta al escanear, tabla y CSV marcan General.
+  const feShowScanResult = extractFn(appJs, 'timingShowScanResult');
+  check('la función de tarjeta de escaneo existe en app.js', typeof feShowScanResult === 'function');
+  global.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const scanBox = { innerHTML: '' };
+  const scanStatus = { textContent: 'x' };
+  global.$ = sel => sel === '#tmScanResult' ? scanBox : scanStatus;
+  feShowScanResult({ bib: 1, name: 'Varonil Uno', gender: 'V', category: '30-39', finishTime: '00:20:00', position: 1, genderPosition: 1, generalWinner: true, categoryPosition: null, categoryGenderPosition: null, shirt: true, totalScanned: 1 });
+  check('tarjeta al escanear: ganador general muestra General y no lugar de categoría', scanBox.innerHTML.includes('🏆 General varonil 1') && scanBox.innerHTML.includes('Categoría: General') && !scanBox.innerHTML.includes('Lugar 30-39'), scanBox.innerHTML);
+  feShowScanResult({ bib: 7, name: 'Varonil Cuatro', gender: 'V', category: '30-39', finishTime: '00:26:00', position: 7, genderPosition: 4, generalWinner: false, categoryPosition: 1, categoryGenderPosition: 1, shirt: true, totalScanned: 7 });
+  check('tarjeta al escanear: el 4º de rama muestra lugar 1 de categoría', scanBox.innerHTML.includes('Lugar 30-39: 1') && scanBox.innerHTML.includes('Lugar 30-39 V: 1') && !scanBox.innerHTML.includes('Categoría: General'), scanBox.innerHTML);
+  const genHtml = feResultsHtml(genEvent, genRows);
+  check('tabla de resultados: generales marcados General y 4º con lugar 1', genHtml.includes('<td>General</td><td>General</td>') && genHtml.includes('Varonil Cuatro') && genHtml.includes('Los 3 primeros de cada rama son generales'), genHtml.slice(0, 1200));
+  let genCsvParts = null;
+  const RealBlob2 = global.Blob;
+  const RealUrl2 = global.URL;
+  const savedDocument2 = Object.getOwnPropertyDescriptor(global, 'document');
+  global.Blob = class extends RealBlob2 { constructor(parts, opts) { super(parts, opts); genCsvParts = parts; } };
+  global.URL = { createObjectURL: () => 'blob:generales-test', revokeObjectURL: () => {} };
+  Object.defineProperty(global, 'document', { configurable: true, writable: true, value: { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } } });
+  global.api = async () => ({ results: genRows });
+  global.timingCurrent = { results: genRows, runners: genRunners };
+  global.timingCurrentId = 999;
+  global.alert = () => {};
+  await feDownloadCsv();
+  const genCsvLines = (genCsvParts ? String(genCsvParts[0]) : '').replace(/^\ufeff/, '').split('\r\n');
+  const csvLineFor = bib => genCsvLines.find(line => line.includes(',"' + bib + '",')) || '';
+  check('CSV: ganador general lleva General en lugares de categoría', csvLineFor(1).startsWith('"1","General","General","Sí","1","Varonil Uno"'), csvLineFor(1));
+  check('CSV: 4º de rama lleva lugar 1 de categoría y categoría/rama', csvLineFor(7).startsWith('"7","1","1","Sí","7","Varonil Cuatro"'), csvLineFor(7));
+  check('CSV: DNF sigue al final sin lugares', genCsvLines[genCsvLines.length - 1].includes('"No Cruzó"') && genCsvLines[genCsvLines.length - 1].endsWith('"DNF",""'), genCsvLines[genCsvLines.length - 1]);
+  global.Blob = RealBlob2;
+  global.URL = RealUrl2;
+  if (savedDocument2) Object.defineProperty(global, 'document', savedDocument2); else delete global.document;
+  delete global.$; delete global.esc; delete global.api; delete global.timingCurrent; delete global.timingCurrentId; delete global.alert;
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
