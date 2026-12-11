@@ -2127,6 +2127,444 @@ async function scanKitQr(raceId) {
   }
 }
 
+// ---- Cronometraje QR privado (2026-12-10) ----
+// Evento de prueba, solo el dueño: crea el evento, mete los
+// corredores a mano (formato en papel: dorsal, nombre, sexo F/V,
+// edad, categoría, teléfono) o genera los dorsales, y escanea los QR
+// OC-T-<dorsal> en la meta. El tiempo es hora de escaneo menos hora
+// de inicio; un solo escaneo por dorsal. Sin playera: no hay playera
+// en este evento (la camiseta es para los primeros 100 en cruzar).
+let timingCurrent = null;
+let timingCurrentId = null;
+let timingTab = 'runners';
+let timingScanStream = null;
+let timingEditId = null;
+
+// Datos de la 12va. Carrera Atlética 6K CICE 2026 (flyer oficial):
+// fecha confirmada 2026-12-20 (reprogramada del 13), salida 08:30.
+const TM_DEFAULTS = { name: '12va. Carrera Atlética 6K CICE 2026', date: '2026-12-20', time: '08:30', location: 'Colegio de Ingenieros Civiles de Ensenada, A.C. (Calle Lisboa #53, Col. Ampliación Moderna)', distance: '6 km', organizer: 'Colegio de Ingenieros Civiles de Ensenada, A.C.' };
+const TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'];
+
+function timingStartAtIso(dateVal, timeVal) {
+  if (!dateVal || !timeVal) return null;
+  const d = new Date(dateVal + 'T' + timeVal + ':00');
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+async function loadTiming() {
+  const box = $('#timingBox');
+  if (!box) return;
+  if (timingCurrentId) { stopTimingScan(); openTimingEvent(timingCurrentId); return; }
+  try {
+    const data = await api('/api/timing-events');
+    const evs = data.events || [];
+    box.innerHTML = `
+    <div class="sec-field"><label class="sec-label" for="tmName">Nombre del evento</label><input id="tmName" value="${esc(TM_DEFAULTS.name)}"></div>
+    <div class="sec-row3">
+      <div class="sec-field"><label class="sec-label" for="tmDate">Fecha</label><input id="tmDate" type="date" value="${TM_DEFAULTS.date}"></div>
+      <div class="sec-field"><label class="sec-label" for="tmTime">Hora de salida</label><input id="tmTime" type="time" value="${TM_DEFAULTS.time}"></div>
+      <div class="sec-field"><label class="sec-label" for="tmDistance">Distancia</label><input id="tmDistance" value="${esc(TM_DEFAULTS.distance)}"></div>
+    </div>
+    <div class="sec-field"><label class="sec-label" for="tmLocation">Salida y meta</label><input id="tmLocation" value="${esc(TM_DEFAULTS.location)}"></div>
+    <div class="sec-field"><label class="sec-label" for="tmOrganizer">Organizador</label><input id="tmOrganizer" value="${esc(TM_DEFAULTS.organizer)}"></div>
+    <div class="sec-field"><label class="sec-label" for="tmCats">Categorías (una por línea)</label><textarea id="tmCats" rows="4">${TM_DEFAULT_CATS.join('\n')}</textarea></div>
+    <button class="primary sec-btn-gold" onclick="createTimingEvent()">Crear evento de cronometraje</button>
+    <p id="tmCreateStatus" class="muted"></p>
+    <div class="sec-divider"></div>
+    <div class="sec-subhead">Mis eventos de cronometraje</div>
+    ${evs.length ? evs.map(e => `<div class="sec-kv"><span><strong>${esc(e.name)}</strong><br><span class="muted">${esc(e.eventDate || 'sin fecha')} · ${esc(e.distance || '')} · ${esc(e.location || '')}</span></span><span><button onclick="openTimingEvent(${Number(e.id)})">Abrir</button></span></div>`).join('') : '<p class="muted">Todavía no hay eventos de cronometraje.</p>'}`;
+  } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo cargar el cronometraje.') + '</p>'; }
+}
+
+async function createTimingEvent() {
+  const st = $('#tmCreateStatus');
+  const dateVal = $('#tmDate').value;
+  const timeVal = $('#tmTime').value;
+  const body = { name: ($('#tmName').value || '').trim(), eventDate: dateVal, startAt: timingStartAtIso(dateVal, timeVal), location: ($('#tmLocation').value || '').trim(), distance: ($('#tmDistance').value || '').trim(), organizer: ($('#tmOrganizer').value || '').trim(), categories: ($('#tmCats').value || '').split(/\n/).map(s => s.trim()).filter(Boolean) };
+  if (!body.name) { if (st) st.textContent = 'Ponle un nombre al evento.'; return; }
+  if (st) st.textContent = 'Creando evento…';
+  try {
+    const r = await api('/api/timing-event-create', { method: 'POST', body: JSON.stringify(body) });
+    timingTab = 'runners';
+    openTimingEvent(r.event.id);
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+
+async function openTimingEvent(id) {
+  const box = $('#timingBox');
+  if (!box) return;
+  timingCurrentId = id;
+  timingEditId = null;
+  try {
+    timingCurrent = await api('/api/timing-event-get?id=' + Number(id));
+    renderTimingDetail();
+  } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo abrir el evento.') + '</p><button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Volver</button>'; }
+}
+async function refreshTimingEvent() {
+  if (!timingCurrentId) return;
+  try { timingCurrent = await api('/api/timing-event-get?id=' + Number(timingCurrentId)); renderTimingDetail(); } catch (_) {}
+}
+function timingShowTab(tab) {
+  timingTab = tab;
+  ['runners', 'scan', 'results'].forEach(t => {
+    const el = document.getElementById('tmTab-' + t);
+    if (el) el.classList.toggle('hidden', t !== tab);
+  });
+  document.querySelectorAll('[data-tmtab]').forEach(b => {
+    const on = b.dataset.tmtab === tab;
+    b.classList.toggle('primary', on);
+    b.classList.toggle('secondary', !on);
+  });
+  if (tab !== 'scan') stopTimingScan();
+}
+
+function renderTimingDetail() {
+  const box = $('#timingBox');
+  if (!box || !timingCurrent) return;
+  const ev = timingCurrent.event;
+  const runners = timingCurrent.runners || [];
+  const results = timingCurrent.results || [];
+  box.innerHTML = `
+  <button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Todos los eventos</button>
+  <h3>${esc(ev.name)}</h3>
+  <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(String(ev.startAt).slice(11, 16)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>${esc(ev.location || '')} · ${esc(ev.organizer || '')}</p>
+  <p class="muted">${runners.length} corredores · ${results.length} llegadas registradas</p>
+  ${ev.finishedAt ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : '<p class="muted">⏳ Carrera en curso</p>'}
+  <div class="row">
+    ${ev.finishedAt ? '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>' : '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>'}
+    <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
+  </div>
+  <div class="row">
+    <button data-tmtab="runners" class="${timingTab === 'runners' ? 'primary' : 'secondary'}" onclick="timingShowTab('runners')">Corredores</button>
+    <button data-tmtab="scan" class="${timingTab === 'scan' ? 'primary' : 'secondary'}" onclick="timingShowTab('scan')">Escanear en meta</button>
+    <button data-tmtab="results" class="${timingTab === 'results' ? 'primary' : 'secondary'}" onclick="timingShowTab('results')">Resultados</button>
+  </div>
+  <div id="tmTab-runners" class="${timingTab === 'runners' ? '' : 'hidden'}">${timingRunnersHtml(ev, runners)}</div>
+  <div id="tmTab-scan" class="${timingTab === 'scan' ? '' : 'hidden'}">${timingScanHtml(ev)}</div>
+  <div id="tmTab-results" class="${timingTab === 'results' ? '' : 'hidden'}">${timingResultsHtml(ev, results)}</div>
+  <div class="sec-divider"></div>
+  <button class="secondary" onclick="toggleTimingEdit()">Editar evento y categorías</button>
+  <div id="tmEditBox" class="hidden">${timingEditHtml(ev)}</div>
+  <p></p>
+  <button class="secondary" onclick="deleteTimingEvent()">Borrar este evento</button>
+  <p id="tmStatus" class="muted"></p>`;
+}
+
+function timingRunnersHtml(ev, runners) {
+  const cats = ev.categories || [];
+  const datalist = cats.length ? `<datalist id="tmCatList">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>` : '';
+  return `
+  <div class="sec-subhead">Generar dorsales</div>
+  <p class="muted">Crea los dorsales 1..N de un clic (sin nombre; los llenas después al capturar los formatos). Si ya hay algunos, solo agrega los que faltan.</p>
+  <div class="row"><input id="tmGenCount" type="number" value="450" min="1" max="2000" style="width:110px"><button class="primary" onclick="timingGenerateBibs()">Generar dorsales</button></div>
+  <p id="tmGenStatus" class="muted"></p>
+  <div class="sec-divider"></div>
+  <div class="sec-subhead">Agregar un corredor</div>
+  <p class="muted">Mismos campos que el formato en papel. Sin playera: no hay playera en este evento.</p>
+  <div class="sec-row3">
+    <div class="sec-field"><label class="sec-label">Dorsal</label><input id="tmBib" type="number" inputmode="numeric" placeholder="Ej. 12"></div>
+    <div class="sec-field"><label class="sec-label">Nombre</label><input id="tmRunnerName" placeholder="Nombre completo"></div>
+    <div class="sec-field"><label class="sec-label">Sexo (F/V)</label><select id="tmGender"><option value="">—</option><option value="F">F</option><option value="V">V</option></select></div>
+  </div>
+  <div class="sec-row3">
+    <div class="sec-field"><label class="sec-label">Edad</label><input id="tmAge" type="number" inputmode="numeric" placeholder="Ej. 34"></div>
+    <div class="sec-field"><label class="sec-label">Categoría</label><input id="tmCategory" list="tmCatList" placeholder="Ej. 30-39">${datalist}</div>
+    <div class="sec-field"><label class="sec-label">Teléfono (opcional)</label><input id="tmPhone" inputmode="tel" placeholder="Ej. 6461234567"></div>
+  </div>
+  <div class="row"><button class="primary" id="tmAddBtn" onclick="timingAddRunner()">Agregar corredor</button><button class="secondary hidden" id="tmCancelEdit" onclick="timingCancelEdit()">Cancelar edición</button></div>
+  <p id="tmAddStatus" class="muted"></p>
+  <div class="sec-divider"></div>
+  <div class="sec-subhead">Carga masiva</div>
+  <p class="muted">Pega una línea por corredor, en este orden: dorsal, nombre, sexo, edad, categoría, teléfono.</p>
+  <textarea id="tmBulk" rows="4" placeholder="12, Ana López, F, 17, 15-19, 6461234567&#10;13, Juan Pérez, V, 34, 30-39,"></textarea>
+  <button class="primary" onclick="timingBulkRunners()">Cargar lista</button>
+  <p id="tmBulkStatus" class="muted"></p>
+  <div class="sec-divider"></div>
+  <div class="sec-subhead">Corredores (${runners.length})</div>
+  <input id="tmSearch" placeholder="Buscar dorsal o nombre…" oninput="timingFilterRunners()">
+  <div id="tmRunnerList">${timingRunnerRows(runners)}</div>`;
+}
+function timingRunnerRows(runners) {
+  if (!runners.length) return '<p class="muted">Todavía no hay corredores. Genera los dorsales o agrégalos a mano.</p>';
+  return runners.map(r => `<div class="sec-kv tm-runner" data-bib="${Number(r.bib)}" data-name="${esc((r.name || '').toLowerCase())}"><span><strong>#${Number(r.bib)}</strong> ${esc(r.name || '(sin nombre)')}<br><span class="muted">${esc(r.gender || '—')} · ${r.age != null ? r.age + ' años' : 'sin edad'} · ${esc(r.category || 'sin categoría')}${r.phone ? ' · ' + esc(r.phone) : ''}</span></span><span><button onclick="timingEditRunner(${Number(r.id)})">Editar</button> <button onclick="timingDeleteRunner(${Number(r.id)})">Borrar</button></span></div>`).join('');
+}
+function timingFilterRunners() {
+  const q = ($('#tmSearch').value || '').trim().toLowerCase();
+  document.querySelectorAll('.tm-runner').forEach(row => {
+    const hit = !q || String(row.dataset.bib).includes(q) || String(row.dataset.name || '').includes(q);
+    row.style.display = hit ? '' : 'none';
+  });
+}
+async function timingGenerateBibs() {
+  const st = $('#tmGenStatus');
+  const count = Math.floor(Number(($('#tmGenCount') || {}).value)) || 450;
+  if (st) st.textContent = 'Generando dorsales…';
+  try {
+    const r = await api('/api/timing-runners-generate', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, count }) });
+    if (st) st.textContent = 'Listo: ' + r.created + ' dorsales nuevos (ya había ' + r.skipped + '). Total: ' + r.total + '.';
+    refreshTimingEvent();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function timingAddRunner() {
+  const st = $('#tmAddStatus');
+  const body = { eventId: timingCurrentId, bib: Number(($('#tmBib') || {}).value), name: ($('#tmRunnerName') || {}).value || '', gender: ($('#tmGender') || {}).value || '', age: ($('#tmAge') || {}).value || '', category: ($('#tmCategory') || {}).value || '', phone: ($('#tmPhone') || {}).value || '' };
+  if (!body.bib) { if (st) st.textContent = 'Escribe el dorsal.'; return; }
+  if (st) st.textContent = timingEditId ? 'Guardando cambios…' : 'Agregando corredor…';
+  try {
+    let r;
+    if (timingEditId) r = await api('/api/timing-runner-update', { method: 'POST', body: JSON.stringify({ ...body, runnerId: timingEditId }) });
+    else r = await api('/api/timing-runner-add', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = (timingEditId ? 'Cambios guardados: ' : 'Corredor agregado: ') + 'dorsal ' + r.runner.bib + (r.runner.name ? ' · ' + r.runner.name : '') + '.';
+    timingEditId = null;
+    refreshTimingEvent();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+function timingEditRunner(runnerId) {
+  const r = (timingCurrent.runners || []).find(x => Number(x.id) === Number(runnerId));
+  if (!r) return;
+  timingEditId = r.id;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; };
+  set('tmBib', r.bib); set('tmRunnerName', r.name); set('tmGender', r.gender); set('tmAge', r.age); set('tmCategory', r.category); set('tmPhone', r.phone);
+  const bibEl = document.getElementById('tmBib'); if (bibEl) bibEl.disabled = true;
+  const btn = $('#tmAddBtn'); if (btn) btn.textContent = 'Guardar cambios';
+  const cancel = $('#tmCancelEdit'); if (cancel) cancel.classList.remove('hidden');
+  const st = $('#tmAddStatus'); if (st) st.textContent = 'Editando dorsal ' + r.bib + '.';
+  const bibInput = document.getElementById('tmBib'); if (bibInput) bibInput.scrollIntoView({ block: 'center' });
+}
+function timingCancelEdit() {
+  timingEditId = null;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  set('tmBib', ''); set('tmRunnerName', ''); set('tmGender', ''); set('tmAge', ''); set('tmCategory', ''); set('tmPhone', '');
+  const bibEl = document.getElementById('tmBib'); if (bibEl) bibEl.disabled = false;
+  const btn = $('#tmAddBtn'); if (btn) btn.textContent = 'Agregar corredor';
+  const cancel = $('#tmCancelEdit'); if (cancel) cancel.classList.add('hidden');
+}
+async function timingDeleteRunner(runnerId) {
+  if (!confirm('¿Borrar este corredor? Si ya tiene tiempo registrado, primero borra su escaneo en Resultados.')) return;
+  try { await api('/api/timing-runner-delete', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, runnerId }) }); refreshTimingEvent(); }
+  catch (e) { alert(e.message); }
+}
+async function timingBulkRunners() {
+  const st = $('#tmBulkStatus');
+  const lines = ($('#tmBulk') || {}).value || '';
+  if (!lines.trim()) { if (st) st.textContent = 'Pega la lista primero.'; return; }
+  if (st) st.textContent = 'Cargando lista…';
+  try {
+    const r = await api('/api/timing-runners-bulk', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, lines }) });
+    let msg = 'Listo: ' + r.created + ' corredores de ' + r.total + ' líneas.';
+    if (r.errors && r.errors.length) msg += ' Errores: ' + r.errors.slice(0, 5).map(e => 'línea ' + e.line + ' (' + e.reason + ')').join(', ') + (r.errors.length > 5 ? ' y ' + (r.errors.length - 5) + ' más.' : '');
+    if (st) st.textContent = msg;
+    refreshTimingEvent();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+
+function timingScanHtml(ev) {
+  if (ev.finishedAt) return `<p><span class="sec-pill">✅ Carrera terminada</span></p><p class="muted">El escaneo está cerrado: ya no se registran más llegadas. Si fue por error, reabre la carrera con el botón de arriba. Los resultados están en la pestaña Resultados.</p>`;
+  return `
+  <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal.</p>
+  <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
+  <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button></div>
+  <div class="sec-row3">
+    <div class="sec-field"><label class="sec-label">Código QR</label><input id="tmCode" placeholder="OC-T-123" autocomplete="off"></div>
+    <div class="sec-field"><label class="sec-label">o dorsal</label><input id="tmScanBib" type="number" inputmode="numeric" placeholder="Ej. 123"></div>
+    <div class="sec-field"><label class="sec-label">&nbsp;</label><button class="primary" onclick="timingScanManual()">Registrar llegada</button></div>
+  </div>
+  <div id="tmScanResult"></div>
+  <p id="tmScanStatus" class="muted"></p>
+  <div class="sec-divider"></div>
+  <div class="sec-subhead">Últimas llegadas</div>
+  <div id="tmRecentList">${timingRecentHtml()}</div>`;
+}
+function timingRecentHtml() {
+  const results = (timingCurrent && timingCurrent.results) || [];
+  const recent = results.slice().sort((a, b) => String(b.scannedAt || '').localeCompare(String(a.scannedAt || ''))).slice(0, 8);
+  if (!recent.length) return '<p class="muted">Todavía no hay llegadas registradas.</p>';
+  return recent.map(r => `<div class="sec-kv"><span><strong>#${Number(r.bib)}</strong> ${esc(r.name || '(sin nombre)')} · ${esc(r.finishTime || 'sin hora de inicio')}</span><span class="muted">Lugar ${r.position != null ? r.position : '—'}</span></div>`).join('');
+}
+async function timingScanManual() {
+  const code = ($('#tmCode').value || '').trim();
+  const bib = ($('#tmScanBib').value || '').trim();
+  if (code) return timingScanByCode(code);
+  if (bib) return timingScanByBib(Number(bib));
+  const st = $('#tmScanStatus'); if (st) st.textContent = 'Escanea el QR o escribe el dorsal.';
+}
+async function timingScanByBib(bib) {
+  const st = $('#tmScanStatus');
+  if (st) st.textContent = 'Registrando llegada…';
+  try {
+    const r = await api('/api/timing-scan', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, bib }) });
+    timingShowScanResult(r);
+    refreshTimingScanList();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function timingScanByCode(code) {
+  const st = $('#tmScanStatus');
+  if (st) st.textContent = 'Registrando llegada…';
+  try {
+    const r = await api('/api/timing-scan', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, code }) });
+    timingShowScanResult(r);
+    const input = $('#tmCode'); if (input) input.value = '';
+    refreshTimingScanList();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function refreshTimingScanList() {
+  try {
+    const data = await api('/api/timing-results?eventId=' + Number(timingCurrentId));
+    if (timingCurrent) timingCurrent.results = data.results;
+    const list = $('#tmRecentList');
+    if (list) list.innerHTML = timingRecentHtml();
+  } catch (_) {}
+}
+function timingShowScanResult(r) {
+  const box = $('#tmScanResult');
+  const st = $('#tmScanStatus');
+  if (st) st.textContent = '';
+  if (!box) return;
+  box.innerHTML = `<div class="sec-card" style="text-align:center">
+    <div style="font-size:44px;font-weight:800">#${Number(r.bib)}</div>
+    <div style="font-size:18px"><strong>${esc(r.name || '(sin nombre)')}</strong>${r.category ? ' · ' + esc(r.category) : ''}</div>
+    <div style="font-size:32px;font-weight:700">${esc(r.finishTime || 'sin hora de inicio')}</div>
+    <div class="muted">Lugar general: ${r.position != null ? r.position : '—'}${r.categoryPosition != null ? ' · Lugar ' + esc(r.category) + ': ' + r.categoryPosition : ''}${r.categoryGenderPosition != null ? ' · Lugar ' + esc(r.category) + ' ' + esc(r.gender || '') + ': ' + r.categoryGenderPosition : ''}</div>
+    ${r.shirt ? '<div>👕 Camiseta (entre los primeros 100)</div>' : ''}
+    <div class="muted">Llegadas registradas: ${r.totalScanned}</div>
+  </div>`;
+}
+function stopTimingScan() {
+  if (timingScanStream) { timingScanStream.getTracks().forEach(t => t.stop()); timingScanStream = null; }
+  const v = document.getElementById('tmVideo');
+  if (v) { v.style.display = 'none'; v.srcObject = null; }
+}
+async function scanTimingQr() {
+  const st = $('#tmScanStatus');
+  const video = $('#tmVideo');
+  if (!('BarcodeDetector' in window)) { if (st) st.textContent = 'Este teléfono no tiene lector de QR en el navegador: escribe el código a mano.'; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (st) st.textContent = 'No se puede usar la cámara: escribe el código a mano.'; return; }
+  try {
+    stopTimingScan();
+    timingScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (!video) return;
+    video.srcObject = timingScanStream;
+    video.style.display = '';
+    await video.play();
+    if (st) st.textContent = 'Apunta la cámara al QR de la calcomanía…';
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    let lastCode = '';
+    const tick = async () => {
+      if (!timingScanStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes && codes.length) {
+          const code = codes[0].rawValue || '';
+          if (code && code !== lastCode) {
+            lastCode = code;
+            timingScanByCode(code);
+          }
+        }
+      } catch (_) {}
+      if (timingScanStream) setTimeout(tick, 400);
+    };
+    tick();
+  } catch (e) {
+    if (st) st.textContent = 'No se pudo abrir la cámara: escribe el código a mano.';
+    stopTimingScan();
+  }
+}
+
+function timingResultsHtml(ev, results) {
+  if (!results.length) return '<p class="muted">Todavía no hay llegadas registradas.</p>';
+  const rows = results.map(r => `<tr><td>${r.position != null ? r.position : '—'}</td><td>${r.categoryPosition != null ? r.categoryPosition : '—'}</td><td>${r.categoryGenderPosition != null ? r.categoryGenderPosition : '—'}</td><td>${r.shirt ? '👕' : ''}</td><td>${Number(r.bib)}</td><td>${esc(r.name || '(sin nombre)')}</td><td>${esc(r.gender || '—')}</td><td>${esc(r.category || '—')}</td><td><strong>${esc(r.finishTime || '—')}</strong></td><td>${esc(String(r.scannedAt || '').slice(11, 19))}</td><td><button onclick="timingDeleteScan(${Number(r.scanId)})">Borrar</button></td></tr>`).join('');
+  return `<p class="muted">Lugar general, lugar en su categoría y lugar en su categoría y rama (así se dan las medallas: 3 primeros de cada categoría y rama). 👕 = camiseta (primeros 100 en cruzar la meta).</p>
+  <div class="row"><button class="primary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button><button class="secondary" onclick="downloadTimingCsv()">Descargar resultados (CSV)</button></div>
+  <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Lugar</th><th>Lugar cat.</th><th>Lugar cat./rama</th><th>👕</th><th>Dorsal</th><th>Nombre</th><th>Sexo</th><th>Categoría</th><th>Tiempo</th><th>Hora</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+async function timingDeleteScan(scanId) {
+  if (!confirm('¿Borrar este escaneo? El corredor queda sin tiempo y se puede volver a escanear.')) return;
+  try { await api('/api/timing-scan-delete', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, scanId }) }); refreshTimingEvent(); }
+  catch (e) { alert(e.message); }
+}
+// Finalizar / reabrir la carrera (solo el dueño, con confirmación).
+// Al finalizar se cierra el escaneo y se abre la pantalla de
+// resultados; si se picó por error, se reabre.
+async function finishTimingEvent() {
+  if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
+  try {
+    await api('/api/timing-event-finish', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, finished: true }) });
+    timingTab = 'results';
+    refreshTimingEvent();
+  } catch (e) { alert(e.message); }
+}
+async function reopenTimingEvent() {
+  if (!confirm('¿Reabrir la carrera? El escaneo vuelve a aceptar llegadas.')) return;
+  try {
+    await api('/api/timing-event-finish', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, finished: false }) });
+    refreshTimingEvent();
+  } catch (e) { alert(e.message); }
+}
+// Compartir el resumen por WhatsApp: el texto lo arma el servidor
+// (podios + total) y dice si la carrera sigue en curso o ya terminó.
+async function shareTimingWhatsApp() {
+  try {
+    const r = await api('/api/timing-share?eventId=' + Number(timingCurrentId));
+    window.open(r.waUrl, '_blank');
+  } catch (e) { alert(e.message); }
+}
+async function downloadTimingCsv() {
+  let data;
+  try { data = await api('/api/timing-results?eventId=' + Number(timingCurrentId)); }
+  catch (e) { alert(e.message); return; }
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = ['Lugar,Lugar categoría,Lugar categoría y rama,Camiseta,Dorsal,Nombre,Sexo,Edad,Categoría,Teléfono,Tiempo,Hora de llegada'];
+  const byBib = new Map(((timingCurrent && timingCurrent.runners) || []).map(r => [Number(r.bib), r]));
+  for (const r of (data.results || [])) {
+    const run = byBib.get(Number(r.bib)) || {};
+    lines.push([r.position != null ? r.position : '', r.categoryPosition != null ? r.categoryPosition : '', r.categoryGenderPosition != null ? r.categoryGenderPosition : '', r.shirt ? 'Sí' : 'No', r.bib, r.name, r.gender, run.age != null ? run.age : '', r.category, run.phone || '', r.finishTime, r.scannedAt || ''].map(q).join(','));
+  }
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'resultados-cronometraje-' + Number(timingCurrentId) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function toggleTimingEdit() {
+  const box = $('#tmEditBox');
+  if (box) box.classList.toggle('hidden');
+}
+function timingEditHtml(ev) {
+  const startTime = ev.startAt ? String(ev.startAt).slice(11, 16) : '';
+  return `
+  <div class="sec-field"><label class="sec-label">Nombre del evento</label><input id="tmEditName" value="${esc(ev.name)}"></div>
+  <div class="sec-row3">
+    <div class="sec-field"><label class="sec-label">Fecha</label><input id="tmEditDate" type="date" value="${esc(ev.eventDate || '')}"></div>
+    <div class="sec-field"><label class="sec-label">Hora de salida</label><input id="tmEditTime" type="time" value="${esc(startTime)}"></div>
+    <div class="sec-field"><label class="sec-label">Distancia</label><input id="tmEditDistance" value="${esc(ev.distance || '')}"></div>
+  </div>
+  <div class="sec-field"><label class="sec-label">Salida y meta</label><input id="tmEditLocation" value="${esc(ev.location || '')}"></div>
+  <div class="sec-field"><label class="sec-label">Organizador</label><input id="tmEditOrganizer" value="${esc(ev.organizer || '')}"></div>
+  <div class="sec-field"><label class="sec-label">Categorías (una por línea)</label><textarea id="tmEditCats" rows="4">${esc((ev.categories || []).join('\n'))}</textarea></div>
+  <button class="primary" onclick="timingSaveEdit()">Guardar cambios</button>
+  <p id="tmEditStatus" class="muted"></p>`;
+}
+async function timingSaveEdit() {
+  const st = $('#tmEditStatus');
+  const dateVal = $('#tmEditDate').value;
+  const timeVal = $('#tmEditTime').value;
+  const body = { eventId: timingCurrentId, name: ($('#tmEditName').value || '').trim(), eventDate: dateVal, startAt: timingStartAtIso(dateVal, timeVal), location: ($('#tmEditLocation').value || '').trim(), distance: ($('#tmEditDistance').value || '').trim(), organizer: ($('#tmEditOrganizer').value || '').trim(), categories: ($('#tmEditCats').value || '').split(/\n/).map(s => s.trim()).filter(Boolean) };
+  if (st) st.textContent = 'Guardando…';
+  try {
+    await api('/api/timing-event-update', { method: 'POST', body: JSON.stringify(body) });
+    if (st) st.textContent = 'Cambios guardados.';
+    refreshTimingEvent();
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+async function deleteTimingEvent() {
+  if (!confirm('¿Borrar este evento de cronometraje con todos sus corredores y escaneos? No se puede deshacer.')) return;
+  try { await api('/api/timing-event-delete', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId }) }); timingCurrentId = null; timingCurrent = null; loadTiming(); }
+  catch (e) { alert(e.message); }
+}
+
 // ---- Registro manual por el organizador (2026-12-09) ----
 function toggleManualReg(raceId) {
   const box = $('#manualReg-' + raceId);
@@ -3918,6 +4356,7 @@ async function loadPhotographer() {
     grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>',
     tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11V4h7l10 10-7 7L3 11z"/><circle cx="8" cy="9" r="1.6" fill="currentColor" stroke="none"/></svg>',
     chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>',
     users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M17.5 15.4c2 .7 3.4 2.2 3.9 4.6"/></svg>',
     wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18M16 15h2"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
@@ -3935,6 +4374,7 @@ async function loadPhotographer() {
     ${panelRow('plus', 'Crear evento', "goPanelSection('gestion','secCrearEvento')")}
     ${panelRow('upload', 'Subir fotos', "goPanelSection('gestion','secSubirFotos')")}
     ${panelRow('grid', 'Mis eventos', "goPanelSection('gestion','secMisEventos')")}
+    ${me.isOwner ? panelRow('clock', 'Cronometraje QR', "goPanelSection('gestion','secCronometraje')") : ''}
     ${panelRow('tag', 'Fotos vendidas', "goPanelSection('ventas')")}
     </div>
     <div class="panel-sec">VENTAS Y ESTADÍSTICAS</div>
@@ -4190,6 +4630,11 @@ async function loadPhotographer() {
     <div class="row"><button id="dcGenerate" class="primary sec-btn-gold">Generar códigos</button><button id="dcGenerateOne" class="secondary">Generar un código</button><button id="dcDownload" class="secondary">Descargar lista</button></div>
     <p id="dcStatus" class="muted"></p>
     <div id="dcList"></div>
+    </div>` : ''}
+    ${me.isOwner ? `<div class="panel-sec" id="secCronometraje">Cronometraje QR</div>
+    <div class="sec-card">
+    <p class="muted">Prueba de tiempos con QR: eventos privados, sin inscripción pública ni pagos. Crea el evento, mete los corredores a mano (o genera los dorsales) y escanea los QR en la meta.</p>
+    <div id="timingBox"><p class="muted">Cargando…</p></div>
     </div>` : ''}
     </section>
     <section data-tabpanel="ventas">
@@ -4908,6 +5353,9 @@ async function loadPhotographer() {
   // Si la última subida pegó en el tope del plan, el mensaje + botón
   // "Ver mi plan" se dibujan aquí (la subida redibuja el panel).
   if (pendingCapError) showUploadCapError();
+  // Cronometraje QR (solo el dueño, sección en Gestión): si el panel
+  // se redibuja con un evento abierto, se vuelve a abrir ahí.
+  loadTiming();
 }
 
 function showView(v) {
