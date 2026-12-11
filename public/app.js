@@ -2139,11 +2139,16 @@ let timingCurrentId = null;
 let timingTab = 'runners';
 let timingScanStream = null;
 let timingEditId = null;
+// Última categoría que puso el autollenado por edad. Sirve para no
+// pisar una categoría escrita a mano (CICE, Discapacidad): solo se
+// autollena si el campo está vacío o trae la banda que el propio
+// autollenado puso antes.
+let timingAutoCategory = '';
 
 // Datos de la 12va. Carrera Atlética 6K CICE 2026 (flyer oficial):
 // fecha confirmada 2026-12-20 (reprogramada del 13), salida 08:30.
 const TM_DEFAULTS = { name: '12va. Carrera Atlética 6K CICE 2026', date: '2026-12-20', time: '08:30', location: 'Colegio de Ingenieros Civiles de Ensenada, A.C. (Calle Lisboa #53, Col. Ampliación Moderna)', distance: '6 km', organizer: 'Colegio de Ingenieros Civiles de Ensenada, A.C.' };
-const TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'];
+const TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'];
 
 function timingStartAtIso(dateVal, timeVal) {
   if (!dateVal || !timeVal) return null;
@@ -2224,6 +2229,7 @@ async function openTimingEvent(id) {
   if (!box) return;
   timingCurrentId = id;
   timingEditId = null;
+  timingAutoCategory = '';
   try {
     timingCurrent = await api('/api/timing-event-get?id=' + Number(id));
     renderTimingDetail();
@@ -2238,6 +2244,7 @@ async function refreshTimingEvent() {
   // viejo y el servidor respondía "Ese corredor no es de este
   // evento."
   timingEditId = null;
+  timingAutoCategory = '';
   try { timingCurrent = await api('/api/timing-event-get?id=' + Number(timingCurrentId)); renderTimingDetail(); } catch (_) {}
 }
 function timingShowTab(tab) {
@@ -2261,6 +2268,7 @@ function renderTimingDetail() {
   // "Agregar corredor"): el estado de edición nace reseteado para
   // que coincida con lo que se ve en pantalla.
   timingEditId = null;
+  timingAutoCategory = '';
   const ev = timingCurrent.event;
   const runners = timingCurrent.runners || [];
   const results = timingCurrent.results || [];
@@ -2304,22 +2312,22 @@ function timingRunnersHtml(ev, runners) {
   <p id="tmGenStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Agregar un corredor</div>
-  <p class="muted">Mismos campos que el formato en papel. Sin playera: no hay playera en este evento. Si el dorsal ya existe (generado), se guardan sus datos.</p>
+  <p class="muted">Mismos campos que el formato en papel. Sin playera: no hay playera en este evento. Si el dorsal ya existe (generado), se guardan sus datos. La categoría se llena sola según la edad; CICE o Discapacidad se ponen a mano.</p>
   <div class="sec-row3">
     <div class="sec-field"><label class="sec-label">Dorsal</label><input id="tmBib" type="number" inputmode="numeric" placeholder="Ej. 12"></div>
     <div class="sec-field"><label class="sec-label">Nombre</label><input id="tmRunnerName" placeholder="Nombre completo"></div>
     <div class="sec-field"><label class="sec-label">Sexo (F/V)</label><select id="tmGender"><option value="">—</option><option value="F">F</option><option value="V">V</option></select></div>
   </div>
   <div class="sec-row3">
-    <div class="sec-field"><label class="sec-label">Edad</label><input id="tmAge" type="number" inputmode="numeric" placeholder="Ej. 34"></div>
-    <div class="sec-field"><label class="sec-label">Categoría</label><input id="tmCategory" list="tmCatList" placeholder="Ej. 30-39">${datalist}</div>
+    <div class="sec-field"><label class="sec-label">Edad</label><input id="tmAge" type="number" inputmode="numeric" placeholder="Ej. 34" oninput="timingAgeTyped()"></div>
+    <div class="sec-field"><label class="sec-label">Categoría</label><input id="tmCategory" list="tmCatList" placeholder="Ej. 30-39" oninput="timingCategoryTyped()">${datalist}</div>
     <div class="sec-field"><label class="sec-label">Teléfono (opcional)</label><input id="tmPhone" inputmode="tel" placeholder="Ej. 6461234567"></div>
   </div>
   <div class="row"><button class="primary" id="tmAddBtn" onclick="timingAddRunner()">Agregar corredor</button><button class="secondary hidden" id="tmCancelEdit" onclick="timingCancelEdit()">Cancelar edición</button></div>
   <p id="tmAddStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Carga masiva</div>
-  <p class="muted">Pega una línea por corredor, en este orden: dorsal, nombre, sexo, edad, categoría, teléfono. Si el dorsal ya existe, se actualizan sus datos.</p>
+  <p class="muted">Pega una línea por corredor, en este orden: dorsal, nombre, sexo, edad, categoría, teléfono. Si el dorsal ya existe, se actualizan sus datos. La categoría puede ir vacía: se pone sola según la edad.</p>
   <textarea id="tmBulk" rows="4" placeholder="12, Ana López, F, 17, 15-19, 6461234567&#10;13, Juan Pérez, V, 34, 30-39,"></textarea>
   <button class="primary" onclick="timingBulkRunners()">Cargar lista</button>
   <p id="tmBulkStatus" class="muted"></p>
@@ -2349,6 +2357,38 @@ async function timingGenerateBibs() {
     refreshTimingEvent();
   } catch (e) { if (st) st.textContent = e.message; }
 }
+// Categoría automática según la edad (Orlan 2026-12-10): de las
+// categorías del evento, las de forma "NN-NN" son bandas de edad.
+// Al escribir la edad se llena sola la categoría (38 → 30-39). Si
+// Orlan escribió una a mano (CICE, Discapacidad), no se le pisa:
+// solo se autollena si el campo está vacío o trae la banda que el
+// propio autollenado puso antes.
+function timingCategoryForAge(categories, age) {
+  if (age == null || age === '' || !Number.isFinite(Number(age))) return '';
+  const a = Number(age);
+  for (const c of categories || []) {
+    const m = /^\s*(\d{1,3})\s*-\s*(\d{1,3})\s*$/.exec(String(c || ''));
+    if (m && a >= Number(m[1]) && a <= Number(m[2])) return String(c).trim();
+  }
+  return '';
+}
+function timingAgeTyped() {
+  const ageEl = document.getElementById('tmAge');
+  const catEl = document.getElementById('tmCategory');
+  if (!ageEl || !catEl) return;
+  const current = String(catEl.value || '').trim();
+  if (current && current !== timingAutoCategory) return; // manual: no pisar
+  const cats = (timingCurrent && timingCurrent.event && timingCurrent.event.categories) || TM_DEFAULT_CATS;
+  const band = timingCategoryForAge(cats, ageEl.value);
+  catEl.value = band;
+  timingAutoCategory = band;
+}
+function timingCategoryTyped() {
+  const catEl = document.getElementById('tmCategory');
+  if (!catEl) return;
+  // Si Orlan cambia la categoría a mano, deja de ser del autollenado.
+  if (String(catEl.value || '').trim() !== timingAutoCategory) timingAutoCategory = '';
+}
 async function timingAddRunner() {
   const st = $('#tmAddStatus');
   const body = { eventId: timingCurrentId, bib: Number(($('#tmBib') || {}).value), name: ($('#tmRunnerName') || {}).value || '', gender: ($('#tmGender') || {}).value || '', age: ($('#tmAge') || {}).value || '', category: ($('#tmCategory') || {}).value || '', phone: ($('#tmPhone') || {}).value || '' };
@@ -2363,6 +2403,7 @@ async function timingAddRunner() {
     // servidor actualiza sus datos y responde updated: true.
     if (st) st.textContent = (editing || r.updated ? 'Datos guardados: ' : 'Corredor agregado: ') + 'dorsal ' + r.runner.bib + (r.runner.name ? ' · ' + r.runner.name : '') + '.';
     timingEditId = null;
+  timingAutoCategory = '';
     refreshTimingEvent();
   } catch (e) { if (st) st.textContent = e.message; }
 }
@@ -2370,6 +2411,7 @@ function timingEditRunner(runnerId) {
   const r = (timingCurrent.runners || []).find(x => Number(x.id) === Number(runnerId));
   if (!r) return;
   timingEditId = r.id;
+  timingAutoCategory = '';
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; };
   set('tmBib', r.bib); set('tmRunnerName', r.name); set('tmGender', r.gender); set('tmAge', r.age); set('tmCategory', r.category); set('tmPhone', r.phone);
   const bibEl = document.getElementById('tmBib'); if (bibEl) bibEl.disabled = true;
@@ -2380,6 +2422,7 @@ function timingEditRunner(runnerId) {
 }
 function timingCancelEdit() {
   timingEditId = null;
+  timingAutoCategory = '';
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
   set('tmBib', ''); set('tmRunnerName', ''); set('tmGender', ''); set('tmAge', ''); set('tmCategory', ''); set('tmPhone', '');
   const bibEl = document.getElementById('tmBib'); if (bibEl) bibEl.disabled = false;
