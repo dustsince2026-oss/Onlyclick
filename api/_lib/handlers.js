@@ -5646,11 +5646,11 @@ function computeTimingResults(event, runners, scans) {
   });
   return rows;
 }
-// Categorías del formato en papel de la Carrera CICE 6K (las que se
-// ven en INSCRIPCIONES_CICE_2026_10_msqe.pdf). La lista es editable
-// por Orlan en el evento; 30-39 y 50-59 no se ven en el formato y NO
-// se asume que no existan: Orlan las agrega si hacen falta.
-const DEFAULT_TIMING_CATEGORIES = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'];
+// Categorías precargadas de la Carrera CICE 6K: todas las bandas de
+// edad seguidas, sin saltos (30-39 y 50-59 incluidas; Orlan lo pidió
+// 2026-12-10 tras ver que la precarga se las saltaba). La lista es
+// editable por Orlan en el evento.
+const DEFAULT_TIMING_CATEGORIES = ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'];
 async function timingEventOwner(store, user, eventId) {
   requireOwner(user);
   const ev = await store.getTimingEvent(Number(eventId));
@@ -5790,6 +5790,21 @@ function mergeTimingRunnerFields(f) {
   return patch;
 }
 
+// Categoría automática según la edad (Orlan 2026-12-10): de las
+// categorías del evento, las que tienen forma "NN-NN" son bandas de
+// edad; la edad cae en una y esa es la categoría. Las que no son
+// bandas (Discapacidad, CICE) se ponen a mano. Si la edad no cae en
+// ninguna banda, no se inventa categoría: queda vacía.
+function timingCategoryForAge(categories, age) {
+  if (age == null || !Number.isFinite(Number(age))) return '';
+  const a = Number(age);
+  for (const c of categories || []) {
+    const m = /^\s*(\d{1,3})\s*-\s*(\d{1,3})\s*$/.exec(String(c || ''));
+    if (m && a >= Number(m[1]) && a <= Number(m[2])) return String(c).trim();
+  }
+  return '';
+}
+
 // POST /api/timing-runner-add { eventId, bib, name?, gender?, age?, category?, phone? }
 // Upsert: dorsal nuevo crea; dorsal ya existente (ej. generado)
 // actualiza sus datos y responde updated: true, sin duplicar.
@@ -5803,9 +5818,16 @@ async function addTimingRunner(store, user, body) {
   const existing = await store.getTimingRunnerByBib(ev.id, bib);
   if (existing) {
     const patch = mergeTimingRunnerFields(f);
+    // Categoría automática: solo si no hay categoría guardada ni
+    // nueva (una guardada, ej. CICE, nunca se pisa con la banda).
+    if (!f.category && !existing.category) {
+      const derived = timingCategoryForAge(ev.categories, f.age != null ? f.age : existing.age);
+      if (derived) patch.category = derived;
+    }
     const updated = Object.keys(patch).length ? await store.updateTimingRunner(existing.id, patch) : existing;
     return { status: 200, data: { runner: publicTimingRunner(updated), created: false, updated: true } };
   }
+  if (!f.category) f.category = timingCategoryForAge(ev.categories, f.age);
   const r = await store.createTimingRunner({ eventId: ev.id, bib, ...f });
   return { status: 201, data: { runner: publicTimingRunner(r), created: true, updated: false } };
 }
@@ -5864,10 +5886,16 @@ async function bulkTimingRunners(store, user, body) {
     const cur = byBib.get(bib);
     if (cur) {
       const patch = mergeTimingRunnerFields(f);
+      // Categoría automática solo si no hay guardada ni nueva.
+      if (!f.category && !cur.category) {
+        const derived = timingCategoryForAge(ev.categories, f.age != null ? f.age : cur.age);
+        if (derived) patch.category = derived;
+      }
       Object.assign(cur, patch);
       if (cur.id != null) toUpdate.push({ id: cur.id, patch });
       updated++;
     } else {
+      if (!f.category) f.category = timingCategoryForAge(ev.categories, f.age);
       const row = { eventId: ev.id, bib, ...f };
       toCreate.push(row);
       byBib.set(bib, row);
@@ -6236,4 +6264,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, computeTimingResults, DEFAULT_TIMING_CATEGORIES, buildTimingWhatsAppText, formatTimingDateEs };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
