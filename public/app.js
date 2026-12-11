@@ -2835,7 +2835,7 @@ function timingShowScanResult(r) {
     <div style="font-size:44px;font-weight:800">#${Number(r.bib)}</div>
     <div style="font-size:18px"><strong>${esc(r.name || '(sin nombre)')}</strong>${r.category ? ' · ' + esc(r.category) : ''}</div>
     <div style="font-size:32px;font-weight:700">${esc(r.finishTime || 'sin hora de inicio')}</div>
-    <div class="muted">Lugar general: ${r.position != null ? r.position : '—'}${r.categoryPosition != null ? ' · Lugar ' + esc(r.category) + ': ' + r.categoryPosition : ''}${r.categoryGenderPosition != null ? ' · Lugar ' + esc(r.category) + ' ' + esc(r.gender || '') + ': ' + r.categoryGenderPosition : ''}</div>
+    <div class="muted">Lugar general: ${r.position != null ? r.position : '—'}${r.generalWinner ? ' · 🏆 General ' + (String(r.gender || '').toUpperCase() === 'F' ? 'femenil' : 'varonil') + (r.genderPosition != null ? ' ' + r.genderPosition : '') + ' · Categoría: General' : ((r.categoryPosition != null ? ' · Lugar ' + esc(r.category) + ': ' + r.categoryPosition : '') + (r.categoryGenderPosition != null ? ' · Lugar ' + esc(r.category) + ' ' + esc(r.gender || '') + ': ' + r.categoryGenderPosition : ''))}</div>
     ${r.shirt ? '<div>👕 Camiseta (entre los primeros 100)</div>' : ''}
     <div class="muted">Llegadas registradas: ${r.totalScanned}</div>
   </div>`;
@@ -2894,10 +2894,10 @@ function timingResultsHtml(ev, results) {
       group = `<tr><td colspan="11"><strong>No cruzaron la meta (DNF) · ${esc(r.category || 'Sin categoría')}</strong></td></tr>`;
     }
     const action = r.dnf ? '' : `<button onclick="timingDeleteScan(${Number(r.scanId)})">Borrar</button>`;
-    return group + `<tr><td>${r.position != null ? r.position : '—'}</td><td>${r.categoryPosition != null ? r.categoryPosition : '—'}</td><td>${r.categoryGenderPosition != null ? r.categoryGenderPosition : '—'}</td><td>${r.shirt ? '👕' : ''}</td><td>${Number(r.bib)}</td><td>${esc(r.name || '(sin nombre)')}</td><td>${esc(r.gender || '—')}</td><td>${esc(r.category || '—')}</td><td><strong>${esc(r.dnf ? 'DNF' : (r.finishTime || '—'))}</strong></td><td>${r.dnf ? '—' : esc(String(r.scannedAt || '').slice(11, 19))}</td><td>${action}</td></tr>`;
+    return group + `<tr><td>${r.position != null ? r.position : '—'}</td><td>${r.generalWinner ? 'General' : (r.categoryPosition != null ? r.categoryPosition : '—')}</td><td>${r.generalWinner ? 'General' : (r.categoryGenderPosition != null ? r.categoryGenderPosition : '—')}</td><td>${r.shirt ? '👕' : ''}</td><td>${Number(r.bib)}</td><td>${esc(r.name || '(sin nombre)')}</td><td>${esc(r.gender || '—')}</td><td>${esc(r.category || '—')}</td><td><strong>${esc(r.dnf ? 'DNF' : (r.finishTime || '—'))}</strong></td><td>${r.dnf ? '—' : esc(String(r.scannedAt || '').slice(11, 19))}</td><td>${action}</td></tr>`;
   }).join('');
   const dnfNote = results.some(r => r.dnf) ? ' Al final, agrupados por categoría, van los DNF: corredores registrados que no cruzaron la meta.' : '';
-  return `<p class="muted">Lugar general, lugar en su categoría y lugar en su categoría y rama (así se dan las medallas: 3 primeros de cada categoría y rama). 👕 = camiseta (primeros 100 en cruzar la meta).${dnfNote}</p>
+  return `<p class="muted">Lugar general, lugar en su categoría y lugar en su categoría y rama. Los 3 primeros de cada rama son generales y no cuentan en categoría; las medallas de categoría empiezan desde el 4º de cada rama. 👕 = camiseta (primeros 100 en cruzar la meta).${dnfNote}</p>
   <div class="row"><button class="primary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button><button class="secondary" onclick="downloadTimingCsv()">Descargar resultados (CSV)</button></div>
   <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Lugar</th><th>Lugar cat.</th><th>Lugar cat./rama</th><th>👕</th><th>Dorsal</th><th>Nombre</th><th>Sexo</th><th>Categoría</th><th>Tiempo</th><th>Hora</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -2957,7 +2957,7 @@ async function downloadTimingCsv() {
   const byBib = new Map(((timingCurrent && timingCurrent.runners) || []).map(r => [Number(r.bib), r]));
   for (const r of (data.results || [])) {
     const run = byBib.get(Number(r.bib)) || {};
-    lines.push([r.position != null ? r.position : '', r.categoryPosition != null ? r.categoryPosition : '', r.categoryGenderPosition != null ? r.categoryGenderPosition : '', r.shirt ? 'Sí' : 'No', r.bib, r.name, r.gender, r.age != null ? r.age : (run.age != null ? run.age : ''), r.category, r.phone || run.phone || '', r.dnf ? 'DNF' : r.finishTime, r.dnf ? '' : (r.scannedAt || '')].map(q).join(','));
+    lines.push([r.position != null ? r.position : '', r.generalWinner ? 'General' : (r.categoryPosition != null ? r.categoryPosition : ''), r.generalWinner ? 'General' : (r.categoryGenderPosition != null ? r.categoryGenderPosition : ''), r.shirt ? 'Sí' : 'No', r.bib, r.name, r.gender, r.age != null ? r.age : (run.age != null ? run.age : ''), r.category, r.phone || run.phone || '', r.dnf ? 'DNF' : r.finishTime, r.dnf ? '' : (r.scannedAt || '')].map(q).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
