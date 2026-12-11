@@ -32,9 +32,11 @@
 //     solo para el dueño, formulario con los datos CICE, cámara con
 //     BarcodeDetector + entrada manual, lugares por categoría y CSV.
 // 11. Iniciar carrera: el evento nace Programada; "Iniciar carrera"
-//     fija started_at (hora programada o la de ahorita) y pasa a En
-//     curso; con llegadas no se puede reiniciar; terminar exige haber
-//     iniciado; al reabrir vuelve a En curso.
+//     arranca de inmediato con la hora actual, sin diálogo de
+//     elección (decisión de Orlan 2026-12-10; la hora programada
+//     queda solo como referencia) y pasa a En curso; con llegadas
+//     no se puede reiniciar; terminar exige haber iniciado; al
+//     reabrir vuelve a En curso.
 // 12. Hora en Tijuana: lo guardado es el instante UTC correcto
 //     (08:30 Tijuana = 16:30Z); la pantalla lo muestra en hora de
 //     Tijuana con timingStartTimeLocal (nunca el slice UTC, que
@@ -240,8 +242,13 @@ async function callErr(route, body, userId, query) {
   check('antes de iniciar: escaneo rechazado → 400 avisando que hay que iniciar', !scanBeforeStart.ok && scanBeforeStart.status === 400 && /inicia la carrera/.test(scanBeforeStart.message), scanBeforeStart);
   const startNoProg = await callErr('timing-event-start', { eventId: evNoStartId, useProgrammed: true }, 1);
   check('iniciar con hora programada sin haberla puesto → 400', !startNoProg.ok && startNoProg.status === 400, startNoProg);
-  const startNow = await callErr('timing-event-start', { eventId: evNoStartId, useProgrammed: false }, 1);
-  check('iniciar con la hora de ahorita fija startedAt', startNow.ok && !!startNow.result.data.startedAt && startNow.result.data.event.startedAt === startNow.result.data.startedAt, startNow.ok && startNow.result.data);
+  // Iniciar es automático (sin selector): el frontend manda solo el
+  // eventId y el servidor fija started_at en la hora actual.
+  const beforeStart = Date.now();
+  const startNow = await callErr('timing-event-start', { eventId: evNoStartId }, 1);
+  const afterStart = Date.now();
+  const startedMs = startNow.ok ? new Date(startNow.result.data.startedAt).getTime() : NaN;
+  check('iniciar fija startedAt en la hora actual (tolerancia de segundos)', startNow.ok && startedMs >= beforeStart - 5000 && startedMs <= afterStart + 5000 && startNow.result.data.event.startedAt === startNow.result.data.startedAt, startNow.ok && startNow.result.data);
   const scanNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
   check('tras iniciar: escaneo ok, tiempo ≈ 0 (recién iniciada)', scanNoStart.ok && scanNoStart.result.data.finishTimeMs != null && scanNoStart.result.data.finishTimeMs >= 0 && scanNoStart.result.data.finishTimeMs < 120000 && scanNoStart.result.data.hasStartTime === true, scanNoStart.ok && scanNoStart.result.data);
   const dupNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
@@ -356,7 +363,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210b'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210c'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -413,7 +420,10 @@ async function callErr(route, body, userId, query) {
   check('el detalle usa timingStartTimeLocal para la salida', appJs.includes('timingStartTimeLocal(ev.startAt)'));
   check('el formulario de edición prellena la hora de Tijuana', !/const startTime = ev\.startAt \? String\(ev\.startAt\)/.test(appJs));
   check('el detalle separa Lugar y Organiza sin repetir el nombre', appJs.includes('Lugar:') && appJs.includes('Organiza:') && appJs.includes('indexOf(ev.organizer)'));
-  check('el detalle muestra Iniciar carrera solo cuando está Programada', appJs.includes('Iniciar carrera') && appJs.includes("state === 'Programada'") && appJs.includes('toggleTimingStart') && appJs.includes('startTimingEvent(true)') && appJs.includes('startTimingEvent(false)'));
+  check('el detalle muestra Iniciar carrera solo cuando está Programada', appJs.includes('Iniciar carrera') && appJs.includes("state === 'Programada'") && appJs.includes('onclick="startTimingEvent(this)"'));
+  check('iniciar es automático: sin selector de hora en el frontend', !appJs.includes('tmStartBox') && !appJs.includes('toggleTimingStart') && !appJs.includes('Usar la hora de ahorita') && !appJs.includes('¿Desde qué hora corre el reloj oficial?') && !appJs.includes('startTimingEvent(true)') && !appJs.includes('startTimingEvent(false)') && !appJs.includes('useProgrammed'));
+  check('iniciar manda solo el eventId (el servidor pone la hora actual)', appJs.includes("api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId }) })"));
+  check('en curso se muestra la hora real de inicio en hora de Tijuana', appJs.includes('Carrera en curso') && appJs.includes('inició ') && appJs.includes('timingStartTimeLocal(ev.startedAt)'));
   check('el escáner avisa que primero hay que iniciar', appJs.includes('Primero inicia la carrera') && appJs.includes('todavía no inicia'));
   check('el estado Programada / En curso / Terminada está en el detalle', appJs.includes("timingState(ev)") && appJs.includes('Carrera programada') && appJs.includes('Carrera en curso') && appJs.includes('Carrera terminada'));
 
