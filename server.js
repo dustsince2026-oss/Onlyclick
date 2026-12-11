@@ -61,7 +61,7 @@ const ROUTES = {
   // Cronometraje QR privado (2026-12-10): evento de prueba, solo el dueño.
   'timing-events': 'timing-events', 'timing-event-create': 'timing-event-create', 'timing-event-update': 'timing-event-update', 'timing-event-get': 'timing-event-get', 'timing-event-delete': 'timing-event-delete',
   'timing-runners-generate': 'timing-runners-generate', 'timing-runner-add': 'timing-runner-add', 'timing-runner-update': 'timing-runner-update', 'timing-runner-delete': 'timing-runner-delete', 'timing-runners-bulk': 'timing-runners-bulk',
-  'timing-scan': 'timing-scan', 'timing-scan-delete': 'timing-scan-delete', 'timing-event-finish': 'timing-event-finish', 'timing-share': 'timing-share', 'timing-results': 'timing-results',
+  'timing-scan': 'timing-scan', 'timing-scan-delete': 'timing-scan-delete', 'timing-event-finish': 'timing-event-finish', 'timing-event-start': 'timing-event-start', 'timing-share': 'timing-share', 'timing-results': 'timing-results',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
   'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
