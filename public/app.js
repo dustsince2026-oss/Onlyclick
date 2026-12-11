@@ -2231,6 +2231,13 @@ async function openTimingEvent(id) {
 }
 async function refreshTimingEvent() {
   if (!timingCurrentId) return;
+  // Sin modo edición fantasma: el re-render reconstruye el
+  // formulario vacío en modo "Agregar corredor", así que el estado
+  // de edición se resetea para que coincida con lo que se ve. Si no,
+  // "Agregar corredor" llamaba en silencio update con un runnerId
+  // viejo y el servidor respondía "Ese corredor no es de este
+  // evento."
+  timingEditId = null;
   try { timingCurrent = await api('/api/timing-event-get?id=' + Number(timingCurrentId)); renderTimingDetail(); } catch (_) {}
 }
 function timingShowTab(tab) {
@@ -2250,6 +2257,10 @@ function timingShowTab(tab) {
 function renderTimingDetail() {
   const box = $('#timingBox');
   if (!box || !timingCurrent) return;
+  // El detalle se reconstruye completo (formulario vacío, botón
+  // "Agregar corredor"): el estado de edición nace reseteado para
+  // que coincida con lo que se ve en pantalla.
+  timingEditId = null;
   const ev = timingCurrent.event;
   const runners = timingCurrent.runners || [];
   const results = timingCurrent.results || [];
@@ -2293,7 +2304,7 @@ function timingRunnersHtml(ev, runners) {
   <p id="tmGenStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Agregar un corredor</div>
-  <p class="muted">Mismos campos que el formato en papel. Sin playera: no hay playera en este evento.</p>
+  <p class="muted">Mismos campos que el formato en papel. Sin playera: no hay playera en este evento. Si el dorsal ya existe (generado), se guardan sus datos.</p>
   <div class="sec-row3">
     <div class="sec-field"><label class="sec-label">Dorsal</label><input id="tmBib" type="number" inputmode="numeric" placeholder="Ej. 12"></div>
     <div class="sec-field"><label class="sec-label">Nombre</label><input id="tmRunnerName" placeholder="Nombre completo"></div>
@@ -2308,7 +2319,7 @@ function timingRunnersHtml(ev, runners) {
   <p id="tmAddStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Carga masiva</div>
-  <p class="muted">Pega una línea por corredor, en este orden: dorsal, nombre, sexo, edad, categoría, teléfono.</p>
+  <p class="muted">Pega una línea por corredor, en este orden: dorsal, nombre, sexo, edad, categoría, teléfono. Si el dorsal ya existe, se actualizan sus datos.</p>
   <textarea id="tmBulk" rows="4" placeholder="12, Ana López, F, 17, 15-19, 6461234567&#10;13, Juan Pérez, V, 34, 30-39,"></textarea>
   <button class="primary" onclick="timingBulkRunners()">Cargar lista</button>
   <p id="tmBulkStatus" class="muted"></p>
@@ -2342,12 +2353,15 @@ async function timingAddRunner() {
   const st = $('#tmAddStatus');
   const body = { eventId: timingCurrentId, bib: Number(($('#tmBib') || {}).value), name: ($('#tmRunnerName') || {}).value || '', gender: ($('#tmGender') || {}).value || '', age: ($('#tmAge') || {}).value || '', category: ($('#tmCategory') || {}).value || '', phone: ($('#tmPhone') || {}).value || '' };
   if (!body.bib) { if (st) st.textContent = 'Escribe el dorsal.'; return; }
-  if (st) st.textContent = timingEditId ? 'Guardando cambios…' : 'Agregando corredor…';
+  const editing = !!timingEditId;
+  if (st) st.textContent = editing ? 'Guardando cambios…' : 'Agregando corredor…';
   try {
     let r;
-    if (timingEditId) r = await api('/api/timing-runner-update', { method: 'POST', body: JSON.stringify({ ...body, runnerId: timingEditId }) });
+    if (editing) r = await api('/api/timing-runner-update', { method: 'POST', body: JSON.stringify({ ...body, runnerId: timingEditId }) });
     else r = await api('/api/timing-runner-add', { method: 'POST', body: JSON.stringify(body) });
-    if (st) st.textContent = (timingEditId ? 'Cambios guardados: ' : 'Corredor agregado: ') + 'dorsal ' + r.runner.bib + (r.runner.name ? ' · ' + r.runner.name : '') + '.';
+    // Agregar es upsert: si el dorsal ya existía (generado), el
+    // servidor actualiza sus datos y responde updated: true.
+    if (st) st.textContent = (editing || r.updated ? 'Datos guardados: ' : 'Corredor agregado: ') + 'dorsal ' + r.runner.bib + (r.runner.name ? ' · ' + r.runner.name : '') + '.';
     timingEditId = null;
     refreshTimingEvent();
   } catch (e) { if (st) st.textContent = e.message; }
@@ -2384,7 +2398,7 @@ async function timingBulkRunners() {
   if (st) st.textContent = 'Cargando lista…';
   try {
     const r = await api('/api/timing-runners-bulk', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, lines }) });
-    let msg = 'Listo: ' + r.created + ' corredores de ' + r.total + ' líneas.';
+    let msg = 'Listo: ' + r.created + ' nuevos y ' + (r.updated || 0) + ' actualizados de ' + r.total + ' líneas.';
     if (r.errors && r.errors.length) msg += ' Errores: ' + r.errors.slice(0, 5).map(e => 'línea ' + e.line + ' (' + e.reason + ')').join(', ') + (r.errors.length > 5 ? ' y ' + (r.errors.length - 5) + ' más.' : '');
     if (st) st.textContent = msg;
     refreshTimingEvent();
