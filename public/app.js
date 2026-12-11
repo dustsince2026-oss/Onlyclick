@@ -2307,11 +2307,13 @@ function renderTimingDetail() {
   // Lugar y organizador en líneas separadas con etiqueta; si el
   // nombre del organizador ya viene dentro del lugar, no se repite.
   const orgLine = (ev.organizer && String(ev.location || '').indexOf(ev.organizer) === -1) ? '<br>Organiza: ' + esc(ev.organizer) : '';
+  const arrivals = results.filter(r => !r.dnf).length;
+  const dnfCount = results.filter(r => r.dnf).length;
   box.innerHTML = `
   <button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Todos los eventos</button>
   <h3>${esc(ev.name)}</h3>
   <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(timingStartTimeLocal(ev.startAt)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>Lugar: ${esc(ev.location || 'sin lugar')}${orgLine}</p>
-  <p class="muted">${runners.length} corredores · ${results.length} llegadas registradas</p>
+  <p class="muted">${runners.length} corredores · ${arrivals} llegadas registradas${dnfCount ? ' · ' + dnfCount + ' DNF' : ''}</p>
   ${state === 'Terminada' ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : state === 'En curso' ? '<p class="muted">⏳ Carrera en curso' + (ev.startedAt ? ' · inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' : '') + '</p>' : '<p class="muted">📅 Carrera programada · todavía no inicia</p>'}
   <div class="row">
     ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
@@ -2793,7 +2795,7 @@ function timingScanHtml(ev) {
 }
 function timingRecentHtml() {
   const results = (timingCurrent && timingCurrent.results) || [];
-  const recent = results.slice().sort((a, b) => String(b.scannedAt || '').localeCompare(String(a.scannedAt || ''))).slice(0, 8);
+  const recent = results.filter(r => !r.dnf && r.scannedAt).slice().sort((a, b) => String(b.scannedAt || '').localeCompare(String(a.scannedAt || ''))).slice(0, 8);
   if (!recent.length) return '<p class="muted">Todavía no hay llegadas registradas.</p>';
   return recent.map(r => `<div class="sec-kv"><span><strong>#${Number(r.bib)}</strong> ${esc(r.name || '(sin nombre)')} · ${esc(r.finishTime || 'sin hora de inicio')}</span><span class="muted">Lugar ${r.position != null ? r.position : '—'}</span></div>`).join('');
 }
@@ -2884,8 +2886,18 @@ async function scanTimingQr() {
 
 function timingResultsHtml(ev, results) {
   if (!results.length) return '<p class="muted">Todavía no hay llegadas registradas.</p>';
-  const rows = results.map(r => `<tr><td>${r.position != null ? r.position : '—'}</td><td>${r.categoryPosition != null ? r.categoryPosition : '—'}</td><td>${r.categoryGenderPosition != null ? r.categoryGenderPosition : '—'}</td><td>${r.shirt ? '👕' : ''}</td><td>${Number(r.bib)}</td><td>${esc(r.name || '(sin nombre)')}</td><td>${esc(r.gender || '—')}</td><td>${esc(r.category || '—')}</td><td><strong>${esc(r.finishTime || '—')}</strong></td><td>${esc(String(r.scannedAt || '').slice(11, 19))}</td><td><button onclick="timingDeleteScan(${Number(r.scanId)})">Borrar</button></td></tr>`).join('');
-  return `<p class="muted">Lugar general, lugar en su categoría y lugar en su categoría y rama (así se dan las medallas: 3 primeros de cada categoría y rama). 👕 = camiseta (primeros 100 en cruzar la meta).</p>
+  let dnfCategory = null;
+  const rows = results.map(r => {
+    let group = '';
+    if (r.dnf && r.category !== dnfCategory) {
+      dnfCategory = r.category;
+      group = `<tr><td colspan="11"><strong>No cruzaron la meta (DNF) · ${esc(r.category || 'Sin categoría')}</strong></td></tr>`;
+    }
+    const action = r.dnf ? '' : `<button onclick="timingDeleteScan(${Number(r.scanId)})">Borrar</button>`;
+    return group + `<tr><td>${r.position != null ? r.position : '—'}</td><td>${r.categoryPosition != null ? r.categoryPosition : '—'}</td><td>${r.categoryGenderPosition != null ? r.categoryGenderPosition : '—'}</td><td>${r.shirt ? '👕' : ''}</td><td>${Number(r.bib)}</td><td>${esc(r.name || '(sin nombre)')}</td><td>${esc(r.gender || '—')}</td><td>${esc(r.category || '—')}</td><td><strong>${esc(r.dnf ? 'DNF' : (r.finishTime || '—'))}</strong></td><td>${r.dnf ? '—' : esc(String(r.scannedAt || '').slice(11, 19))}</td><td>${action}</td></tr>`;
+  }).join('');
+  const dnfNote = results.some(r => r.dnf) ? ' Al final, agrupados por categoría, van los DNF: corredores registrados que no cruzaron la meta.' : '';
+  return `<p class="muted">Lugar general, lugar en su categoría y lugar en su categoría y rama (así se dan las medallas: 3 primeros de cada categoría y rama). 👕 = camiseta (primeros 100 en cruzar la meta).${dnfNote}</p>
   <div class="row"><button class="primary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button><button class="secondary" onclick="downloadTimingCsv()">Descargar resultados (CSV)</button></div>
   <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Lugar</th><th>Lugar cat.</th><th>Lugar cat./rama</th><th>👕</th><th>Dorsal</th><th>Nombre</th><th>Sexo</th><th>Categoría</th><th>Tiempo</th><th>Hora</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -2945,7 +2957,7 @@ async function downloadTimingCsv() {
   const byBib = new Map(((timingCurrent && timingCurrent.runners) || []).map(r => [Number(r.bib), r]));
   for (const r of (data.results || [])) {
     const run = byBib.get(Number(r.bib)) || {};
-    lines.push([r.position != null ? r.position : '', r.categoryPosition != null ? r.categoryPosition : '', r.categoryGenderPosition != null ? r.categoryGenderPosition : '', r.shirt ? 'Sí' : 'No', r.bib, r.name, r.gender, run.age != null ? run.age : '', r.category, run.phone || '', r.finishTime, r.scannedAt || ''].map(q).join(','));
+    lines.push([r.position != null ? r.position : '', r.categoryPosition != null ? r.categoryPosition : '', r.categoryGenderPosition != null ? r.categoryGenderPosition : '', r.shirt ? 'Sí' : 'No', r.bib, r.name, r.gender, r.age != null ? r.age : (run.age != null ? run.age : ''), r.category, r.phone || run.phone || '', r.dnf ? 'DNF' : r.finishTime, r.dnf ? '' : (r.scannedAt || '')].map(q).join(','));
   }
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
