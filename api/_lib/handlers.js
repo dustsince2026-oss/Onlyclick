@@ -5775,7 +5775,24 @@ function parseTimingRunnerFields(body) {
   return { name, gender, age, category, phone };
 }
 
+// Fusión para el upsert de corredores: solo pisan los campos que
+// traen dato nuevo; un campo en blanco conserva el dato que ya
+// tenía el corredor. El flujo de Orlan es generar los 450 dorsales
+// y luego ir llenando los datos conforme se inscriben, así que
+// agregar un dorsal ya existente actualiza en vez de dar error.
+function mergeTimingRunnerFields(f) {
+  const patch = {};
+  if (f.name) patch.name = f.name;
+  if (f.gender) patch.gender = f.gender;
+  if (f.age != null) patch.age = f.age;
+  if (f.category) patch.category = f.category;
+  if (f.phone) patch.phone = f.phone;
+  return patch;
+}
+
 // POST /api/timing-runner-add { eventId, bib, name?, gender?, age?, category?, phone? }
+// Upsert: dorsal nuevo crea; dorsal ya existente (ej. generado)
+// actualiza sus datos y responde updated: true, sin duplicar.
 async function addTimingRunner(store, user, body) {
   const ev = await timingEventOwner(store, user, body.eventId);
   const bib = Number(body.bib);
@@ -5783,10 +5800,14 @@ async function addTimingRunner(store, user, body) {
   const f = parseTimingRunnerFields(body);
   if (f.gender === null) throw err(400, 'El sexo debe ser F o V.');
   if (f.age === undefined) throw err(400, 'La edad debe ser un número entre 1 y 120.');
-  const dup = await store.getTimingRunnerByBib(ev.id, bib);
-  if (dup) throw err(400, 'El dorsal ' + bib + ' ya existe en este evento.');
+  const existing = await store.getTimingRunnerByBib(ev.id, bib);
+  if (existing) {
+    const patch = mergeTimingRunnerFields(f);
+    const updated = Object.keys(patch).length ? await store.updateTimingRunner(existing.id, patch) : existing;
+    return { status: 200, data: { runner: publicTimingRunner(updated), created: false, updated: true } };
+  }
   const r = await store.createTimingRunner({ eventId: ev.id, bib, ...f });
-  return { status: 201, data: { runner: publicTimingRunner(r) } };
+  return { status: 201, data: { runner: publicTimingRunner(r), created: true, updated: false } };
 }
 
 // POST /api/timing-runner-update { eventId, runnerId, name?, gender?, age?, category?, phone? }
@@ -5818,30 +5839,44 @@ async function deleteTimingRunner(store, user, body) {
 
 // POST /api/timing-runners-bulk { eventId, lines } — una línea por
 // corredor, en el orden del formato en papel: "dorsal, nombre, sexo,
-// edad, categoría, teléfono" (sexo F/V; teléfono opcional). Las líneas
-// con datos inválidos o dorsal duplicado se reportan en errors y NO
-// rompen las demás (mismo patrón que race-results-import).
+// edad, categoría, teléfono" (sexo F/V; teléfono opcional). Upsert:
+// las líneas con dorsal ya existente (generado, o repetido en la
+// misma carga) actualizan sus datos sin duplicar y sin pisar con
+// campos en blanco; las líneas con datos inválidos se reportan en
+// errors y NO rompen las demás (mismo patrón que
+// race-results-import). Reporta creados y actualizados por separado.
 async function bulkTimingRunners(store, user, body) {
   const ev = await timingEventOwner(store, user, body.eventId);
   const lines = String(body.lines || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const existing = await store.listTimingRunnersByEvent(ev.id);
-  const have = new Set(existing.map(r => Number(r.bib)));
-  const rows = [];
+  const byBib = new Map(existing.map(r => [Number(r.bib), r]));
+  const toCreate = [];
+  const toUpdate = [];
+  let created = 0, updated = 0;
   const errors = [];
   for (let i = 0; i < lines.length; i++) {
     const parts = lines[i].split(/[,;]/).map(s => s.trim());
     const bib = Number(parts[0]);
     if (!Number.isFinite(bib) || bib < 1 || bib > 99999) { errors.push({ line: i + 1, bib: parts[0] || '', reason: 'dorsal no válido' }); continue; }
-    if (have.has(bib)) { errors.push({ line: i + 1, bib: parts[0], reason: 'el dorsal ya existe en este evento' }); continue; }
-    const gender = parseTimingGender(parts[2]);
-    if (gender === null) { errors.push({ line: i + 1, bib: parts[0], reason: 'sexo no válido: usa F o V' }); continue; }
-    const age = parseTimingAge(parts[3]);
-    if (age === undefined) { errors.push({ line: i + 1, bib: parts[0], reason: 'edad no válida' }); continue; }
-    have.add(bib);
-    rows.push({ eventId: ev.id, bib, name: String(parts[1] || '').slice(0, 120), gender, age, category: String(parts[4] || '').slice(0, 60), phone: String(parts[5] || '').slice(0, 30) });
+    const f = { name: String(parts[1] || '').slice(0, 120), gender: parseTimingGender(parts[2]), age: parseTimingAge(parts[3]), category: String(parts[4] || '').slice(0, 60), phone: String(parts[5] || '').slice(0, 30) };
+    if (f.gender === null) { errors.push({ line: i + 1, bib: parts[0], reason: 'sexo no válido: usa F o V' }); continue; }
+    if (f.age === undefined) { errors.push({ line: i + 1, bib: parts[0], reason: 'edad no válida' }); continue; }
+    const cur = byBib.get(bib);
+    if (cur) {
+      const patch = mergeTimingRunnerFields(f);
+      Object.assign(cur, patch);
+      if (cur.id != null) toUpdate.push({ id: cur.id, patch });
+      updated++;
+    } else {
+      const row = { eventId: ev.id, bib, ...f };
+      toCreate.push(row);
+      byBib.set(bib, row);
+      created++;
+    }
   }
-  const created = rows.length ? await store.createTimingRunners(rows) : [];
-  return { status: 200, data: { ok: true, created: created.length, errors, total: lines.length } };
+  if (toCreate.length) await store.createTimingRunners(toCreate);
+  for (const u of toUpdate) if (Object.keys(u.patch).length) await store.updateTimingRunner(u.id, u.patch);
+  return { status: 200, data: { ok: true, created, updated, errors, total: lines.length } };
 }
 
 // POST /api/timing-scan { eventId, code?, bib? } — registra la llegada
