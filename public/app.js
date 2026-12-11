@@ -438,7 +438,7 @@ async function api(path, opts = {}) {
   try {
     const res = await fetch(path, { ...fetchOpts, headers, ...(ctrl ? { signal: ctrl.signal } : {}) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Error del servidor.');
+    if (!res.ok) { const httpErr = new Error(data.error || 'Error del servidor.'); httpErr.status = res.status; throw httpErr; }
     return data;
   } catch (e) {
     if (e && e.name === 'AbortError') throw new Error('El servidor tardó demasiado en responder.');
@@ -2153,6 +2153,17 @@ let timingAutoCategory = '';
 let timingRunnerPage = 1;
 let timingRunnerQuery = '';
 const TM_RUNNERS_PER_PAGE = 50;
+// Sonido/vibración + cola sin señal (Orlan 2026-12-11): en la meta
+// escanea sin mirar la pantalla. Cada llegada registrada (en línea o
+// guardada en el teléfono) pita agudo y vibra corto; un rechazo
+// (duplicado, QR inválido, carrera no iniciada) suena grave y vibra
+// distinto. Si se cae la señal, el escaneo se guarda en localStorage
+// con su hora exacta y se sube solo al volver la conexión.
+let timingAudioCtx = null;
+let timingScanQueueSyncing = false;
+let timingScanQueueTimer = null;
+let timingScanQueueOnlineHook = false;
+let timingScanQueueNotice = '';
 
 // Datos de la 12va. Carrera Atlética 6K CICE 2026 (flyer oficial):
 // fecha confirmada 2026-12-20 (reprogramada del 13), salida 08:30.
@@ -2245,6 +2256,9 @@ async function openTimingEvent(id) {
   try {
     timingCurrent = await api('/api/timing-event-get?id=' + Number(id));
     renderTimingDetail();
+    // Al abrir el evento se intenta subir lo que haya quedado en la
+    // cola sin señal (y queda armado el reintento al volver la red).
+    timingStartScanQueueSync();
   } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo abrir el evento.') + '</p><button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Volver</button>'; }
 }
 async function refreshTimingEvent() {
@@ -2274,7 +2288,8 @@ function timingShowTab(tab) {
     b.classList.toggle('primary', on);
     b.classList.toggle('secondary', !on);
   });
-  if (tab !== 'scan') stopTimingScan();
+  if (tab === 'scan') timingStartScanQueueSync();
+  else { stopTimingScan(); timingStopScanQueueSync(); }
 }
 
 function renderTimingDetail() {
@@ -2302,6 +2317,7 @@ function renderTimingDetail() {
     ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
     <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
   </div>
+  <p id="tmScanQueueBanner" class="muted" style="display:none"></p>
   <div class="row">
     <button data-tmtab="runners" class="${timingTab === 'runners' ? 'primary' : 'secondary'}" onclick="timingShowTab('runners')">Corredores</button>
     <button data-tmtab="scan" class="${timingTab === 'scan' ? 'primary' : 'secondary'}" onclick="timingShowTab('scan')">Escanear en meta</button>
@@ -2316,6 +2332,7 @@ function renderTimingDetail() {
   <p></p>
   <button class="secondary" onclick="deleteTimingEvent()">Borrar este evento</button>
   <p id="tmStatus" class="muted"></p>`;
+  timingUpdateScanQueueUi();
 }
 
 function timingRunnersHtml(ev, runners) {
@@ -2506,11 +2523,260 @@ async function timingBulkRunners() {
   } catch (e) { if (st) st.textContent = e.message; }
 }
 
+
+// ---- Cola de escaneos sin señal + sonido/vibración ----
+// La cola vive en localStorage (sobrevive recargar la página) y cada
+// entrada lleva su eventId: es por evento. Formato de entrada:
+// { id, eventId, bib, code, scannedAt } con la hora exacta del
+// escaneo en el teléfono, para que el tiempo final sea el del cruce
+// aunque se suba minutos después.
+function timingScanQueueLoad() {
+  try {
+    const raw = localStorage.getItem('onlyclick_timing_scan_queue_v1');
+    const q = raw ? JSON.parse(raw) : [];
+    return Array.isArray(q) ? q.filter(e => e && e.eventId != null && e.scannedAt) : [];
+  } catch (_) { return []; }
+}
+function timingScanQueueSave(queue) {
+  try { localStorage.setItem('onlyclick_timing_scan_queue_v1', JSON.stringify(queue || [])); return true; }
+  catch (_) { return false; }
+}
+function timingBibFromScanEntry(entry) {
+  if (!entry) return null;
+  if (entry.bib != null && String(entry.bib).trim() !== '') {
+    const b = Number(entry.bib);
+    return Number.isFinite(b) && b >= 1 ? Math.floor(b) : null;
+  }
+  const m = String(entry.code || '').trim().match(/^OC-T-(\d+)$/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 ? n : null;
+}
+function timingScanQueueCount(eventId) {
+  const q = timingScanQueueLoad();
+  if (eventId == null) return q.length;
+  return q.filter(e => Number(e.eventId) === Number(eventId)).length;
+}
+function timingScanQueueText(n) {
+  if (n === 1) return '1 escaneo esperando señal, se sube solo';
+  return n + ' escaneos esperando señal, se suben solos';
+}
+function timingScanQueueAdd(entry) {
+  const queue = timingScanQueueLoad();
+  const bib = timingBibFromScanEntry(entry);
+  const dup = queue.some(e => Number(e.eventId) === Number(entry.eventId) && timingBibFromScanEntry(e) === bib);
+  if (dup) return false;
+  queue.push(entry);
+  return timingScanQueueSave(queue);
+}
+function timingScanQueueRemove(id) {
+  timingScanQueueSave(timingScanQueueLoad().filter(e => e.id !== id));
+}
+function timingScanQueueId() {
+  return 'q' + Date.now() + '-' + Math.floor(Math.random() * 1000000000);
+}
+function timingUpdateScanQueueUi() {
+  const n = timingScanQueueCount(timingCurrentId);
+  const parts = [];
+  if (n > 0) parts.push('⏳ ' + timingScanQueueText(n) + '.');
+  if (timingScanQueueNotice) parts.push(timingScanQueueNotice);
+  const text = parts.join(' ');
+  const status = document.getElementById('tmScanQueueStatus');
+  if (status) status.textContent = text;
+  const banner = document.getElementById('tmScanQueueBanner');
+  if (banner) { banner.textContent = text; banner.style.display = text ? '' : 'none'; }
+  return n;
+}
+// El AudioContext nace/reactiva con el toque en "Escanear con
+// cámara" (gesto del usuario, requisito del navegador). Sin archivo
+// de audio: oscilador WebAudio. Si el teléfono no soporta audio o
+// vibración, no truena: simplemente no suena.
+function timingEnsureScanAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!timingAudioCtx) timingAudioCtx = new AC();
+    if (timingAudioCtx.state === 'suspended' && timingAudioCtx.resume) timingAudioCtx.resume();
+    return timingAudioCtx;
+  } catch (_) { return null; }
+}
+// ok=true: pitido corto agudo + vibración corta (llegada registrada
+// o guardada en la cola). ok=false: tono grave más largo + vibración
+// doble (rechazo), para distinguir sin mirar la pantalla.
+function timingScanFeedback(ok) {
+  try { if (navigator.vibrate) navigator.vibrate(ok ? 70 : [140, 70, 140]); } catch (_) {}
+  try {
+    const ctx = timingAudioCtx || timingEnsureScanAudio();
+    if (!ctx || !ctx.createOscillator) return;
+    if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const t = ctx.currentTime || 0;
+    const dur = ok ? 0.14 : 0.38;
+    osc.type = ok ? 'sine' : 'sawtooth';
+    osc.frequency.value = ok ? 1568 : 196;
+    gain.gain.setValueAtTime(0.18, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + dur);
+  } catch (_) {}
+}
+// Error de red = fetch rechazó (sin señal) o el navegador dice que
+// está offline. Un error HTTP trae status (lo adjunta api()) y NO se
+// encola: es un rechazo del servidor (duplicado, QR inválido...).
+function timingIsNetworkError(e) {
+  if (!e) return false;
+  if (e.status) return false;
+  try { if (navigator.onLine === false) return true; } catch (_) {}
+  const msg = String(e.message || e);
+  return e.name === 'TypeError' || /failed to fetch|network|load failed|sin conexión|offline/i.test(msg);
+}
+function timingShowQueuedScan(entry) {
+  const bib = timingBibFromScanEntry(entry);
+  const runner = ((timingCurrent && timingCurrent.runners) || []).find(r => Number(r.bib) === bib) || {};
+  const box = $('#tmScanResult');
+  const st = $('#tmScanStatus');
+  if (st) st.textContent = timingScanQueueText(timingScanQueueCount(timingCurrentId)) + '.';
+  if (!box) return;
+  box.innerHTML = '<div class="sec-card" style="text-align:center">'
+    + '<div style="font-size:44px;font-weight:800">#' + Number(bib) + '</div>'
+    + '<div style="font-size:18px"><strong>' + esc(runner.name || '(sin nombre)') + '</strong>' + (runner.category ? ' · ' + esc(runner.category) : '') + '</div>'
+    + '<div style="font-size:20px;font-weight:700">💾 Guardado en el teléfono</div>'
+    + '<div class="muted">Sin señal: ' + esc(timingScanQueueText(timingScanQueueCount(timingCurrentId))) + '.</div>'
+    + '</div>';
+}
+// Registra UN escaneo. En línea: POST directo con su hora exacta.
+// Sin señal: se encola en localStorage y se confirma igual (pitido
+// agudo), porque la llegada ya quedó guardada con su hora. Rechazo
+// del servidor: tono grave y mensaje. fromQueue=true es la subida de
+// un escaneo guardado: sin pitidos (ya se confirmó al escanear), un
+// duplicado se descarta de la cola con aviso y otro rechazo se queda
+// en la cola con aviso, sin atorarla.
+async function timingSubmitScan(entry, fromQueue) {
+  const st = $('#tmScanStatus');
+  const bib = timingBibFromScanEntry(entry);
+  if (!bib) {
+    const msg = 'Ese QR no es de cronometraje: tiene que decir OC-T-<dorsal> (ej. OC-T-123).';
+    if (!fromQueue) { timingScanFeedback(false); if (st) st.textContent = msg; }
+    return { ok: false, error: new Error(msg) };
+  }
+  if (!fromQueue && timingCurrent && Number(entry.eventId) === Number(timingCurrentId)) {
+    const ev = timingCurrent.event || {};
+    if (!ev.startedAt || ev.finishedAt) {
+      const msg = ev.finishedAt ? 'Esta carrera ya terminó: el escaneo está cerrado.' : 'Primero inicia la carrera: pica "Iniciar carrera" para arrancar el reloj.';
+      timingScanFeedback(false);
+      if (st) st.textContent = msg;
+      return { ok: false, error: new Error(msg) };
+    }
+  }
+  if (st && !fromQueue) st.textContent = 'Registrando llegada…';
+  try {
+    const body = { eventId: entry.eventId, scannedAt: entry.scannedAt };
+    if (entry.code) body.code = entry.code; else body.bib = bib;
+    const r = await api('/api/timing-scan', { method: 'POST', body: JSON.stringify(body) });
+    if (fromQueue) {
+      timingScanQueueRemove(entry.id);
+    } else {
+      timingScanFeedback(true);
+      timingShowScanResult(r);
+    }
+    timingUpdateScanQueueUi();
+    if (Number(entry.eventId) === Number(timingCurrentId)) refreshTimingScanList();
+    return { ok: true, queued: false, result: r };
+  } catch (e) {
+    if (timingIsNetworkError(e)) {
+      if (fromQueue) return { ok: false, queued: true, network: true, error: e };
+      if (!timingScanQueueAdd(entry)) {
+        timingScanFeedback(false);
+        if (st) st.textContent = 'El dorsal ' + bib + ' ya está guardado esperando señal.';
+        timingUpdateScanQueueUi();
+        return { ok: false, queued: true, duplicateQueued: true, error: e };
+      }
+      timingScanFeedback(true);
+      timingShowQueuedScan(entry);
+      timingUpdateScanQueueUi();
+      return { ok: true, queued: true };
+    }
+    const msg = (e && e.message) || 'No se pudo registrar la llegada.';
+    if (fromQueue) {
+      if (/ya tiene su llegada registrada/.test(msg)) {
+        timingScanQueueRemove(entry.id);
+        timingScanQueueNotice = 'El dorsal ' + bib + ' ya tenía su llegada registrada: el escaneo guardado se descartó.';
+        timingUpdateScanQueueUi();
+        if (Number(entry.eventId) === Number(timingCurrentId)) refreshTimingScanList();
+        return { ok: false, discarded: true, error: e };
+      }
+      timingScanQueueNotice = 'No se pudo subir el dorsal ' + bib + ': ' + msg;
+      timingUpdateScanQueueUi();
+      return { ok: false, queued: true, error: e };
+    }
+    timingScanFeedback(false);
+    if (st) st.textContent = msg;
+    return { ok: false, error: e };
+  }
+}
+// Sube la cola en orden. Si sigue sin señal se detiene en el primer
+// error de red (los demás esperan); un duplicado se descarta y se
+// sigue con el siguiente, sin atorarse.
+async function timingSyncScanQueue() {
+  if (timingScanQueueSyncing) return { uploaded: 0, discarded: 0, pending: timingScanQueueCount() };
+  const queue = timingScanQueueLoad();
+  if (!queue.length) { timingUpdateScanQueueUi(); return { uploaded: 0, discarded: 0, pending: 0 }; }
+  timingScanQueueSyncing = true;
+  let uploaded = 0;
+  let discarded = 0;
+  try {
+    for (const entry of queue) {
+      const r = await timingSubmitScan(entry, true);
+      if (r.ok && !r.queued) uploaded++;
+      else if (r.discarded) discarded++;
+      else if (r.network) break;
+    }
+  } finally {
+    timingScanQueueSyncing = false;
+  }
+  if (uploaded && discarded) timingScanQueueNotice = 'Se subieron ' + uploaded + ' escaneos que esperaban señal y se descartó ' + discarded + ' duplicado.';
+  else if (uploaded) timingScanQueueNotice = uploaded === 1 ? 'Se subió 1 escaneo que esperaba señal.' : 'Se subieron ' + uploaded + ' escaneos que esperaban señal.';
+  timingUpdateScanQueueUi();
+  if ((uploaded || discarded) && timingCurrentId) refreshTimingScanList();
+  return { uploaded: uploaded, discarded: discarded, pending: timingScanQueueCount() };
+}
+// Reintentos automáticos: al volver la conexión (evento online),
+// cada 15 s mientras esté en la pestaña de escaneo, y al abrir el
+// evento (openTimingEvent llama a esta función).
+function timingStartScanQueueSync() {
+  try {
+    if (!timingScanQueueOnlineHook && window.addEventListener) {
+      timingScanQueueOnlineHook = true;
+      window.addEventListener('online', function () { timingSyncScanQueue(); });
+    }
+  } catch (_) {}
+  timingSyncScanQueue();
+  if (timingScanQueueTimer) return;
+  try {
+    timingScanQueueTimer = setInterval(function () {
+      if (timingTab === 'scan') timingSyncScanQueue();
+    }, 15000);
+  } catch (_) {}
+}
+function timingStopScanQueueSync() {
+  if (timingScanQueueTimer) { clearInterval(timingScanQueueTimer); timingScanQueueTimer = null; }
+}
+// Aviso antes de finalizar o compartir con escaneos todavía en el
+// teléfono: esos resultados aún no están en el servidor.
+function timingConfirmPendingScans(action) {
+  const n = timingScanQueueCount(timingCurrentId);
+  if (!n) return true;
+  return confirm('Todavía hay ' + timingScanQueueText(n) + '. Si ' + action + ' ahora, esos resultados todavía no están en el servidor. ¿Quieres seguir de todos modos?');
+}
+
 function timingScanHtml(ev) {
   if (ev.finishedAt) return `<p><span class="sec-pill">✅ Carrera terminada</span></p><p class="muted">El escaneo está cerrado: ya no se registran más llegadas. Si fue por error, reabre la carrera con el botón de arriba. Los resultados están en la pestaña Resultados.</p>`;
   if (!ev.startedAt) return `<p class="muted">📅 La carrera todavía no inicia.</p><p class="muted">Primero inicia la carrera: pica "Iniciar carrera" arriba para arrancar el reloj; después de eso se pueden registrar las llegadas.</p>`;
   return `
-  <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal.</p>
+  <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal. Cada llegada pita y vibra; si se cae la señal, el escaneo se guarda en el teléfono y se sube solo.</p>
   <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
   <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button></div>
   <div class="sec-row3">
@@ -2519,6 +2785,7 @@ function timingScanHtml(ev) {
     <div class="sec-field"><label class="sec-label">&nbsp;</label><button class="primary" onclick="timingScanManual()">Registrar llegada</button></div>
   </div>
   <div id="tmScanResult"></div>
+  <p id="tmScanQueueStatus" class="muted"></p>
   <p id="tmScanStatus" class="muted"></p>
   <div class="sec-divider"></div>
   <div class="sec-subhead">Últimas llegadas</div>
@@ -2531,30 +2798,23 @@ function timingRecentHtml() {
   return recent.map(r => `<div class="sec-kv"><span><strong>#${Number(r.bib)}</strong> ${esc(r.name || '(sin nombre)')} · ${esc(r.finishTime || 'sin hora de inicio')}</span><span class="muted">Lugar ${r.position != null ? r.position : '—'}</span></div>`).join('');
 }
 async function timingScanManual() {
+  timingEnsureScanAudio();
   const code = ($('#tmCode').value || '').trim();
   const bib = ($('#tmScanBib').value || '').trim();
   if (code) return timingScanByCode(code);
   if (bib) return timingScanByBib(Number(bib));
+  timingScanFeedback(false);
   const st = $('#tmScanStatus'); if (st) st.textContent = 'Escanea el QR o escribe el dorsal.';
 }
+// La hora exacta del escaneo se captura AQUÍ, en el teléfono: en
+// línea el servidor la usa tal cual y sin señal viaja en la cola.
 async function timingScanByBib(bib) {
-  const st = $('#tmScanStatus');
-  if (st) st.textContent = 'Registrando llegada…';
-  try {
-    const r = await api('/api/timing-scan', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, bib }) });
-    timingShowScanResult(r);
-    refreshTimingScanList();
-  } catch (e) { if (st) st.textContent = e.message; }
+  return timingSubmitScan({ id: timingScanQueueId(), eventId: timingCurrentId, bib: Number(bib), code: '', scannedAt: new Date().toISOString() }, false);
 }
 async function timingScanByCode(code) {
-  const st = $('#tmScanStatus');
-  if (st) st.textContent = 'Registrando llegada…';
-  try {
-    const r = await api('/api/timing-scan', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, code }) });
-    timingShowScanResult(r);
-    const input = $('#tmCode'); if (input) input.value = '';
-    refreshTimingScanList();
-  } catch (e) { if (st) st.textContent = e.message; }
+  const r = await timingSubmitScan({ id: timingScanQueueId(), eventId: timingCurrentId, bib: null, code: String(code || '').trim(), scannedAt: new Date().toISOString() }, false);
+  if (r && r.ok) { const input = $('#tmCode'); if (input) input.value = ''; }
+  return r;
 }
 async function refreshTimingScanList() {
   try {
@@ -2584,6 +2844,9 @@ function stopTimingScan() {
   if (v) { v.style.display = 'none'; v.srcObject = null; }
 }
 async function scanTimingQr() {
+  // Gesto del usuario: aquí nace/reactiva el audio de confirmación.
+  timingEnsureScanAudio();
+  timingStartScanQueueSync();
   const st = $('#tmScanStatus');
   const video = $('#tmVideo');
   if (!('BarcodeDetector' in window)) { if (st) st.textContent = 'Este teléfono no tiene lector de QR en el navegador: escribe el código a mano.'; return; }
@@ -2649,6 +2912,7 @@ async function startTimingEvent(btn) {
 // Al finalizar se cierra el escaneo y se abre la pantalla de
 // resultados; si se picó por error, se reabre.
 async function finishTimingEvent() {
+  if (!timingConfirmPendingScans('finalizas la carrera')) return;
   if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
   try {
     await api('/api/timing-event-finish', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, finished: true }) });
@@ -2666,6 +2930,7 @@ async function reopenTimingEvent() {
 // Compartir el resumen por WhatsApp: el texto lo arma el servidor
 // (podios + total) y dice si la carrera sigue en curso o ya terminó.
 async function shareTimingWhatsApp() {
+  if (!timingConfirmPendingScans('compartes por WhatsApp')) return;
   try {
     const r = await api('/api/timing-share?eventId=' + Number(timingCurrentId));
     window.open(r.waUrl, '_blank');
