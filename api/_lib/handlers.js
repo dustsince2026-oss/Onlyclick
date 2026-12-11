@@ -5607,12 +5607,19 @@ function publicTimingScan(s) {
 // Posiciones por tiempo: ordena los escaneos por tiempo de llegada
 // (desempate por hora de escaneo, luego por id). Sin hora de inicio
 // el tiempo es null y esos escaneos quedan al final, sin lugar.
-// - position: lugar general.
-// - categoryPosition: lugar dentro de su categoría (ej. 15-19).
+// - position: lugar general mezclado por tiempo.
+// - genderPosition: lugar dentro de su rama (V/F). Los 3 primeros
+//   de cada rama son ganadores generales (generalWinner) y NO
+//   cuentan para categoría: el 4º de cada rama empieza el conteo
+//   de su categoría (regla de premiación confirmada por Orlan
+//   2026-12-11). Aplica parejo, incluidas Discapacidad y CICE.
+// - categoryPosition: lugar dentro de su categoría (ej. 15-19),
+//   ya sin los ganadores generales.
 // - categoryGenderPosition: lugar dentro de su categoría Y rama
-//   (F/V): así se dan las medallas (3 primeros de cada categoría y
-//   rama, flyer oficial). Sin categoría o sin sexo, esos lugares son
-//   null.
+//   (F/V), también sin los ganadores generales: así se dan las
+//   medallas (3 primeros de cada categoría y rama, flyer oficial).
+//   Sin categoría o sin sexo, esos lugares son null; sin sexo no
+//   se entra al top 3 de rama y la categoría se cuenta normal.
 // - shirt: los primeros 100 en cruzar la meta llevan camiseta
 //   (beneficio del flyer).
 // - DNF (decisión de Orlan 2026-12-11): solo con la carrera
@@ -5633,18 +5640,27 @@ function computeTimingResults(event, runners, scans) {
     if (b.finishTimeMs == null) return -1;
     return (a.finishTimeMs - b.finishTimeMs) || String(a.scannedAt || '').localeCompare(String(b.scannedAt || '')) || (a.scanId - b.scanId);
   });
+  const genderCount = new Map();
   const catCount = new Map();
   const catGenderCount = new Map();
   rows.forEach((r, i) => {
     r.position = r.finishTimeMs != null ? i + 1 : null;
     r.shirt = r.position != null && r.position <= 100;
+    const gender = String(r.gender || '').trim().toUpperCase();
+    r.genderPosition = null;
+    r.generalWinner = false;
+    if (r.finishTimeMs != null && (gender === 'V' || gender === 'F')) {
+      genderCount.set(gender, (genderCount.get(gender) || 0) + 1);
+      r.genderPosition = genderCount.get(gender);
+      r.generalWinner = r.genderPosition <= 3;
+    }
     r.categoryPosition = null;
     r.categoryGenderPosition = null;
-    if (r.finishTimeMs != null && r.category) {
+    if (r.finishTimeMs != null && r.category && !r.generalWinner) {
       catCount.set(r.category, (catCount.get(r.category) || 0) + 1);
       r.categoryPosition = catCount.get(r.category);
-      if (r.gender) {
-        const key = r.category + '\u0000' + r.gender;
+      if (gender === 'V' || gender === 'F') {
+        const key = r.category + '\u0000' + gender;
         catGenderCount.set(key, (catGenderCount.get(key) || 0) + 1);
         r.categoryGenderPosition = catGenderCount.get(key);
       }
@@ -5674,6 +5690,8 @@ function computeTimingResults(event, runners, scans) {
         scannedAt: null,
         dnf: true,
         position: null,
+        genderPosition: null,
+        generalWinner: false,
         categoryPosition: null,
         categoryGenderPosition: null,
         shirt: false,
@@ -6033,7 +6051,7 @@ async function scanTiming(store, user, body) {
   const scans = await store.listTimingScansByEvent(ev.id);
   const results = computeTimingResults(ev, runners, scans);
   const row = results.find(r => Number(r.scanId) === Number(scan.id)) || null;
-  return { status: 200, data: { ok: true, scan: publicTimingScan(scan), bib, name: runner.name || '', gender: runner.gender || '', category: runner.category || '', finishTimeMs, finishTime: finishTimeMs != null ? formatFinishTime(finishTimeMs) : '', hasStartTime: !!(ev.startedAt || ev.startAt), position: row ? row.position : null, categoryPosition: row ? row.categoryPosition : null, categoryGenderPosition: row ? row.categoryGenderPosition : null, shirt: row ? !!row.shirt : false, totalScanned: scans.length } };
+  return { status: 200, data: { ok: true, scan: publicTimingScan(scan), bib, name: runner.name || '', gender: runner.gender || '', category: runner.category || '', finishTimeMs, finishTime: finishTimeMs != null ? formatFinishTime(finishTimeMs) : '', hasStartTime: !!(ev.startedAt || ev.startAt), position: row ? row.position : null, genderPosition: row ? row.genderPosition : null, generalWinner: row ? !!row.generalWinner : false, categoryPosition: row ? row.categoryPosition : null, categoryGenderPosition: row ? row.categoryGenderPosition : null, shirt: row ? !!row.shirt : false, totalScanned: scans.length } };
 }
 
 // POST /api/timing-scan-delete { eventId, scanId } — borra UN escaneo
@@ -6093,9 +6111,11 @@ function formatTimingDateEs(iso) {
 }
 
 // Texto para compartir por WhatsApp: nombre y fecha, podio general
-// (3 primeros), podio de cada categoría (3 primeros) y total de
-// corredores que cruzaron la meta. La lista completa va en el CSV,
-// no aquí. El texto dice si la carrera sigue en curso o ya terminó.
+// varonil y femenil por separado (3 primeros de cada rama), podio
+// de cada categoría y rama ya sin los ganadores generales (3
+// primeros) y total de corredores que cruzaron la meta. La lista
+// completa va en el CSV, no aquí. El texto dice si la carrera
+// sigue en curso o ya terminó.
 function buildTimingWhatsAppText(event, results, runnersCount) {
   const finished = !!(event && event.finishedAt);
   const started = !!(event && event.startedAt);
@@ -6108,20 +6128,42 @@ function buildTimingWhatsAppText(event, results, runnersCount) {
   if (!withTime.length) {
     lines.push('Todavía no hay llegadas registradas.');
   } else {
-    lines.push('🥇 Podio general:');
-    withTime.slice(0, 3).forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
-    // Podio por categoría, en el orden de la lista del evento y
-    // luego las categorías que aparezcan fuera de la lista.
+    // Ganadores generales: 3 primeros de cada rama. Se derivan del
+    // orden por tiempo para que el texto sea correcto aunque una
+    // fila vieja no traiga generalWinner/genderPosition.
+    const branchCount = new Map();
+    const generalRows = new Set();
+    for (const r of withTime) {
+      const gender = String(r.gender || '').trim().toUpperCase();
+      if (gender !== 'V' && gender !== 'F') continue;
+      branchCount.set(gender, (branchCount.get(gender) || 0) + 1);
+      if (branchCount.get(gender) <= 3) generalRows.add(r);
+    }
+    for (const [gender, label] of [['V', 'varonil'], ['F', 'femenil']]) {
+      const podium = withTime.filter(r => String(r.gender || '').trim().toUpperCase() === gender && generalRows.has(r));
+      if (!podium.length) continue;
+      lines.push('🥇 Podio general ' + label + ':');
+      podium.forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
+      lines.push('');
+    }
+    if (lines[lines.length - 1] === '') lines.pop();
+    // Podio por categoría y rama, ya sin ganadores generales, en el
+    // orden de la lista del evento y luego las categorías que
+    // aparezcan fuera de la lista. Sin sexo registrado va en la
+    // sección de su categoría sin rama.
     const cats = [];
     const seen = new Set();
     for (const c of (event.categories || [])) if (c && !seen.has(c)) { seen.add(c); cats.push(c); }
     for (const r of withTime) if (r.category && !seen.has(r.category)) { seen.add(r.category); cats.push(r.category); }
     for (const cat of cats) {
-      const inCat = withTime.filter(r => r.category === cat);
-      if (!inCat.length) continue;
-      lines.push('');
-      lines.push('📋 ' + cat + ':');
-      inCat.slice(0, 3).forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
+      for (const [gender, label] of [['V', ' varonil'], ['F', ' femenil'], ['', '']]) {
+        const inCat = withTime.filter(r => r.category === cat && !generalRows.has(r)
+          && (gender ? String(r.gender || '').trim().toUpperCase() === gender : !['V', 'F'].includes(String(r.gender || '').trim().toUpperCase())));
+        if (!inCat.length) continue;
+        lines.push('');
+        lines.push('📋 ' + cat + label + ':');
+        inCat.slice(0, 3).forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
+      }
     }
   }
   lines.push('');
