@@ -5907,17 +5907,47 @@ async function bulkTimingRunners(store, user, body) {
   return { status: 200, data: { ok: true, created, updated, errors, total: lines.length } };
 }
 
-// POST /api/timing-scan { eventId, code?, bib? } — registra la llegada
-// de UN corredor. code es el texto del QR ("OC-T-<dorsal>"); bib es el
-// respaldo manual. UN solo escaneo por dorsal: el duplicado se rechaza
-// con error claro. El tiempo es hora de escaneo menos hora de inicio
-// del evento; sin hora de inicio, el escaneo guarda la hora y el
-// tiempo queda en null ("sin hora de inicio"). Como es prueba, NO se
-// bloquean escaneos fuera del día de la carrera.
+// Hora de escaneo que manda el teléfono (modo sin señal, 2026-12-11):
+// el escaneo se guarda en el teléfono con su hora exacta y se sube
+// cuando vuelve la señal, así que el tiempo final es el del cruce,
+// no el de la subida. Si la hora viene inválida se ignora (null) y el
+// servidor usa su hora actual. Una hora futura más allá de 2 minutos
+// de tolerancia (diferencia de reloj) se ajusta a ahora.
+const TIMING_SCAN_FUTURE_TOLERANCE_MS = 2 * 60 * 1000;
+function resolveTimingScannedAt(raw, nowMs) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const ms = Date.parse(String(raw));
+  if (!Number.isFinite(ms)) return null;
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (ms > now + TIMING_SCAN_FUTURE_TOLERANCE_MS) return now;
+  return ms;
+}
+
+// POST /api/timing-scan { eventId, code?, bib?, scannedAt? } — registra
+// la llegada de UN corredor. code es el texto del QR ("OC-T-<dorsal>");
+// bib es el respaldo manual. scannedAt (opcional) es la hora exacta
+// del escaneo en el teléfono: en línea evita que la latencia de red
+// sume segundos y sin señal conserva la hora del cruce aunque se
+// suba minutos después. UN solo escaneo por dorsal: el duplicado se
+// rechaza con error claro. El tiempo es hora de escaneo menos hora de
+// inicio del evento. Una hora de escaneo anterior al inicio se
+// RECHAZA con mensaje claro (no se ajusta: daría tiempo 0 y un lugar
+// falso). Si la carrera ya terminó pero el escaneo encolado ocurrió
+// antes de finalizar (scannedAt <= finishedAt), se acepta al subir:
+// finalizar con cola pendiente no pierde esas llegadas.
 async function scanTiming(store, user, body) {
   const ev = await timingEventOwner(store, user, body.eventId);
-  if (ev.finishedAt) throw err(400, 'Esta carrera ya terminó: el escaneo está cerrado. Si fue por error, reábrela con "Reabrir carrera".');
+  const nowMs = Date.now();
+  const clientScannedMs = resolveTimingScannedAt(body.scannedAt, nowMs);
+  const scannedMs = clientScannedMs == null ? nowMs : clientScannedMs;
+  if (ev.finishedAt) {
+    const finishedMs = Date.parse(ev.finishedAt);
+    const queuedBeforeFinish = clientScannedMs != null && Number.isFinite(finishedMs) && scannedMs <= finishedMs;
+    if (!queuedBeforeFinish) throw err(400, 'Esta carrera ya terminó: el escaneo está cerrado. Si fue por error, reábrela con "Reabrir carrera".');
+  }
   if (!ev.startedAt) throw err(400, 'Primero inicia la carrera: pica "Iniciar carrera" en el evento para arrancar el reloj. Todavía no se pueden registrar llegadas.');
+  const startedMs = Date.parse(ev.startedAt);
+  if (Number.isFinite(startedMs) && scannedMs < startedMs) throw err(400, 'La hora de ese escaneo es anterior al inicio de la carrera, así que no se registró. Revisa la hora del teléfono y vuelve a escanear.');
   let bib = null;
   const code = String(body.code || '').trim();
   if (code) {
@@ -5933,7 +5963,7 @@ async function scanTiming(store, user, body) {
   if (!runner) throw err(404, 'No hay ningún corredor con el dorsal ' + bib + ' en este evento. Agrégalo primero en Corredores.');
   const dup = await store.getTimingScanByBib(ev.id, bib);
   if (dup) throw err(400, 'El dorsal ' + bib + ' ya tiene su llegada registrada (' + (dup.finishTimeMs != null ? formatFinishTime(dup.finishTimeMs) : 'sin hora de inicio') + '). Para corregirlo, borra su escaneo en Resultados y vuelve a escanear.');
-  const scannedAt = new Date().toISOString();
+  const scannedAt = new Date(scannedMs).toISOString();
   let finishTimeMs = null;
   // El reloj oficial es started_at (hora real del disparo, o la
   // programada si así se inició); startAt solo es la referencia
@@ -5941,7 +5971,7 @@ async function scanTiming(store, user, body) {
   const effectiveStart = ev.startedAt || ev.startAt;
   if (effectiveStart) {
     const startMs = Date.parse(effectiveStart);
-    if (Number.isFinite(startMs)) finishTimeMs = Date.parse(scannedAt) - startMs;
+    if (Number.isFinite(startMs)) finishTimeMs = scannedMs - startMs;
   }
   let scan;
   try {
@@ -6264,4 +6294,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
