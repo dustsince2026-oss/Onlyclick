@@ -2264,17 +2264,8 @@ function renderTimingDetail() {
   <p class="muted">${runners.length} corredores · ${results.length} llegadas registradas</p>
   ${state === 'Terminada' ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : state === 'En curso' ? '<p class="muted">⏳ Carrera en curso' + (ev.startedAt ? ' · inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' : '') + '</p>' : '<p class="muted">📅 Carrera programada · todavía no inicia</p>'}
   <div class="row">
-    ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="toggleTimingStart()">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
+    ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
     <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
-  </div>
-  <div id="tmStartBox" class="hidden">
-    <p class="muted">¿Desde qué hora corre el reloj oficial?</p>
-    <div class="row">
-      ${ev.startAt ? '<button class="primary" onclick="startTimingEvent(true)">Usar ' + esc(timingStartTimeLocal(ev.startAt)) + ' programada</button>' : ''}
-      <button class="primary" onclick="startTimingEvent(false)">Usar la hora de ahorita</button>
-      <button class="secondary" onclick="toggleTimingStart()">Cancelar</button>
-    </div>
-    ${ev.startAt ? '<p class="muted">La hora programada es ' + esc(timingStartTimeLocal(ev.startAt)) + ' h. Si ya pasó, el reloj arranca desde esa hora.</p>' : '<p class="muted">Este evento no tiene hora programada: el reloj arranca desde ahorita.</p>'}
   </div>
   <div class="row">
     <button data-tmtab="runners" class="${timingTab === 'runners' ? 'primary' : 'secondary'}" onclick="timingShowTab('runners')">Corredores</button>
@@ -2525,23 +2516,23 @@ async function timingDeleteScan(scanId) {
   try { await api('/api/timing-scan-delete', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, scanId }) }); refreshTimingEvent(); }
   catch (e) { alert(e.message); }
 }
+// Inicia la carrera de inmediato con la hora actual, sin diálogo
+// de elección (decisión de Orlan 2026-12-10): al picar "Iniciar
+// carrera" el reloj oficial arranca en ese momento. La hora
+// programada (08:30) queda solo como referencia en la pantalla y
+// editable en el formulario. Después de iniciar, la pestaña de
+// escaneo ya acepta llegadas.
+async function startTimingEvent(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId }) });
+    timingTab = 'scan';
+    refreshTimingEvent();
+  } catch (e) { if (btn) btn.disabled = false; alert(e.message); }
+}
 // Finalizar / reabrir la carrera (solo el dueño, con confirmación).
 // Al finalizar se cierra el escaneo y se abre la pantalla de
 // resultados; si se picó por error, se reabre.
-function toggleTimingStart() {
-  const box = $('#tmStartBox');
-  if (box) box.classList.toggle('hidden');
-}
-// Inicia la carrera: el reloj oficial corre desde la hora programada
-// (si así se elige) o desde ahorita. Después de iniciar, la pestaña
-// de escaneo ya acepta llegadas.
-async function startTimingEvent(useProgrammed) {
-  try {
-    await api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, useProgrammed: !!useProgrammed }) });
-    timingTab = 'scan';
-    refreshTimingEvent();
-  } catch (e) { alert(e.message); }
-}
 async function finishTimingEvent() {
   if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
   try {
