@@ -62,6 +62,17 @@
 //     volviendo a la página 1 al cambiar la búsqueda; al refrescar
 //     se conserva la página, al abrir otro evento se resetea; con
 //     50 o menos no hay controles.
+// 16. Sonido/vibración + cola sin señal (2026-12-11): cada llegada
+//     registrada pita agudo y vibra corto; un rechazo suena grave
+//     y vibra doble. Sin señal el escaneo se guarda en localStorage
+//     con su hora exacta y se sube solo al volver la conexión
+//     (online, periódico en la pestaña de escaneo, al abrir el
+//     evento); un duplicado al sincronizar se descarta con aviso.
+//     El servidor usa scannedAt del teléfono para el tiempo final:
+//     inválido se ignora, futuro >2 min se ajusta a ahora, anterior
+//     al inicio se rechaza, y un escaneo encolado de antes de
+//     finalizar se acepta al subir. Finalizar/compartir con cola
+//     pendiente avisa cuántos faltan.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -383,7 +394,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210f'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210g'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -621,6 +632,236 @@ async function callErr(route, body, userId, query) {
   delete global.$; delete global.esc; delete global.timingCurrent; delete global.TM_RUNNERS_PER_PAGE;
   delete global.timingRunnerRows; delete global.timingFilteredRunners; delete global.timingRunnerPaginationHtml; delete global.timingRunnerListHtml;
   delete global.timingRunnerPage; delete global.timingRunnerQuery;
+
+  // ---- 17) Sonido/vibración + cola sin señal + hora del teléfono ----
+  section = 'sonido y cola sin señal';
+  // Servidor: scannedAt del teléfono manda en el tiempo final.
+  const qStartMs = Date.now() - 30 * 60 * 1000;
+  const qStartAt = new Date(qStartMs).toISOString();
+  const evQueue = await callErr('timing-event-create', { name: 'Prueba cola sin señal', eventDate: '2026-12-20', startAt: qStartAt }, 1);
+  const evQueueId = evQueue.ok ? evQueue.result.data.event.id : 0;
+  await callErr('timing-event-start', { eventId: evQueueId, useProgrammed: true }, 1);
+  await callErr('timing-runners-generate', { eventId: evQueueId, count: 10 }, 1);
+  const crossedAt = new Date(qStartMs + 25 * 60 * 1000).toISOString();
+  const scanQueued = await callErr('timing-scan', { eventId: evQueueId, code: 'OC-T-1', scannedAt: crossedAt }, 1);
+  check('servidor: el tiempo usa scannedAt del teléfono (cruce 25:00, no la subida ~30:00)', scanQueued.ok && scanQueued.result.data.finishTimeMs === 25 * 60 * 1000 && scanQueued.result.data.finishTime === '00:25:00' && scanQueued.result.data.scan.scannedAt === crossedAt, scanQueued.ok && scanQueued.result.data);
+  const scanBadTime = await callErr('timing-scan', { eventId: evQueueId, bib: 2, scannedAt: 'no-es-una-hora' }, 1);
+  check('servidor: scannedAt inválido se ignora y se usa la hora del servidor (~30:00)', scanBadTime.ok && scanBadTime.result.data.finishTimeMs > 29 * 60 * 1000 && scanBadTime.result.data.finishTimeMs < 31 * 60 * 1000, scanBadTime.ok && scanBadTime.result.data);
+  const futureAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const scanFuture = await callErr('timing-scan', { eventId: evQueueId, bib: 3, scannedAt: futureAt }, 1);
+  check('servidor: scannedAt futuro más allá de 2 min se ajusta a ahora (no da ~40:00)', scanFuture.ok && scanFuture.result.data.finishTimeMs > 29 * 60 * 1000 && scanFuture.result.data.finishTimeMs < 31 * 60 * 1000 && Date.parse(scanFuture.result.data.scan.scannedAt) < Date.now() + 60000, scanFuture.ok && scanFuture.result.data);
+  const slightFutureAt = new Date(Date.now() + 60 * 1000).toISOString();
+  const scanSlightFuture = await callErr('timing-scan', { eventId: evQueueId, bib: 4, scannedAt: slightFutureAt }, 1);
+  check('servidor: scannedAt dentro de la tolerancia (1 min) se respeta', scanSlightFuture.ok && scanSlightFuture.result.data.scan.scannedAt === slightFutureAt, scanSlightFuture.ok && scanSlightFuture.result.data);
+  const beforeStartAt = new Date(qStartMs - 60 * 1000).toISOString();
+  const scanBeforeStartTime = await callErr('timing-scan', { eventId: evQueueId, bib: 5, scannedAt: beforeStartAt }, 1);
+  check('servidor: scannedAt anterior al inicio se rechaza con mensaje claro (no se ajusta a 0)', !scanBeforeStartTime.ok && scanBeforeStartTime.status === 400 && /anterior al inicio/.test(scanBeforeStartTime.message), scanBeforeStartTime);
+  const resQueueMid = await callErr('timing-results', {}, 1, { eventId: evQueueId });
+  check('servidor: el escaneo anterior al inicio no quedó registrado', resQueueMid.ok && !resQueueMid.result.data.results.some(r => r.bib === 5), resQueueMid.ok && resQueueMid.result.data.results.map(r => r.bib));
+  check('resolveTimingScannedAt: vacío e inválido → null', H.resolveTimingScannedAt('', Date.now()) === null && H.resolveTimingScannedAt('x', Date.now()) === null && H.resolveTimingScannedAt(null, Date.now()) === null);
+  const helperNow = Date.now();
+  check('resolveTimingScannedAt: futuro lejano se ajusta a ahora', H.resolveTimingScannedAt(new Date(helperNow + 3600000).toISOString(), helperNow) === helperNow);
+  // Finalizar con cola pendiente: el escaneo que ocurrió ANTES de
+  // finalizar se acepta al subir; uno posterior no.
+  const finishQueue = await callErr('timing-event-finish', { eventId: evQueueId, finished: true }, 1);
+  check('servidor: finalizar para probar la subida tardía', finishQueue.ok && finishQueue.result.data.finished === true, finishQueue);
+  const lateUploadAt = new Date(qStartMs + 26 * 60 * 1000).toISOString();
+  const scanLateUpload = await callErr('timing-scan', { eventId: evQueueId, bib: 6, scannedAt: lateUploadAt }, 1);
+  check('servidor: escaneo encolado de antes de finalizar se acepta al subir (26:00)', scanLateUpload.ok && scanLateUpload.result.data.finishTimeMs === 26 * 60 * 1000, scanLateUpload.ok && scanLateUpload.result.data);
+  const afterFinishAt = new Date(Date.now() + 60 * 1000).toISOString();
+  const scanAfterFinishTime = await callErr('timing-scan', { eventId: evQueueId, bib: 7, scannedAt: afterFinishAt }, 1);
+  check('servidor: escaneo con hora posterior a finalizar se rechaza', !scanAfterFinishTime.ok && scanAfterFinishTime.status === 400 && /terminó/.test(scanAfterFinishTime.message), scanAfterFinishTime);
+  const scanClosedNoTime = await callErr('timing-scan', { eventId: evQueueId, bib: 8 }, 1);
+  check('servidor: sin scannedAt y carrera terminada sigue rechazado', !scanClosedNoTime.ok && scanClosedNoTime.status === 400 && /terminó/.test(scanClosedNoTime.message), scanClosedNoTime);
+
+  // Frontend: funciones reales de app.js con DOM/red simulados.
+  function extractFnAsync(src, name) {
+    let start = src.indexOf('async function ' + name + '(');
+    if (start < 0) return extractFn(src, name);
+    let i = src.indexOf('{', start);
+    let depth = 0;
+    for (; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') { depth--; if (depth === 0) return new Function('return (' + src.slice(start, i + 1) + ')')(); }
+    }
+    return null;
+  }
+  const feQueueFns = {};
+  for (const fnName of ['timingScanQueueLoad', 'timingScanQueueSave', 'timingBibFromScanEntry', 'timingScanQueueCount', 'timingScanQueueText', 'timingScanQueueAdd', 'timingScanQueueRemove', 'timingScanQueueId', 'timingUpdateScanQueueUi', 'timingEnsureScanAudio', 'timingScanFeedback', 'timingIsNetworkError', 'timingShowQueuedScan', 'timingShowScanResult', 'timingConfirmPendingScans', 'timingStopScanQueueSync']) {
+    feQueueFns[fnName] = extractFn(appJs, fnName);
+  }
+  for (const fnName of ['timingSubmitScan', 'timingSyncScanQueue', 'timingScanByBib', 'timingScanByCode']) {
+    feQueueFns[fnName] = extractFnAsync(appJs, fnName);
+  }
+  feQueueFns.timingStartScanQueueSync = extractFn(appJs, 'timingStartScanQueueSync');
+  check('las funciones de sonido/cola existen en app.js', Object.values(feQueueFns).every(f => typeof f === 'function'), Object.keys(feQueueFns).filter(k => typeof feQueueFns[k] !== 'function'));
+  // Mocks: localStorage, DOM, audio, vibración, red y confirm.
+  const lsStore = new Map();
+  const vibrations = [];
+  const oscillators = [];
+  const onlineHandlers = [];
+  let intervalCb = null;
+  let intervalMs = null;
+  let confirmAnswer = true;
+  const confirmMsgs = [];
+  let apiBehavior = async () => ({ bib: 1, name: 'Ana', category: '30-39', finishTime: '00:25:00', position: 1, totalScanned: 1 });
+  const apiCalls = [];
+  let refreshListCalls = 0;
+  class FakeAudioContext {
+    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+    resume() { this.state = 'running'; return Promise.resolve(); }
+    createOscillator() {
+      const osc = { type: '', frequency: { value: 0 }, connect() {}, start(t) { this.startedAt = t; }, stop(t) { this.stoppedAt = t; oscillators.push(this); } };
+      return osc;
+    }
+    createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
+  }
+  const queueStatusEl = { textContent: '', style: {} };
+  const queueBannerEl = { textContent: '', style: {} };
+  const scanStatusEl = { textContent: '', style: {} };
+  const scanResultEl = { innerHTML: '', style: {} };
+  const codeInputEl = { value: 'OC-T-1', style: {} };
+  const savedGlobals = {};
+  function setGlobal(name, value) {
+    savedGlobals[name] = Object.getOwnPropertyDescriptor(global, name);
+    Object.defineProperty(global, name, { value, configurable: true, writable: true });
+  }
+  setGlobal('localStorage', {
+    getItem: k => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+    removeItem: k => lsStore.delete(k),
+  });
+  setGlobal('document', { getElementById: id => (id === 'tmScanQueueStatus' ? queueStatusEl : id === 'tmScanQueueBanner' ? queueBannerEl : null) });
+  setGlobal('window', { AudioContext: FakeAudioContext, addEventListener: (ev, cb) => { if (ev === 'online') onlineHandlers.push(cb); } });
+  setGlobal('navigator', { onLine: true, vibrate: pattern => { vibrations.push(pattern); return true; } });
+  setGlobal('confirm', msg => { confirmMsgs.push(msg); return confirmAnswer; });
+  setGlobal('setInterval', (cb, ms) => { intervalCb = cb; intervalMs = ms; return 12345; });
+  setGlobal('clearInterval', () => { intervalCb = null; });
+  global.$ = sel => (sel === '#tmScanStatus' ? scanStatusEl : sel === '#tmScanResult' ? scanResultEl : sel === '#tmCode' ? codeInputEl : null);
+  global.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  global.api = async (path, opts) => { apiCalls.push({ path, body: JSON.parse(opts.body) }); return apiBehavior(path, opts); };
+  global.refreshTimingScanList = () => { refreshListCalls++; };
+  global.timingCurrentId = 77;
+  global.timingTab = 'scan';
+  global.timingCurrent = {
+    event: { startedAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(), finishedAt: null },
+    runners: [1, 12, 13, 14, 15, 16].map(bib => ({ bib, name: 'Corredor ' + bib, category: '30-39' })),
+    results: [],
+  };
+  global.timingAudioCtx = null;
+  global.timingScanQueueSyncing = false;
+  global.timingScanQueueTimer = null;
+  global.timingScanQueueOnlineHook = false;
+  global.timingScanQueueNotice = '';
+  for (const [fnName, fn] of Object.entries(feQueueFns)) global[fnName] = fn;
+
+  // Sonido/vibración: ok agudo corto, error grave largo y distinto.
+  feQueueFns.timingScanFeedback(true);
+  feQueueFns.timingScanFeedback(false);
+  check('frontend: llegada registrada pita agudo (1568 Hz, corto) y vibra corto', oscillators.length >= 1 && oscillators[0].frequency.value === 1568 && (oscillators[0].stoppedAt - oscillators[0].startedAt) < 0.2 && vibrations[0] === 70, [oscillators.map(o => o.frequency.value), vibrations]);
+  check('frontend: rechazo suena grave (196 Hz, largo) y vibra doble, distinto del ok', oscillators.length >= 2 && oscillators[1].frequency.value === 196 && (oscillators[1].stoppedAt - oscillators[1].startedAt) > 0.3 && Array.isArray(vibrations[1]) && vibrations[1].length === 3, [oscillators.map(o => o.frequency.value), vibrations]);
+  check('frontend: el audio se crea con el gesto (timingEnsureScanAudio)', global.timingAudioCtx instanceof FakeAudioContext);
+  check('frontend: error de red se distingue del error HTTP', feQueueFns.timingIsNetworkError(new TypeError('Failed to fetch')) === true && feQueueFns.timingIsNetworkError(Object.assign(new Error('ya tiene su llegada registrada'), { status: 400 })) === false);
+
+  // En línea: registra directo con la hora del teléfono y pita ok.
+  apiBehavior = async () => ({ bib: 1, name: 'Corredor 1', category: '30-39', finishTime: '00:25:00', position: 1, categoryPosition: 1, totalScanned: 1 });
+  const vibBeforeOnline = vibrations.length;
+  const onlineScan = await feQueueFns.timingScanByCode('OC-T-1');
+  check('frontend: escaneo en línea registra y manda scannedAt del teléfono', onlineScan.ok && !onlineScan.queued && apiCalls.length === 1 && apiCalls[0].body.code === 'OC-T-1' && Math.abs(Date.parse(apiCalls[0].body.scannedAt) - Date.now()) < 10000, apiCalls);
+  check('frontend: escaneo en línea confirma con pitido/vibración y no encola', vibrations.length === vibBeforeOnline + 1 && vibrations[vibrations.length - 1] === 70 && feQueueFns.timingScanQueueCount(77) === 0 && codeInputEl.value === '');
+
+  // Sin señal: la entrada manual se encola y se confirma igual.
+  apiBehavior = async () => { throw new TypeError('Failed to fetch'); };
+  const queuedScan = await feQueueFns.timingScanByBib(12);
+  const persistedQueue = JSON.parse(lsStore.get('onlyclick_timing_scan_queue_v1') || '[]');
+  check('frontend: sin señal el escaneo se guarda en localStorage con evento, dorsal y hora exacta', queuedScan.ok && queuedScan.queued && persistedQueue.length === 1 && persistedQueue[0].eventId === 77 && persistedQueue[0].bib === 12 && Math.abs(Date.parse(persistedQueue[0].scannedAt) - Date.now()) < 10000, persistedQueue);
+  check('frontend: sin señal confirma con pitido ok y muestra cuántos esperan', vibrations[vibrations.length - 1] === 70 && scanResultEl.innerHTML.includes('Guardado en el teléfono') && queueStatusEl.textContent.includes('1 escaneo esperando señal'), [scanResultEl.innerHTML, queueStatusEl.textContent]);
+  const queuedDup = await feQueueFns.timingScanByBib(12);
+  check('frontend: el mismo dorsal ya en cola no se duplica y suena a rechazo', !queuedDup.ok && queuedDup.duplicateQueued && feQueueFns.timingScanQueueCount(77) === 1 && Array.isArray(vibrations[vibrations.length - 1]));
+  await feQueueFns.timingScanByCode('OC-T-13');
+  check('frontend: segundo escaneo sin señal encola y el contador dice 2', feQueueFns.timingScanQueueCount(77) === 2 && queueBannerEl.textContent.includes('2 escaneos esperando señal, se suben solos'), queueBannerEl.textContent);
+  check('frontend: la cola es por evento (otro evento cuenta 0)', feQueueFns.timingScanQueueCount(999) === 0 && feQueueFns.timingScanQueueCount() === 2);
+
+  // Sigue sin señal: la sincronización no pierde nada.
+  const syncOffline = await feQueueFns.timingSyncScanQueue();
+  check('frontend: sincronizar sin señal no sube ni pierde escaneos', syncOffline.uploaded === 0 && syncOffline.pending === 2 && feQueueFns.timingScanQueueCount(77) === 2, syncOffline);
+
+  // Vuelve la señal: sube en orden conservando la hora del cruce.
+  const queuedTimes = feQueueFns.timingScanQueueLoad().map(e => e.scannedAt);
+  apiCalls.length = 0;
+  apiBehavior = async (path, opts) => {
+    const body = JSON.parse(opts.body);
+    return { bib: body.bib || 13, name: 'Corredor', category: '30-39', finishTime: '00:26:00', position: 2, totalScanned: 3 };
+  };
+  const syncOnline = await feQueueFns.timingSyncScanQueue();
+  check('frontend: al volver la señal la cola se vacía subiendo los 2', syncOnline.uploaded === 2 && syncOnline.pending === 0 && feQueueFns.timingScanQueueCount() === 0, syncOnline);
+  check('frontend: la subida conserva la hora exacta del escaneo', apiCalls.length === 2 && apiCalls[0].body.scannedAt === queuedTimes[0] && apiCalls[1].body.scannedAt === queuedTimes[1] && apiCalls[1].body.code === 'OC-T-13', apiCalls);
+  check('frontend: al vaciar la cola avisa que se subieron y refresca últimas llegadas', queueStatusEl.textContent.includes('Se subieron 2 escaneos que esperaban señal') && refreshListCalls > 0, queueStatusEl.textContent);
+
+  // Duplicado al sincronizar: se descarta sin atorarse y sigue el resto.
+  feQueueFns.timingScanQueueSave([
+    { id: 'qa', eventId: 77, bib: 15, code: '', scannedAt: new Date().toISOString() },
+    { id: 'qb', eventId: 77, bib: 16, code: '', scannedAt: new Date().toISOString() },
+  ]);
+  apiBehavior = async (path, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.bib === 15) throw Object.assign(new Error('El dorsal 15 ya tiene su llegada registrada (00:25:00).'), { status: 400 });
+    return { bib: 16, name: 'Corredor 16', category: '30-39', finishTime: '00:27:00', position: 4, totalScanned: 4 };
+  };
+  const syncDup = await feQueueFns.timingSyncScanQueue();
+  check('frontend: duplicado al sincronizar se descarta, el siguiente sí sube y la cola queda vacía', syncDup.uploaded === 1 && syncDup.discarded === 1 && syncDup.pending === 0, syncDup);
+  check('frontend: el descarte del duplicado se avisa en pantalla', queueStatusEl.textContent.includes('descartó') || queueBannerEl.textContent.includes('descartó'), queueStatusEl.textContent);
+
+  // Rechazo en línea (duplicado) e inválido: tono de error, sin encolar.
+  apiBehavior = async () => { throw Object.assign(new Error('El dorsal 12 ya tiene su llegada registrada (00:25:00).'), { status: 400 }); };
+  const rejectedScan = await feQueueFns.timingScanByBib(12);
+  check('frontend: duplicado en línea suena a rechazo, muestra el mensaje y no encola', !rejectedScan.ok && feQueueFns.timingScanQueueCount() === 0 && Array.isArray(vibrations[vibrations.length - 1]) && scanStatusEl.textContent.includes('ya tiene su llegada registrada'), scanStatusEl.textContent);
+  apiCalls.length = 0;
+  const invalidScan = await feQueueFns.timingScanByCode('HOLA');
+  check('frontend: QR inválido suena a rechazo sin llamar al servidor ni encolar', !invalidScan.ok && apiCalls.length === 0 && feQueueFns.timingScanQueueCount() === 0 && Array.isArray(vibrations[vibrations.length - 1]));
+
+  // Aviso al finalizar/compartir con cola pendiente.
+  feQueueFns.timingScanQueueSave([
+    { id: 'qc', eventId: 77, bib: 12, code: '', scannedAt: new Date().toISOString() },
+    { id: 'qd', eventId: 77, bib: 13, code: '', scannedAt: new Date().toISOString() },
+    { id: 'qe', eventId: 999, bib: 1, code: '', scannedAt: new Date().toISOString() },
+  ]);
+  confirmAnswer = false;
+  const confirmBefore = confirmMsgs.length;
+  const proceedNo = feQueueFns.timingConfirmPendingScans('finalizas la carrera');
+  check('frontend: finalizar con cola pendiente avisa cuántos faltan y respeta el No', proceedNo === false && confirmMsgs.length === confirmBefore + 1 && confirmMsgs[confirmMsgs.length - 1].includes('2 escaneos esperando señal'), confirmMsgs[confirmMsgs.length - 1]);
+  confirmAnswer = true;
+  check('frontend: compartir con cola pendiente avisa y respeta el Sí', feQueueFns.timingConfirmPendingScans('compartes por WhatsApp') === true && confirmMsgs[confirmMsgs.length - 1].includes('compartes por WhatsApp'));
+  feQueueFns.timingScanQueueSave([]);
+  const confirmBeforeEmpty = confirmMsgs.length;
+  check('frontend: sin cola pendiente no pregunta nada', feQueueFns.timingConfirmPendingScans('finalizas la carrera') === true && confirmMsgs.length === confirmBeforeEmpty);
+  check('frontend: finalizar y compartir preguntan por la cola antes de seguir', appJs.includes("timingConfirmPendingScans('finalizas la carrera')") && appJs.includes("timingConfirmPendingScans('compartes por WhatsApp')"));
+
+  // Reintentos: evento online + periódico en la pestaña de escaneo.
+  feQueueFns.timingScanQueueSave([{ id: 'qf', eventId: 77, bib: 14, code: '', scannedAt: new Date().toISOString() }]);
+  apiBehavior = async () => ({ bib: 14, name: 'Corredor 14', category: '30-39', finishTime: '00:28:00', position: 5, totalScanned: 5 });
+  feQueueFns.timingStartScanQueueSync();
+  check('frontend: se arma el reintento al volver la conexión (online) y el periódico de 15 s', onlineHandlers.length === 1 && intervalMs === 15000 && typeof intervalCb === 'function');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  check('frontend: al abrir/arrancar se intenta subir la cola guardada', feQueueFns.timingScanQueueCount() === 0);
+  feQueueFns.timingScanQueueSave([{ id: 'qg', eventId: 77, bib: 14, code: '', scannedAt: new Date().toISOString() }]);
+  onlineHandlers[0]();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  check('frontend: el evento online dispara la subida de la cola', feQueueFns.timingScanQueueCount() === 0);
+  feQueueFns.timingStopScanQueueSync();
+  check('frontend: la cámara crea el audio con el gesto y la cola vive en localStorage', appJs.includes('timingEnsureScanAudio();\n  timingStartScanQueueSync();') && appJs.includes("localStorage.getItem('onlyclick_timing_scan_queue_v1')") && appJs.includes("window.addEventListener('online'"));
+  check('frontend: abrir el evento intenta subir la cola', appJs.includes('renderTimingDetail();\n    // Al abrir el evento se intenta subir'));
+
+  for (const name of Object.keys(savedGlobals)) {
+    if (savedGlobals[name]) Object.defineProperty(global, name, savedGlobals[name]);
+    else delete global[name];
+  }
+  delete global.$; delete global.esc; delete global.api; delete global.refreshTimingScanList;
+  delete global.timingCurrentId; delete global.timingTab; delete global.timingCurrent;
+  delete global.timingAudioCtx; delete global.timingScanQueueSyncing; delete global.timingScanQueueTimer;
+  delete global.timingScanQueueOnlineHook; delete global.timingScanQueueNotice;
+  for (const fnName of Object.keys(feQueueFns)) delete global[fnName];
+
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
