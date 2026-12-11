@@ -9,8 +9,9 @@
 // Reglas probadas:
 //  1. parseTimingCode: solo el formato exacto OC-T-<n> vale.
 //  2. Crear evento: solo el dueño; sin nombre → 400; sin sesión →
-//     401; atleta → 403. Sin categorías, se precargan las 7 del
-//     formato CICE.
+//     401; atleta → 403. Sin categorías, se precargan las 9
+//     completas (Discapacidad, bandas 15-19 a 70-79 sin saltos
+//     —30-39 y 50-59 incluidas—, CICE).
 //  3. Editar evento: fecha/hora/distancia/organizador/categorías
 //     editables (Orlan confirma las categorías cuando las sepa).
 //  4. Generar dorsales 1..450 de un clic; repetir no duplica.
@@ -50,6 +51,11 @@
 //     modo agregar (el bug: "Agregar corredor" llamaba update con
 //     un runnerId viejo y el servidor respondía 404 "Ese corredor
 //     no es de este evento.").
+// 14. Categoría automática por edad: al escribir la edad se llena
+//     sola la banda "NN-NN" del evento (38 → 30-39), en el
+//     formulario y en el servidor (agregar y carga masiva), sin
+//     pisar una manual (CICE, Discapacidad) ni una ya guardada;
+//     edad fuera de las bandas no inventa categoría.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -185,8 +191,8 @@ async function callErr(route, body, userId, query) {
   check('el dueño crea el evento (201)', created.ok && created.result.status === 201, created);
   const evId = created.ok ? created.result.data.event.id : 0;
   check('el evento guarda fecha, distancia y organizador', created.ok && created.result.data.event.eventDate === '2026-12-20' && created.result.data.event.distance === '6 km' && created.result.data.event.organizer === 'Colegio de Ingenieros Civiles de Ensenada, A.C.', created.ok && created.result.data.event);
-  check('sin categorías, se precargan las 7 del formato CICE', created.ok && JSON.stringify(created.result.data.event.categories) === JSON.stringify(H.DEFAULT_TIMING_CATEGORIES), created.ok && created.result.data.event.categories);
-  check('categorías precargadas: Discapacidad, 15-19, 20-29, 40-49, 60-69, 70-79, CICE', created.ok && created.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,40-49,60-69,70-79,CICE', created.ok && created.result.data.event.categories);
+  check('sin categorías, se precargan las 9 completas', created.ok && JSON.stringify(created.result.data.event.categories) === JSON.stringify(H.DEFAULT_TIMING_CATEGORIES), created.ok && created.result.data.event.categories);
+  check('categorías precargadas completas, sin saltarse 30-39 ni 50-59', created.ok && created.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', created.ok && created.result.data.event.categories);
   const noName = await callErr('timing-event-create', { eventDate: '2026-12-20' }, 1);
   check('sin nombre → 400', !noName.ok && noName.status === 400, noName);
   const athleteCreate = await callErr('timing-event-create', { name: 'X' }, 2);
@@ -197,7 +203,7 @@ async function callErr(route, body, userId, query) {
   // ---- 4) Editar evento (fecha/hora/categorías) ----
   section = 'editar evento';
   const upd = await callErr('timing-event-update', { eventId: evId, categories: ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'] }, 1);
-  check('el dueño agrega 30-39 y 50-59 a las categorías', upd.ok && upd.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', upd.ok && upd.result.data.event.categories);
+  check('el dueño puede editar la lista de categorías', upd.ok && upd.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', upd.ok && upd.result.data.event.categories);
   const updAthlete = await callErr('timing-event-update', { eventId: evId, name: 'X' }, 2);
   check('un atleta no puede editar → 403', !updAthlete.ok && updAthlete.status === 403, updAthlete);
   const updMissing = await callErr('timing-event-update', { eventId: 9999, name: 'X' }, 1);
@@ -289,7 +295,7 @@ async function callErr(route, body, userId, query) {
   const res = await callErr('timing-results', {}, 1, { eventId: evTimedId });
   check('resultados ordenados por tiempo (1 antes que 2)', res.ok && res.result.data.results.map(r => r.bib).join(',') === '1,2', res.ok && res.result.data.results);
   check('resultados traen lugar general y por categoría', res.ok && res.result.data.results[0].position === 1 && res.result.data.results[0].categoryPosition === 1, res.ok && res.result.data.results);
-  check('resultados traen las categorías del evento', res.ok && res.result.data.categories.join(',') === 'Discapacidad,15-19,20-29,40-49,60-69,70-79,CICE', res.ok && res.result.data.categories);
+  check('resultados traen las categorías del evento', res.ok && res.result.data.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', res.ok && res.result.data.categories);
   const scanId1 = res.ok ? res.result.data.results[0].scanId : 0;
   const delScan = await callErr('timing-scan-delete', { eventId: evTimedId, scanId: scanId1 }, 1);
   check('borrar un escaneo (corrección)', delScan.ok, delScan);
@@ -320,7 +326,7 @@ async function callErr(route, body, userId, query) {
     { bib: 21, name: 'Luis Gómez', category: '15-19', finishTimeMs: 1600000, finishTime: '00:26:40', position: 4, categoryPosition: 3 },
     { bib: 33, name: 'Sofía Díaz', category: '15-19', finishTimeMs: 1700000, finishTime: '00:28:20', position: 5, categoryPosition: 4 },
   ];
-  const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:00:00.000Z' };
+  const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:00:00.000Z' };
   const shareText = H.buildTimingWhatsAppText(shareEv, shareRows, 450);
   check('el texto lleva nombre y fecha en español', shareText.includes('12va. Carrera Atlética 6K CICE 2026') && shareText.includes('domingo 20 de diciembre de 2026'), shareText);
   check('el texto dice "Carrera terminada" cuando está finalizada', shareText.includes('✅ Carrera terminada') && !shareText.includes('en curso'), shareText);
@@ -358,7 +364,7 @@ async function callErr(route, body, userId, query) {
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   check('el panel tiene la sección "Cronometraje QR" solo para el dueño', appJs.includes('Cronometraje QR') && appJs.includes("me.isOwner ? `<div class=\"panel-sec\" id=\"secCronometraje\">"));
   check('el formulario trae los datos CICE (nombre, fecha 2026-12-20, 08:30, 6 km)', appJs.includes('12va. Carrera Atlética 6K CICE 2026') && appJs.includes("date: '2026-12-20'") && appJs.includes("time: '08:30'") && appJs.includes("distance: '6 km'"));
-  check('el formulario trae las 7 categorías precargadas', appJs.includes("TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE']"));
+  check('el formulario trae las 9 categorías precargadas, con 30-39 y 50-59', appJs.includes("TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE']"));
   check('el escaneo usa la cámara (BarcodeDetector) y entrada manual', appJs.includes('scanTimingQr') && appJs.includes('BarcodeDetector') && appJs.includes('timingScanByCode') && appJs.includes('timingScanByBib'));
   check('el resultado del escaneo muestra lugar general, por categoría y por categoría+rama', appJs.includes('Lugar general:') && appJs.includes('categoryPosition') && appJs.includes('categoryGenderPosition'));
   check('los resultados muestran la camiseta de los primeros 100', appJs.includes('Camiseta (entre los primeros 100)') && appJs.includes('r.shirt'));
@@ -371,7 +377,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210d'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210e'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -469,6 +475,65 @@ async function callErr(route, body, userId, query) {
   check('renderTimingDetail resetea timingEditId (el formulario nace en modo agregar)', renderSrc.includes('timingEditId = null'));
   check('agregar distingue creado de actualizado en el mensaje', appJs.includes('Datos guardados: ') && appJs.includes('r.updated'));
   check('la carga masiva reporta nuevos y actualizados', appJs.includes('nuevos y ') && appJs.includes('actualizados de '));
+
+  // ---- 15) Categoría automática según la edad ----
+  section = 'categoría automática por edad';
+  // Orlan: "¿por qué no automáticamente si pongo una edad que se
+  // ponga la categoría automáticamente?" Servidor y formulario.
+  check('timingCategoryForAge: 38 → 30-39 y 55 → 50-59', H.timingCategoryForAge(H.DEFAULT_TIMING_CATEGORIES, 38) === '30-39' && H.timingCategoryForAge(H.DEFAULT_TIMING_CATEGORIES, 55) === '50-59');
+  check('timingCategoryForAge: fuera de bandas no inventa (12 y 85 → vacío)', H.timingCategoryForAge(H.DEFAULT_TIMING_CATEGORIES, 12) === '' && H.timingCategoryForAge(H.DEFAULT_TIMING_CATEGORIES, 85) === '' && H.timingCategoryForAge(H.DEFAULT_TIMING_CATEGORIES, null) === '');
+  const evCat = await callErr('timing-event-create', { name: 'Prueba categoría automática', eventDate: '2026-12-20' }, 1);
+  const evCatId = evCat.ok ? evCat.result.data.event.id : 0;
+  check('el evento nuevo ya trae 30-39 y 50-59 en la precarga', evCat.ok && evCat.result.data.event.categories.includes('30-39') && evCat.result.data.event.categories.includes('50-59'), evCat.ok && evCat.result.data.event.categories);
+  await callErr('timing-runners-generate', { eventId: evCatId, count: 10 }, 1);
+  const addAuto = await callErr('timing-runner-add', { eventId: evCatId, bib: 801, name: 'Auto', gender: 'V', age: 38 }, 1);
+  check('agregar con edad 38 sin categoría guarda 30-39', addAuto.ok && addAuto.result.data.runner.category === '30-39', addAuto.ok && addAuto.result.data.runner);
+  const addManual = await callErr('timing-runner-add', { eventId: evCatId, bib: 802, name: 'Manual', gender: 'V', age: 38, category: 'CICE' }, 1);
+  check('agregar con categoría manual CICE y edad 38 guarda CICE', addManual.ok && addManual.result.data.runner.category === 'CICE', addManual.ok && addManual.result.data.runner);
+  const addGenAuto = await callErr('timing-runner-add', { eventId: evCatId, bib: 1, name: 'Generado', gender: 'F', age: 55 }, 1);
+  check('dorsal generado con edad 55 sin categoría guarda 50-59', addGenAuto.ok && addGenAuto.result.data.updated === true && addGenAuto.result.data.runner.category === '50-59', addGenAuto.ok && addGenAuto.result.data.runner);
+  const addYoung = await callErr('timing-runner-add', { eventId: evCatId, bib: 803, name: 'Chico', gender: 'V', age: 12 }, 1);
+  check('edad 12 fuera de bandas: categoría vacía, no inventada', addYoung.ok && addYoung.result.data.runner.category === '', addYoung.ok && addYoung.result.data.runner);
+  const addOld = await callErr('timing-runner-add', { eventId: evCatId, bib: 804, name: 'Mayor', gender: 'F', age: 85 }, 1);
+  check('edad 85 fuera de bandas: categoría vacía, no inventada', addOld.ok && addOld.result.data.runner.category === '', addOld.ok && addOld.result.data.runner);
+  const keepManual = await callErr('timing-runner-add', { eventId: evCatId, bib: 802, age: 44, category: '' }, 1);
+  check('categoría guardada CICE no se pisa al agregar edad sin categoría', keepManual.ok && keepManual.result.data.runner.age === 44 && keepManual.result.data.runner.category === 'CICE', keepManual.ok && keepManual.result.data.runner);
+  const keepSaved = await callErr('timing-runner-add', { eventId: evCatId, bib: 1, age: 38, category: '' }, 1);
+  check('categoría guardada no se recalcula con la edad nueva (solo deriva si no hay ninguna)', keepSaved.ok && keepSaved.result.data.runner.age === 38 && keepSaved.result.data.runner.category === '50-59', keepSaved.ok && keepSaved.result.data.runner);
+  const bulkCat = await callErr('timing-runners-bulk', { eventId: evCatId, lines: '805, Bulk Uno, V, 38, ,\n2, Bulk Dos, F, 52, ,\n806, Bulk Tres, V, 38, CICE,\n807, Bulk Cuatro, F, 10, ,' }, 1);
+  check('carga masiva con categoría vacía: 3 creados y 1 actualizado, sin errores', bulkCat.ok && bulkCat.result.data.created === 3 && bulkCat.result.data.updated === 1 && bulkCat.result.data.errors.length === 0, bulkCat.ok && bulkCat.result.data);
+  const getCat = await callErr('timing-event-get', {}, 1, { id: evCatId });
+  const catByBib = new Map(getCat.ok ? getCat.result.data.runners.map(r => [r.bib, r]) : []);
+  check('carga masiva deriva la banda: 805 (38) → 30-39 y dorsal 2 (52) → 50-59', catByBib.get(805) && catByBib.get(805).category === '30-39' && catByBib.get(2) && catByBib.get(2).category === '50-59', [catByBib.get(805), catByBib.get(2)]);
+  check('carga masiva respeta la manual CICE y no inventa para edad 10', catByBib.get(806) && catByBib.get(806).category === 'CICE' && catByBib.get(807) && catByBib.get(807).category === '', [catByBib.get(806), catByBib.get(807)]);
+  // Frontend: autollenado al escribir la edad, sin pisar manual.
+  check('el campo edad autollena la categoría (oninput) y el de categoría marca manual', appJs.includes('oninput="timingAgeTyped()"') && appJs.includes('oninput="timingCategoryTyped()"'));
+  const feCatForAge = extractFn(appJs, 'timingCategoryForAge');
+  const feAgeTyped = extractFn(appJs, 'timingAgeTyped');
+  const feCatTyped = extractFn(appJs, 'timingCategoryTyped');
+  check('las funciones de autollenado existen en app.js', typeof feCatForAge === 'function' && typeof feAgeTyped === 'function' && typeof feCatTyped === 'function');
+  check('frontend: banda por edad igual que el servidor (38 → 30-39, 12 → vacío)', feCatForAge && feCatForAge(H.DEFAULT_TIMING_CATEGORIES, 38) === '30-39' && feCatForAge(H.DEFAULT_TIMING_CATEGORIES, 12) === '');
+  const feAge = { value: '' };
+  const feCat = { value: '' };
+  global.document = { getElementById: id => (id === 'tmAge' ? feAge : id === 'tmCategory' ? feCat : null) };
+  global.timingCurrent = { event: { categories: H.DEFAULT_TIMING_CATEGORIES.slice() } };
+  global.TM_DEFAULT_CATS = H.DEFAULT_TIMING_CATEGORIES.slice();
+  global.timingAutoCategory = '';
+  global.timingCategoryForAge = feCatForAge;
+  feAge.value = '38'; feAgeTyped();
+  check('frontend: escribir edad 38 llena sola la categoría 30-39', feCat.value === '30-39', feCat.value);
+  feAge.value = '52'; feAgeTyped();
+  check('frontend: cambiar la edad actualiza la banda autollenada (52 → 50-59)', feCat.value === '50-59', feCat.value);
+  feCat.value = 'CICE'; feCatTyped();
+  feAge.value = '38'; feAgeTyped();
+  check('frontend: categoría manual CICE no se pisa al cambiar la edad', feCat.value === 'CICE', feCat.value);
+  feCat.value = 'Discapacidad'; feCatTyped();
+  feAge.value = '25'; feAgeTyped();
+  check('frontend: categoría manual Discapacidad no se pisa al cambiar la edad', feCat.value === 'Discapacidad', feCat.value);
+  feCat.value = ''; global.timingAutoCategory = '';
+  feAge.value = '10'; feAgeTyped();
+  check('frontend: edad fuera de bandas deja la categoría vacía', feCat.value === '', feCat.value);
+  delete global.document; delete global.timingCurrent; delete global.TM_DEFAULT_CATS; delete global.timingAutoCategory; delete global.timingCategoryForAge;
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
