@@ -5581,6 +5581,405 @@ async function registrationCertificate(store, user, query) {
   return { status: 200, data: { registrationId: reg.id, fullName: reg.fullName, bib: reg.bib, raceName: race ? race.name : '', raceDate: race ? race.eventDate : '', raceLocation: race ? race.location : '', distanceLabel: reg.distanceLabel, category: reg.category || '', finishTimeMs: info.finishTimeMs, finishTime: info.finishTime, position: info.position, positionScope: info.positionScope, resultsPublished: info.resultsPublished } };
 }
 
+// ---- Cronometraje QR privado (2026-12-10, Orlan) ----
+// Evento PRIVADO de prueba: no es una carrera de inscripción, no
+// sale en el calendario público, no tiene inscripción ni pagos. Solo
+// el dueño (Orlan) lo crea y lo administra. Los QR de las calcomanías
+// codifican "OC-T-<dorsal>" (ej. OC-T-123); el escaneo en la meta
+// registra la hora y calcula el tiempo de llegada restando la hora de
+// inicio del evento. UN solo escaneo por dorsal.
+function parseTimingCode(code) {
+  const m = /^OC-T-(\d+)$/i.exec(String(code || '').trim());
+  if (!m) return null;
+  const bib = Number(m[1]);
+  if (!Number.isFinite(bib) || bib < 1 || bib > 99999) return null;
+  return bib;
+}
+function publicTimingEvent(ev) {
+  return ev ? { id: ev.id, ownerId: ev.ownerId, name: ev.name, eventDate: ev.eventDate || '', startAt: ev.startAt || null, location: ev.location || '', distance: ev.distance || '', organizer: ev.organizer || '', categories: Array.isArray(ev.categories) ? ev.categories.slice() : [], finishedAt: ev.finishedAt || null, createdAt: ev.createdAt } : null;
+}
+function publicTimingRunner(r) {
+  return r ? { id: r.id, eventId: r.eventId, bib: Number(r.bib), name: r.name || '', gender: r.gender || '', age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.createdAt } : null;
+}
+function publicTimingScan(s) {
+  return s ? { id: s.id, eventId: s.eventId, runnerId: s.runnerId != null ? Number(s.runnerId) : null, bib: Number(s.bib), finishTimeMs: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, finishTime: s.finishTimeMs != null ? formatFinishTime(Number(s.finishTimeMs)) : '', scannedAt: s.scannedAt || null } : null;
+}
+// Posiciones por tiempo: ordena los escaneos por tiempo de llegada
+// (desempate por hora de escaneo, luego por id). Sin hora de inicio
+// el tiempo es null y esos escaneos quedan al final, sin lugar.
+// - position: lugar general.
+// - categoryPosition: lugar dentro de su categoría (ej. 15-19).
+// - categoryGenderPosition: lugar dentro de su categoría Y rama
+//   (F/V): así se dan las medallas (3 primeros de cada categoría y
+//   rama, flyer oficial). Sin categoría o sin sexo, esos lugares son
+//   null.
+// - shirt: los primeros 100 en cruzar la meta llevan camiseta
+//   (beneficio del flyer).
+function computeTimingResults(event, runners, scans) {
+  const byBib = new Map((runners || []).map(r => [Number(r.bib), r]));
+  const rows = (scans || []).map(s => {
+    const r = byBib.get(Number(s.bib));
+    return { scanId: s.id, bib: Number(s.bib), name: r ? (r.name || '') : '', gender: r ? (r.gender || '') : '', category: r ? (r.category || '') : '', finishTimeMs: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, finishTime: s.finishTimeMs != null ? formatFinishTime(Number(s.finishTimeMs)) : '', scannedAt: s.scannedAt || null };
+  });
+  rows.sort((a, b) => {
+    if (a.finishTimeMs == null && b.finishTimeMs == null) return String(a.scannedAt || '').localeCompare(String(b.scannedAt || ''));
+    if (a.finishTimeMs == null) return 1;
+    if (b.finishTimeMs == null) return -1;
+    return (a.finishTimeMs - b.finishTimeMs) || String(a.scannedAt || '').localeCompare(String(b.scannedAt || '')) || (a.scanId - b.scanId);
+  });
+  const catCount = new Map();
+  const catGenderCount = new Map();
+  rows.forEach((r, i) => {
+    r.position = r.finishTimeMs != null ? i + 1 : null;
+    r.shirt = r.position != null && r.position <= 100;
+    r.categoryPosition = null;
+    r.categoryGenderPosition = null;
+    if (r.finishTimeMs != null && r.category) {
+      catCount.set(r.category, (catCount.get(r.category) || 0) + 1);
+      r.categoryPosition = catCount.get(r.category);
+      if (r.gender) {
+        const key = r.category + '\u0000' + r.gender;
+        catGenderCount.set(key, (catGenderCount.get(key) || 0) + 1);
+        r.categoryGenderPosition = catGenderCount.get(key);
+      }
+    }
+  });
+  return rows;
+}
+// Categorías del formato en papel de la Carrera CICE 6K (las que se
+// ven en INSCRIPCIONES_CICE_2026_10_msqe.pdf). La lista es editable
+// por Orlan en el evento; 30-39 y 50-59 no se ven en el formato y NO
+// se asume que no existan: Orlan las agrega si hacen falta.
+const DEFAULT_TIMING_CATEGORIES = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'];
+async function timingEventOwner(store, user, eventId) {
+  requireOwner(user);
+  const ev = await store.getTimingEvent(Number(eventId));
+  if (!ev) throw err(404, 'Evento de cronometraje no encontrado.');
+  return ev;
+}
+function validTimingDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '').trim()) && !Number.isNaN(Date.parse(String(s).trim() + 'T12:00:00')); }
+function parseTimingStartAt(startAtRaw) {
+  // La fecha + hora se componen en el navegador (hora local de
+  // Tijuana) y llegan como ISO; aquí solo se valida que sea fecha.
+  const raw = String(startAtRaw || '').trim();
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+// GET /api/timing-events — lista de eventos privados (solo el dueño).
+async function listTimingEvents(store, user) {
+  requireOwner(user);
+  const events = await store.listTimingEventsByOwner(user.id);
+  return { status: 200, data: { events: events.map(publicTimingEvent) } };
+}
+
+// POST /api/timing-event-create { name, eventDate?, startAt?, location?, distance?, organizer?, categories? }
+// Categorías: si no vienen, se precargan las del formato CICE.
+function normalizeTimingCategories(raw) {
+  if (!Array.isArray(raw)) return null;
+  const list = raw.map(c => String(c || '').trim()).filter(Boolean).slice(0, 40);
+  const seen = new Set();
+  return list.filter(c => { if (seen.has(c.toLowerCase())) return false; seen.add(c.toLowerCase()); return true; });
+}
+async function createTimingEvent(store, user, body) {
+  requireOwner(user);
+  const name = String(body.name || '').trim();
+  const eventDate = String(body.eventDate || '').trim();
+  const location = String(body.location || '').trim();
+  const distance = String(body.distance || '').trim().slice(0, 40);
+  const organizer = String(body.organizer || '').trim().slice(0, 120);
+  if (!name) throw err(400, 'Ponle un nombre al evento (ej. 12va. Carrera Atlética 6K CICE 2026).');
+  if (eventDate && !validTimingDate(eventDate)) throw err(400, 'La fecha no es válida. Usa el selector de fecha.');
+  const startAt = parseTimingStartAt(body.startAt);
+  if (body.startAt && String(body.startAt).trim() && !startAt) throw err(400, 'La hora de inicio no es válida.');
+  const categories = normalizeTimingCategories(body.categories);
+  const ev = await store.createTimingEvent({ ownerId: user.id, name, eventDate, startAt, location, distance, organizer, categories: categories && categories.length ? categories : DEFAULT_TIMING_CATEGORIES.slice() });
+  return { status: 201, data: { event: publicTimingEvent(ev) } };
+}
+
+// POST /api/timing-event-update { eventId, name?, eventDate?, startAt?, location?, distance?, organizer?, categories? }
+// La fecha y la hora de inicio son editables (la fecha se confirmó
+// después del flyer: 2026-12-20, salida 08:30). Las categorías se
+// editan aquí: Orlan las confirma/agrega cuando las sepa completas.
+async function updateTimingEvent(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const patch = {};
+  if (body.name !== undefined) { const name = String(body.name || '').trim(); if (!name) throw err(400, 'El nombre no puede quedar vacío.'); patch.name = name; }
+  if (body.eventDate !== undefined) { const eventDate = String(body.eventDate || '').trim(); if (eventDate && !validTimingDate(eventDate)) throw err(400, 'La fecha no es válida. Usa el selector de fecha.'); patch.eventDate = eventDate; }
+  if (body.startAt !== undefined) { const startAt = parseTimingStartAt(body.startAt); if (body.startAt && String(body.startAt).trim() && !startAt) throw err(400, 'La hora de inicio no es válida.'); patch.startAt = startAt; }
+  if (body.location !== undefined) patch.location = String(body.location || '').trim();
+  if (body.distance !== undefined) patch.distance = String(body.distance || '').trim().slice(0, 40);
+  if (body.organizer !== undefined) patch.organizer = String(body.organizer || '').trim().slice(0, 120);
+  if (body.categories !== undefined) { const categories = normalizeTimingCategories(body.categories); if (!categories) throw err(400, 'Las categorías van como lista (una por línea).'); patch.categories = categories; }
+  const updated = await store.updateTimingEvent(ev.id, patch);
+  return { status: 200, data: { event: publicTimingEvent(updated) } };
+}
+
+// GET /api/timing-event-get?id= — evento + corredores + escaneos +
+// resultados (solo el dueño).
+async function getTimingEvent(store, user, query) {
+  const ev = await timingEventOwner(store, user, query.id);
+  const runners = await store.listTimingRunnersByEvent(ev.id);
+  const scans = await store.listTimingScansByEvent(ev.id);
+  return { status: 200, data: { event: publicTimingEvent(ev), runners: runners.map(publicTimingRunner), scans: scans.map(publicTimingScan), results: computeTimingResults(ev, runners, scans) } };
+}
+
+// POST /api/timing-event-delete { eventId } — borra el evento con sus
+// corredores y escaneos (solo el dueño).
+async function deleteTimingEvent(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const res = await store.deleteTimingEvent(ev.id);
+  return { status: 200, data: { ok: true, deleted: res || { runners: 0, scans: 0 } } };
+}
+
+// POST /api/timing-runners-generate { eventId, count } — crea los
+// dorsales 1..N de un clic, saltando los que ya existen. count por
+// defecto 450 (la carrera de Peralta).
+async function generateTimingRunners(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  let count = Number(body.count);
+  if (!Number.isFinite(count) || count < 1) count = 450;
+  if (count > 2000) throw err(400, 'Máximo 2,000 dorsales por generación.');
+  const existing = await store.listTimingRunnersByEvent(ev.id);
+  const have = new Set(existing.map(r => Number(r.bib)));
+  const rows = [];
+  for (let bib = 1; bib <= count; bib++) if (!have.has(bib)) rows.push({ eventId: ev.id, bib, name: '' });
+  const created = rows.length ? await store.createTimingRunners(rows) : [];
+  return { status: 200, data: { ok: true, created: created.length, skipped: count - created.length, total: existing.length + created.length } };
+}
+
+// Campos del corredor (mismo orden que el formato en papel):
+// dorsal, nombre, sexo (F/V), edad, categoría, teléfono (opcional).
+// Sin talla de playera: no hay playera.
+function parseTimingGender(raw) {
+  const g = String(raw || '').trim().toUpperCase();
+  if (!g) return '';
+  if (g === 'F' || g === 'V') return g;
+  return null;
+}
+function parseTimingAge(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 120) return undefined;
+  return n;
+}
+function parseTimingRunnerFields(body) {
+  const name = String(body.name || '').trim().slice(0, 120);
+  const gender = parseTimingGender(body.gender);
+  const age = parseTimingAge(body.age);
+  const category = String(body.category || '').trim().slice(0, 60);
+  const phone = String(body.phone || '').trim().slice(0, 30);
+  return { name, gender, age, category, phone };
+}
+
+// POST /api/timing-runner-add { eventId, bib, name?, gender?, age?, category?, phone? }
+async function addTimingRunner(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const bib = Number(body.bib);
+  if (!Number.isFinite(bib) || bib < 1 || bib > 99999) throw err(400, 'El dorsal debe ser un número entre 1 y 99999.');
+  const f = parseTimingRunnerFields(body);
+  if (f.gender === null) throw err(400, 'El sexo debe ser F o V.');
+  if (f.age === undefined) throw err(400, 'La edad debe ser un número entre 1 y 120.');
+  const dup = await store.getTimingRunnerByBib(ev.id, bib);
+  if (dup) throw err(400, 'El dorsal ' + bib + ' ya existe en este evento.');
+  const r = await store.createTimingRunner({ eventId: ev.id, bib, ...f });
+  return { status: 201, data: { runner: publicTimingRunner(r) } };
+}
+
+// POST /api/timing-runner-update { eventId, runnerId, name?, gender?, age?, category?, phone? }
+async function updateTimingRunner(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const r = await store.getTimingRunner(Number(body.runnerId));
+  if (!r || Number(r.eventId) !== Number(ev.id)) throw err(404, 'Ese corredor no es de este evento.');
+  const patch = {};
+  if (body.name !== undefined) patch.name = String(body.name || '').trim().slice(0, 120);
+  if (body.gender !== undefined) { const g = parseTimingGender(body.gender); if (g === null) throw err(400, 'El sexo debe ser F o V.'); patch.gender = g; }
+  if (body.age !== undefined) { const a = parseTimingAge(body.age); if (a === undefined) throw err(400, 'La edad debe ser un número entre 1 y 120.'); patch.age = a; }
+  if (body.category !== undefined) patch.category = String(body.category || '').trim().slice(0, 60);
+  if (body.phone !== undefined) patch.phone = String(body.phone || '').trim().slice(0, 30);
+  const updated = await store.updateTimingRunner(r.id, patch);
+  return { status: 200, data: { runner: publicTimingRunner(updated) } };
+}
+
+// POST /api/timing-runner-delete { eventId, runnerId } — con tiempo
+// registrado no se puede borrar: primero borra su escaneo.
+async function deleteTimingRunner(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const r = await store.getTimingRunner(Number(body.runnerId));
+  if (!r || Number(r.eventId) !== Number(ev.id)) throw err(404, 'Ese corredor no es de este evento.');
+  const scan = await store.getTimingScanByBib(ev.id, r.bib);
+  if (scan) throw err(400, 'El dorsal ' + r.bib + ' ya tiene tiempo registrado: borra primero su escaneo en Resultados.');
+  await store.deleteTimingRunner(r.id);
+  return { status: 200, data: { ok: true } };
+}
+
+// POST /api/timing-runners-bulk { eventId, lines } — una línea por
+// corredor, en el orden del formato en papel: "dorsal, nombre, sexo,
+// edad, categoría, teléfono" (sexo F/V; teléfono opcional). Las líneas
+// con datos inválidos o dorsal duplicado se reportan en errors y NO
+// rompen las demás (mismo patrón que race-results-import).
+async function bulkTimingRunners(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const lines = String(body.lines || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const existing = await store.listTimingRunnersByEvent(ev.id);
+  const have = new Set(existing.map(r => Number(r.bib)));
+  const rows = [];
+  const errors = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split(/[,;]/).map(s => s.trim());
+    const bib = Number(parts[0]);
+    if (!Number.isFinite(bib) || bib < 1 || bib > 99999) { errors.push({ line: i + 1, bib: parts[0] || '', reason: 'dorsal no válido' }); continue; }
+    if (have.has(bib)) { errors.push({ line: i + 1, bib: parts[0], reason: 'el dorsal ya existe en este evento' }); continue; }
+    const gender = parseTimingGender(parts[2]);
+    if (gender === null) { errors.push({ line: i + 1, bib: parts[0], reason: 'sexo no válido: usa F o V' }); continue; }
+    const age = parseTimingAge(parts[3]);
+    if (age === undefined) { errors.push({ line: i + 1, bib: parts[0], reason: 'edad no válida' }); continue; }
+    have.add(bib);
+    rows.push({ eventId: ev.id, bib, name: String(parts[1] || '').slice(0, 120), gender, age, category: String(parts[4] || '').slice(0, 60), phone: String(parts[5] || '').slice(0, 30) });
+  }
+  const created = rows.length ? await store.createTimingRunners(rows) : [];
+  return { status: 200, data: { ok: true, created: created.length, errors, total: lines.length } };
+}
+
+// POST /api/timing-scan { eventId, code?, bib? } — registra la llegada
+// de UN corredor. code es el texto del QR ("OC-T-<dorsal>"); bib es el
+// respaldo manual. UN solo escaneo por dorsal: el duplicado se rechaza
+// con error claro. El tiempo es hora de escaneo menos hora de inicio
+// del evento; sin hora de inicio, el escaneo guarda la hora y el
+// tiempo queda en null ("sin hora de inicio"). Como es prueba, NO se
+// bloquean escaneos fuera del día de la carrera.
+async function scanTiming(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  if (ev.finishedAt) throw err(400, 'Esta carrera ya terminó: el escaneo está cerrado. Si fue por error, reábrela con "Reabrir carrera".');
+  let bib = null;
+  const code = String(body.code || '').trim();
+  if (code) {
+    bib = parseTimingCode(code);
+    if (bib == null) throw err(400, 'Ese QR no es de cronometraje: tiene que decir OC-T-<dorsal> (ej. OC-T-123).');
+  } else if (body.bib != null && String(body.bib).trim() !== '') {
+    bib = Number(body.bib);
+    if (!Number.isFinite(bib) || bib < 1) throw err(400, 'Escribe el dorsal del corredor.');
+  } else {
+    throw err(400, 'Escanea el QR de la calcomanía o escribe el dorsal del corredor.');
+  }
+  const runner = await store.getTimingRunnerByBib(ev.id, bib);
+  if (!runner) throw err(404, 'No hay ningún corredor con el dorsal ' + bib + ' en este evento. Agrégalo primero en Corredores.');
+  const dup = await store.getTimingScanByBib(ev.id, bib);
+  if (dup) throw err(400, 'El dorsal ' + bib + ' ya tiene su llegada registrada (' + (dup.finishTimeMs != null ? formatFinishTime(dup.finishTimeMs) : 'sin hora de inicio') + '). Para corregirlo, borra su escaneo en Resultados y vuelve a escanear.');
+  const scannedAt = new Date().toISOString();
+  let finishTimeMs = null;
+  if (ev.startAt) {
+    const startMs = Date.parse(ev.startAt);
+    if (Number.isFinite(startMs)) finishTimeMs = Date.parse(scannedAt) - startMs;
+  }
+  let scan;
+  try {
+    scan = await store.createTimingScan({ eventId: ev.id, runnerId: runner.id, bib, finishTimeMs, scannedAt, scannedBy: user.id });
+  } catch (e) {
+    // El unique index (event_id, bib) es el candado real contra dos
+    // escaneos al mismo tiempo: si otro ya lo registró, es duplicado.
+    if (/duplicate|unique/i.test(e.message || '')) throw err(400, 'El dorsal ' + bib + ' ya tiene su llegada registrada. Para corregirlo, borra su escaneo en Resultados y vuelve a escanear.');
+    throw e;
+  }
+  const runners = await store.listTimingRunnersByEvent(ev.id);
+  const scans = await store.listTimingScansByEvent(ev.id);
+  const results = computeTimingResults(ev, runners, scans);
+  const row = results.find(r => Number(r.scanId) === Number(scan.id)) || null;
+  return { status: 200, data: { ok: true, scan: publicTimingScan(scan), bib, name: runner.name || '', gender: runner.gender || '', category: runner.category || '', finishTimeMs, finishTime: finishTimeMs != null ? formatFinishTime(finishTimeMs) : '', hasStartTime: !!ev.startAt, position: row ? row.position : null, categoryPosition: row ? row.categoryPosition : null, categoryGenderPosition: row ? row.categoryGenderPosition : null, shirt: row ? !!row.shirt : false, totalScanned: scans.length } };
+}
+
+// POST /api/timing-scan-delete { eventId, scanId } — borra UN escaneo
+// (así se corrige: se borra el equivocado y se vuelve a escanear).
+async function deleteTimingScan(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const s = await store.getTimingScan(Number(body.scanId));
+  if (!s || Number(s.eventId) !== Number(ev.id)) throw err(404, 'Ese escaneo no es de este evento.');
+  await store.deleteTimingScan(s.id);
+  return { status: 200, data: { ok: true } };
+}
+
+// POST /api/timing-event-finish { eventId, finished } — marca el
+// evento como terminado (cierra el escaneo) o lo reabre
+// (finished: false) si se picó por error. Solo el dueño.
+async function finishTimingEvent(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  const finished = body.finished !== false;
+  const updated = await store.updateTimingEvent(ev.id, { finishedAt: finished ? new Date().toISOString() : null });
+  return { status: 200, data: { event: publicTimingEvent(updated), finished } };
+}
+
+// Fecha en español sin depender del ICU del servidor:
+// "domingo 20 de diciembre de 2026".
+const MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DIAS_ES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+function formatTimingDateEs(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  if (!m) return String(iso || '');
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return DIAS_ES[d.getDay()] + ' ' + Number(m[3]) + ' de ' + MESES_ES[Number(m[2]) - 1] + ' de ' + m[1];
+}
+
+// Texto para compartir por WhatsApp: nombre y fecha, podio general
+// (3 primeros), podio de cada categoría (3 primeros) y total de
+// corredores que cruzaron la meta. La lista completa va en el CSV,
+// no aquí. El texto dice si la carrera sigue en curso o ya terminó.
+function buildTimingWhatsAppText(event, results, runnersCount) {
+  const finished = !!(event && event.finishedAt);
+  const lines = [];
+  lines.push('🏁 ' + (event.name || 'Carrera'));
+  if (event.eventDate) lines.push('📅 ' + formatTimingDateEs(event.eventDate));
+  lines.push(finished ? '✅ Carrera terminada' : '⏳ Carrera en curso (avance)');
+  lines.push('');
+  const withTime = (results || []).filter(r => r.finishTimeMs != null);
+  if (!withTime.length) {
+    lines.push('Todavía no hay llegadas registradas.');
+  } else {
+    lines.push('🥇 Podio general:');
+    withTime.slice(0, 3).forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
+    // Podio por categoría, en el orden de la lista del evento y
+    // luego las categorías que aparezcan fuera de la lista.
+    const cats = [];
+    const seen = new Set();
+    for (const c of (event.categories || [])) if (c && !seen.has(c)) { seen.add(c); cats.push(c); }
+    for (const r of withTime) if (r.category && !seen.has(r.category)) { seen.add(r.category); cats.push(r.category); }
+    for (const cat of cats) {
+      const inCat = withTime.filter(r => r.category === cat);
+      if (!inCat.length) continue;
+      lines.push('');
+      lines.push('📋 ' + cat + ':');
+      inCat.slice(0, 3).forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
+    }
+  }
+  lines.push('');
+  lines.push('🏃 Cruzaron la meta: ' + withTime.length + ' de ' + Number(runnersCount || 0) + ' corredores.');
+  return lines.join('\n');
+}
+
+// GET /api/timing-share?eventId= — texto y link de WhatsApp con el
+// resumen de resultados (podios). Solo el dueño. Disponible antes
+// de finalizar (avance) y después (terminada).
+async function getTimingShare(store, user, query) {
+  const ev = await timingEventOwner(store, user, query.eventId);
+  const runners = await store.listTimingRunnersByEvent(ev.id);
+  const scans = await store.listTimingScansByEvent(ev.id);
+  const results = computeTimingResults(ev, runners, scans);
+  const text = buildTimingWhatsAppText(ev, results, runners.length);
+  return { status: 200, data: { event: publicTimingEvent(ev), finished: !!ev.finishedAt, scanned: scans.length, runners: runners.length, text, waUrl: 'https://wa.me/?text=' + encodeURIComponent(text) } };
+}
+
+// GET /api/timing-results?eventId= — tabla de resultados ordenada por
+// tiempo, con lugar. Solo el dueño.
+async function getTimingResults(store, user, query) {
+  const ev = await timingEventOwner(store, user, query.eventId);
+  const runners = await store.listTimingRunnersByEvent(ev.id);
+  const scans = await store.listTimingScansByEvent(ev.id);
+  const results = computeTimingResults(ev, runners, scans);
+  return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!ev.startAt, runners: runners.length, scanned: scans.length, results } };
+}
+
 async function confirmRegistration(store, reg, clipData) {
   if (!reg || reg.status === 'completed') return { already: reg && reg.status === 'completed', bib: reg ? reg.bib : null };
   const race = await store.getRace(reg.raceId).catch(() => null);
@@ -5740,6 +6139,22 @@ async function dispatch(route, req) {
     case 'race-results-publish': return publishRaceResults(store, user, b);
     case 'race-results': return getRaceResults(store, user, req.query);
     case 'registration-certificate': return registrationCertificate(store, user, req.query);
+    // Cronometraje QR privado (2026-12-10): evento de prueba, solo el dueño.
+    case 'timing-events': return listTimingEvents(store, user);
+    case 'timing-event-create': return createTimingEvent(store, user, b);
+    case 'timing-event-update': return updateTimingEvent(store, user, b);
+    case 'timing-event-get': return getTimingEvent(store, user, req.query);
+    case 'timing-event-delete': return deleteTimingEvent(store, user, b);
+    case 'timing-runners-generate': return generateTimingRunners(store, user, b);
+    case 'timing-runner-add': return addTimingRunner(store, user, b);
+    case 'timing-runner-update': return updateTimingRunner(store, user, b);
+    case 'timing-runner-delete': return deleteTimingRunner(store, user, b);
+    case 'timing-runners-bulk': return bulkTimingRunners(store, user, b);
+    case 'timing-scan': return scanTiming(store, user, b);
+    case 'timing-scan-delete': return deleteTimingScan(store, user, b);
+    case 'timing-event-finish': return finishTimingEvent(store, user, b);
+    case 'timing-share': return getTimingShare(store, user, req.query);
+    case 'timing-results': return getTimingResults(store, user, req.query);
     case 'my-registrations': return myRegistrations(store, user);
     case 'organizer-races': return organizerRaces(store, user);
     case 'race-registrations': return raceRegistrations(store, user, req.query);
@@ -5754,4 +6169,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, computeTimingResults, DEFAULT_TIMING_CATEGORIES, buildTimingWhatsAppText, formatTimingDateEs };
