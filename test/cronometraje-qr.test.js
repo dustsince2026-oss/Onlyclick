@@ -56,6 +56,12 @@
 //     formulario y en el servidor (agregar y carga masiva), sin
 //     pisar una manual (CICE, Discapacidad) ni una ya guardada;
 //     edad fuera de las bandas no inventa categoría.
+// 15. Paginación de corredores: la lista se muestra de 50 en 50
+//     (Anterior/Siguiente + "1-50 de 450 · Página 1 de 9"); el
+//     buscador filtra sobre todos y pagina las coincidencias,
+//     volviendo a la página 1 al cambiar la búsqueda; al refrescar
+//     se conserva la página, al abrir otro evento se resetea; con
+//     50 o menos no hay controles.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -377,7 +383,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210e'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210f'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -534,6 +540,87 @@ async function callErr(route, body, userId, query) {
   feAge.value = '10'; feAgeTyped();
   check('frontend: edad fuera de bandas deja la categoría vacía', feCat.value === '', feCat.value);
   delete global.document; delete global.timingCurrent; delete global.TM_DEFAULT_CATS; delete global.timingAutoCategory; delete global.timingCategoryForAge;
+
+  // ---- 16) Paginación de la lista de corredores (50 en 50) ----
+  section = 'paginación de corredores';
+  // Orlan generó los 450 dorsales y la lista salía completita:
+  // quiere verla de 50 en 50. Se prueban las funciones reales de
+  // app.js con DOM simulado, como en la categoría automática.
+  const feRunnerRows = extractFn(appJs, 'timingRunnerRows');
+  const feFilteredRunners = extractFn(appJs, 'timingFilteredRunners');
+  const fePaginationHtml = extractFn(appJs, 'timingRunnerPaginationHtml');
+  const feRunnerListHtml = extractFn(appJs, 'timingRunnerListHtml');
+  const feFilterRunners = extractFn(appJs, 'timingFilterRunners');
+  const feChangeRunnerPage = extractFn(appJs, 'timingChangeRunnerPage');
+  check('las funciones de paginación existen en app.js', [feRunnerRows, feFilteredRunners, fePaginationHtml, feRunnerListHtml, feFilterRunners, feChangeRunnerPage].every(f => typeof f === 'function'));
+  check('la página es de 50 corredores', appJs.includes('const TM_RUNNERS_PER_PAGE = 50'));
+  global.TM_RUNNERS_PER_PAGE = 50;
+  global.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  global.timingRunnerRows = feRunnerRows;
+  global.timingFilteredRunners = feFilteredRunners;
+  global.timingRunnerPaginationHtml = fePaginationHtml;
+  global.timingRunnerListHtml = feRunnerListHtml;
+  global.timingRunnerPage = 1;
+  global.timingRunnerQuery = '';
+  const manyRunners = Array.from({ length: 450 }, (_, i) => ({ id: i + 1, bib: i + 1, name: 'Corredor ' + (i + 1), gender: i % 2 ? 'F' : 'V', age: 30, category: '30-39', phone: '' }));
+  const countRows = html => (String(html).match(/tm-runner"/g) || []).length;
+  let pageHtml = feRunnerListHtml(manyRunners);
+  check('con 450 corredores la primera página trae 50 filas (#1 a #50, sin #51)', countRows(pageHtml) === 50 && pageHtml.includes('<strong>#1</strong>') && pageHtml.includes('<strong>#50</strong>') && !pageHtml.includes('<strong>#51</strong>'), countRows(pageHtml));
+  check('el indicador dice "1-50 de 450 · Página 1 de 9"', pageHtml.includes('1-50 de 450 · Página 1 de 9'));
+  check('en la primera página Anterior está deshabilitado y Siguiente no', pageHtml.includes('onclick="timingChangeRunnerPage(-1)" disabled') && pageHtml.includes('onclick="timingChangeRunnerPage(1)">Siguiente'));
+  check('las filas conservan Editar y Borrar', pageHtml.includes('onclick="timingEditRunner(1)"') && pageHtml.includes('onclick="timingDeleteRunner(1)"'));
+  const listEl = { innerHTML: '', scrolled: 0, scrollIntoView() { this.scrolled++; } };
+  const searchEl = { value: '', scrolled: 0, scrollIntoView() { this.scrolled++; } };
+  global.$ = sel => (sel === '#tmRunnerList' ? listEl : sel === '#tmSearch' ? searchEl : null);
+  global.timingCurrent = { runners: manyRunners };
+  feChangeRunnerPage(1);
+  check('Siguiente pasa a la página 2 (51-100 de 450, sin #50 ni #101)', global.timingRunnerPage === 2 && countRows(listEl.innerHTML) === 50 && listEl.innerHTML.includes('51-100 de 450 · Página 2 de 9') && listEl.innerHTML.includes('<strong>#51</strong>') && listEl.innerHTML.includes('<strong>#100</strong>') && !listEl.innerHTML.includes('<strong>#50</strong>') && !listEl.innerHTML.includes('<strong>#101</strong>'), global.timingRunnerPage);
+  check('en una página intermedia ni Anterior ni Siguiente están deshabilitados', listEl.innerHTML.includes('onclick="timingChangeRunnerPage(-1)">Anterior') && listEl.innerHTML.includes('onclick="timingChangeRunnerPage(1)">Siguiente'));
+  feChangeRunnerPage(-1);
+  check('Anterior regresa a la página 1 (1-50 de 450)', global.timingRunnerPage === 1 && listEl.innerHTML.includes('1-50 de 450 · Página 1 de 9'), global.timingRunnerPage);
+  feChangeRunnerPage(-1);
+  check('Anterior en la primera página no se sale (sigue en la 1)', global.timingRunnerPage === 1 && listEl.innerHTML.includes('1-50 de 450'), global.timingRunnerPage);
+  global.timingRunnerPage = 9;
+  pageHtml = feRunnerListHtml(manyRunners);
+  check('la última página de 450 trae 401-450 y Siguiente deshabilitado', countRows(pageHtml) === 50 && pageHtml.includes('401-450 de 450 · Página 9 de 9') && pageHtml.includes('<strong>#450</strong>') && pageHtml.includes('onclick="timingChangeRunnerPage(1)" disabled') && pageHtml.includes('onclick="timingChangeRunnerPage(-1)">Anterior'), countRows(pageHtml));
+  const runners451 = manyRunners.concat([{ id: 451, bib: 451, name: 'Corredor 451', gender: 'V', age: 30, category: '30-39', phone: '' }]);
+  global.timingRunnerPage = 10;
+  pageHtml = feRunnerListHtml(runners451);
+  check('la última página trae el resto (451: página 10 con 1 fila, 451-451 de 451)', countRows(pageHtml) === 1 && pageHtml.includes('451-451 de 451 · Página 10 de 10') && pageHtml.includes('<strong>#451</strong>'), countRows(pageHtml));
+  global.timingRunnerPage = 99;
+  pageHtml = feRunnerListHtml(manyRunners);
+  check('una página que ya no existe se ajusta a la última', global.timingRunnerPage === 9 && pageHtml.includes('401-450 de 450'), global.timingRunnerPage);
+  // Buscador: filtra sobre TODOS y pagina las coincidencias.
+  global.timingRunnerPage = 5;
+  searchEl.value = 'corredor 4';
+  feFilterRunners();
+  check('buscar vuelve a la página 1 y pagina las coincidencias (62: 1-50 de 62, Página 1 de 2)', global.timingRunnerPage === 1 && countRows(listEl.innerHTML) === 50 && listEl.innerHTML.includes('1-50 de 62 · Página 1 de 2'), [global.timingRunnerPage, countRows(listEl.innerHTML)]);
+  feChangeRunnerPage(1);
+  check('la página 2 de la búsqueda trae el resto e incluye el #450 (filtra sobre todos)', global.timingRunnerPage === 2 && countRows(listEl.innerHTML) === 12 && listEl.innerHTML.includes('51-62 de 62 · Página 2 de 2') && listEl.innerHTML.includes('<strong>#450</strong>') && listEl.innerHTML.includes('onclick="timingChangeRunnerPage(1)" disabled'), [global.timingRunnerPage, countRows(listEl.innerHTML)]);
+  searchEl.value = '001';
+  feFilterRunners();
+  check('buscar "001" encuentra el dorsal 1', countRows(listEl.innerHTML) >= 1 && listEl.innerHTML.includes('<strong>#1</strong>'), countRows(listEl.innerHTML));
+  searchEl.value = 'zzz sin coincidencias';
+  feFilterRunners();
+  check('sin coincidencias: mensaje claro, sin filas ni controles', listEl.innerHTML.includes('No hay corredores que coincidan con la búsqueda.') && countRows(listEl.innerHTML) === 0 && !listEl.innerHTML.includes('Anterior') && global.timingRunnerPage === 1, listEl.innerHTML);
+  // Con 50 o menos no hay controles de paginación.
+  global.timingRunnerQuery = '';
+  global.timingRunnerPage = 3;
+  pageHtml = feRunnerListHtml(manyRunners.slice(0, 50));
+  check('con 50 corredores no hay paginación y la página se ajusta a 1', countRows(pageHtml) === 50 && !pageHtml.includes('Anterior') && !pageHtml.includes('Siguiente') && global.timingRunnerPage === 1, [countRows(pageHtml), global.timingRunnerPage]);
+  pageHtml = feRunnerListHtml(manyRunners.slice(0, 3));
+  check('con 3 corredores no hay paginación', countRows(pageHtml) === 3 && !pageHtml.includes('Anterior'), countRows(pageHtml));
+  pageHtml = feRunnerListHtml([]);
+  check('sin corredores se conserva el mensaje de generar dorsales', pageHtml.includes('Todavía no hay corredores. Genera los dorsales o agrégalos a mano.'), pageHtml);
+  // Página y búsqueda se conservan al refrescar; otro evento resetea.
+  check('refreshTimingEvent no resetea página ni búsqueda (se conservan al guardar)', !refreshSrc.includes('timingRunnerPage = 1') && !refreshSrc.includes("timingRunnerQuery = ''"));
+  check('renderTimingDetail no resetea página ni búsqueda, pero sí timingEditId', !renderSrc.includes('timingRunnerPage = 1') && !renderSrc.includes("timingRunnerQuery = ''") && renderSrc.includes('timingEditId = null'));
+  const openSrc = appJs.slice(appJs.indexOf('async function openTimingEvent'), appJs.indexOf('async function refreshTimingEvent'));
+  check('abrir otro evento resetea a página 1 sin búsqueda', openSrc.includes('Number(id) !== Number(timingCurrentId)') && openSrc.includes('timingRunnerPage = 1') && openSrc.includes("timingRunnerQuery = ''"));
+  check('el buscador conserva su texto tras el re-render', appJs.includes('value="${esc(timingRunnerQuery)}"') && appJs.includes('oninput="timingFilterRunners()"'));
+  delete global.$; delete global.esc; delete global.timingCurrent; delete global.TM_RUNNERS_PER_PAGE;
+  delete global.timingRunnerRows; delete global.timingFilteredRunners; delete global.timingRunnerPaginationHtml; delete global.timingRunnerListHtml;
+  delete global.timingRunnerPage; delete global.timingRunnerQuery;
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
