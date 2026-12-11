@@ -5596,7 +5596,7 @@ function parseTimingCode(code) {
   return bib;
 }
 function publicTimingEvent(ev) {
-  return ev ? { id: ev.id, ownerId: ev.ownerId, name: ev.name, eventDate: ev.eventDate || '', startAt: ev.startAt || null, startedAt: ev.startedAt || null, location: ev.location || '', distance: ev.distance || '', organizer: ev.organizer || '', categories: Array.isArray(ev.categories) ? ev.categories.slice() : [], finishedAt: ev.finishedAt || null, createdAt: ev.createdAt } : null;
+  return ev ? { id: ev.id, ownerId: ev.ownerId, name: ev.name, eventDate: ev.eventDate || '', startAt: ev.startAt || null, startedAt: ev.startedAt || null, location: ev.location || '', distance: ev.distance || '', organizer: ev.organizer || '', categories: Array.isArray(ev.categories) ? ev.categories.slice() : [], finishedAt: ev.finishedAt || null, publicLookup: !!ev.publicLookup, createdAt: ev.createdAt } : null;
 }
 function publicTimingRunner(r) {
   return r ? { id: r.id, eventId: r.eventId, bib: Number(r.bib), name: r.name || '', gender: r.gender || '', age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.createdAt } : null;
@@ -5760,7 +5760,7 @@ async function createTimingEvent(store, user, body) {
   const startAt = parseTimingStartAt(body.startAt);
   if (body.startAt && String(body.startAt).trim() && !startAt) throw err(400, 'La hora de inicio no es válida.');
   const categories = normalizeTimingCategories(body.categories);
-  const ev = await store.createTimingEvent({ ownerId: user.id, name, eventDate, startAt, location, distance, organizer, categories: categories && categories.length ? categories : DEFAULT_TIMING_CATEGORIES.slice() });
+  const ev = await store.createTimingEvent({ ownerId: user.id, name, eventDate, startAt, location, distance, organizer, categories: categories && categories.length ? categories : DEFAULT_TIMING_CATEGORIES.slice(), publicLookup: body.publicLookup === true });
   return { status: 201, data: { event: publicTimingEvent(ev) } };
 }
 
@@ -5778,6 +5778,10 @@ async function updateTimingEvent(store, user, body) {
   if (body.distance !== undefined) patch.distance = String(body.distance || '').trim().slice(0, 40);
   if (body.organizer !== undefined) patch.organizer = String(body.organizer || '').trim().slice(0, 120);
   if (body.categories !== undefined) { const categories = normalizeTimingCategories(body.categories); if (!categories) throw err(400, 'Las categorías van como lista (una por línea).'); patch.categories = categories; }
+  // Consulta pública de tiempos (2026-12-11): interruptor del
+  // dueño; apagado por defecto. Solo con él encendido el evento
+  // aparece en la página pública ?tiempos=1.
+  if (body.publicLookup !== undefined) patch.publicLookup = body.publicLookup === true || body.publicLookup === 'true' || body.publicLookup === 1;
   const updated = await store.updateTimingEvent(ev.id, patch);
   return { status: 200, data: { event: publicTimingEvent(updated) } };
 }
@@ -6194,6 +6198,47 @@ async function getTimingResults(store, user, query) {
   return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!(ev.startedAt || ev.startAt), runners: runners.length, scanned: scans.length, dnf: results.filter(r => r.dnf).length, results } };
 }
 
+// ---- Consulta pública de tiempos (2026-12-11, Orlan) ----
+// El corredor entra sin cuenta a ?tiempos=1 (QR grande en la meta),
+// elige el evento y mete su dorsal para ver su tiempo. Solo salen
+// eventos con el interruptor "Consulta pública de tiempos"
+// encendido por el dueño. Nunca se exponen teléfonos ni edades.
+// Funciona con la carrera en curso: el lugar de quien ya cruzó ya
+// no cambia. DNF no se muestra: solo "sin tiempo registrado".
+function publicTimingEventCard(ev) {
+  return { id: ev.id, name: ev.name, eventDate: ev.eventDate || '', distance: ev.distance || '', location: ev.location || '', state: ev.finishedAt ? 'Terminada' : (ev.startedAt ? 'En curso' : 'Programada') };
+}
+
+// GET /api/timing-public-events — eventos con consulta pública.
+async function listPublicTimingEvents(store) {
+  const events = await store.listTimingEvents();
+  return { status: 200, data: { events: (events || []).filter(ev => ev && ev.publicLookup).map(publicTimingEventCard) } };
+}
+
+// GET /api/timing-public-result?eventId=&bib= — tarjeta del
+// corredor. Evento sin consulta pública (o inexistente) → 404 sin
+// filtrar que existe. Dorsal inexistente o sin nombre → mismo
+// mensaje, sin datos. Dorsal con nombre sin cruzar → sin tiempo.
+async function publicTimingResult(store, query) {
+  const bib = Number(query && query.bib);
+  if (!Number.isInteger(bib) || bib < 1 || bib > 99999) throw err(400, 'Escribe tu número de dorsal.');
+  const ev = await store.getTimingEvent(Number(query && query.eventId));
+  if (!ev || !ev.publicLookup) throw err(404, 'Evento no encontrado.');
+  const card = publicTimingEventCard(ev);
+  const runner = await store.getTimingRunnerByBib(ev.id, bib);
+  if (!runner || !String(runner.name || '').trim()) {
+    return { status: 200, data: { event: card, found: false, hasTime: false, bib, message: 'No encontramos ese dorsal en esta carrera. Revisa el número e inténtalo otra vez.' } };
+  }
+  const runners = await store.listTimingRunnersByEvent(ev.id);
+  const scans = await store.listTimingScansByEvent(ev.id);
+  const row = computeTimingResults(ev, runners, scans).find(r => !r.dnf && Number(r.bib) === bib);
+  const branch = runner.gender === 'V' ? 'Varonil' : runner.gender === 'F' ? 'Femenil' : '';
+  if (!row || row.finishTimeMs == null) {
+    return { status: 200, data: { event: card, found: true, hasTime: false, bib, name: String(runner.name).trim(), category: runner.category || '', branch, message: 'Todavía no hay tiempo registrado para este dorsal. Si ya cruzaste la meta, espera unos minutos y vuelve a consultar.' } };
+  }
+  return { status: 200, data: { event: card, found: true, hasTime: true, bib, name: row.name, category: row.category || '', branch, finishTime: row.finishTime, finishTimeMs: row.finishTimeMs, position: row.position, genderPosition: row.genderPosition, generalWinner: !!row.generalWinner, categoryPosition: row.categoryPosition, categoryGenderPosition: row.categoryGenderPosition, shirt: !!row.shirt } };
+}
+
 async function confirmRegistration(store, reg, clipData) {
   if (!reg || reg.status === 'completed') return { already: reg && reg.status === 'completed', bib: reg ? reg.bib : null };
   const race = await store.getRace(reg.raceId).catch(() => null);
@@ -6370,6 +6415,10 @@ async function dispatch(route, req) {
     case 'timing-event-start': return startTimingEvent(store, user, b);
     case 'timing-share': return getTimingShare(store, user, req.query);
     case 'timing-results': return getTimingResults(store, user, req.query);
+    // Consulta pública de tiempos (2026-12-11): sin sesión, solo
+    // eventos con el interruptor del dueño encendido.
+    case 'timing-public-events': return listPublicTimingEvents(store);
+    case 'timing-public-result': return publicTimingResult(store, req.query);
     case 'my-registrations': return myRegistrations(store, user);
     case 'organizer-races': return organizerRaces(store, user);
     case 'race-registrations': return raceRegistrations(store, user, req.query);
