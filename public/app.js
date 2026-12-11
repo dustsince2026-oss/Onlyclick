@@ -2315,6 +2315,8 @@ function renderTimingDetail() {
   <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(timingStartTimeLocal(ev.startAt)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>Lugar: ${esc(ev.location || 'sin lugar')}${orgLine}</p>
   <p class="muted">${runners.length} corredores · ${arrivals} llegadas registradas${dnfCount ? ' · ' + dnfCount + ' DNF' : ''}</p>
   ${state === 'Terminada' ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : state === 'En curso' ? '<p class="muted">⏳ Carrera en curso' + (ev.startedAt ? ' · inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' : '') + '</p>' : '<p class="muted">📅 Carrera programada · todavía no inicia</p>'}
+  <label class="row" style="align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" id="tmPublicLookup" ${ev.publicLookup ? 'checked' : ''} onchange="toggleTimingPublicLookup(this)" style="width:22px;height:22px;margin-top:2px"><span><strong>Consulta pública de tiempos</strong><br><span class="muted">Si está encendida, los corredores pueden ver su tiempo por dorsal en onlyclick.com.mx/?tiempos=1 (el QR de la meta), sin cuenta.</span></span></label>
+  <p id="tmPublicLookupStatus" class="muted"></p>
   <div class="row">
     ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
     <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
@@ -2923,6 +2925,23 @@ async function startTimingEvent(btn) {
 // Finalizar / reabrir la carrera (solo el dueño, con confirmación).
 // Al finalizar se cierra el escaneo y se abre la pantalla de
 // resultados; si se picó por error, se reabre.
+// Interruptor "Consulta pública de tiempos" (2026-12-11): solo el
+// dueño; con él encendido el evento sale en ?tiempos=1.
+async function toggleTimingPublicLookup(cb) {
+  const status = $('#tmPublicLookupStatus');
+  const want = !!(cb && cb.checked);
+  if (cb) cb.disabled = true;
+  try {
+    const r = await api('/api/timing-event-update', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, publicLookup: want }) });
+    if (timingCurrent && r.event) timingCurrent.event.publicLookup = !!r.event.publicLookup;
+    if (status) status.textContent = want ? '✅ Consulta pública encendida: los corredores ya pueden ver su tiempo en onlyclick.com.mx/?tiempos=1' : 'Consulta pública apagada: este evento ya no aparece en la página de tiempos.';
+  } catch (e) {
+    if (cb) cb.checked = !want;
+    if (status) status.textContent = 'No se pudo guardar: ' + (e.message || 'error del servidor.');
+  } finally {
+    if (cb) cb.disabled = false;
+  }
+}
 async function finishTimingEvent() {
   if (!timingConfirmPendingScans('finalizas la carrera')) return;
   if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
@@ -5797,16 +5816,73 @@ async function loadPhotographer() {
   loadTiming();
 }
 
+// ---- Consulta pública de tiempos (?tiempos=1, 2026-12-11) ----
+// Sin cuenta: el corredor elige la carrera (solo salen las que el
+// dueño encendió), mete su dorsal y ve su tarjeta. El QR grande de
+// la meta apunta a onlyclick.com.mx/?tiempos=1; con &evento=<id> la
+// carrera ya viene elegida.
+let publicTimingEvents = [];
+async function loadPublicTiming() {
+  const sel = $('#ptEvent');
+  const box = $('#ptResult');
+  if (!sel) return;
+  try {
+    const data = await api('/api/timing-public-events');
+    publicTimingEvents = data.events || [];
+    if (!publicTimingEvents.length) {
+      sel.innerHTML = '<option value="">Todavía no hay carreras en consulta</option>';
+      if (box) box.innerHTML = '<p class="muted">Todavía no hay ninguna carrera con la consulta de tiempos encendida. Vuelve a intentarlo cuando termine tu carrera.</p>';
+      return;
+    }
+    sel.innerHTML = publicTimingEvents.map(ev => '<option value="' + Number(ev.id) + '">' + esc(ev.name) + (ev.eventDate ? ' · ' + esc(ev.eventDate) : '') + '</option>').join('');
+    const wanted = Number(new URLSearchParams(location.search).get('evento'));
+    if (wanted && publicTimingEvents.some(ev => Number(ev.id) === wanted)) sel.value = String(wanted);
+  } catch (e) {
+    if (box) box.innerHTML = '<p class="error">No se pudieron cargar las carreras. Revisa tu conexión e inténtalo otra vez.</p>';
+  }
+}
+function publicTimingCardHtml(d) {
+  if (!d || !d.found) return '<p class="error" style="font-size:17px">' + esc((d && d.message) || 'No encontramos ese dorsal en esta carrera.') + '</p>';
+  const head = '<h3 style="margin:0 0 4px;font-size:24px">' + esc(d.name) + '</h3>'
+    + '<p class="muted" style="margin:0 0 12px">Dorsal ' + Number(d.bib) + (d.category ? ' · Categoría ' + esc(d.category) : '') + (d.branch ? ' · ' + esc(d.branch) : '') + '</p>';
+  if (!d.hasTime) return head + '<p style="font-size:17px">⏳ ' + esc(d.message || 'Todavía no hay tiempo registrado para este dorsal.') + '</p>';
+  const catLine = d.generalWinner
+    ? '🏆 <strong>General ' + esc(String(d.branch || '').toLowerCase()) + ' ' + Number(d.genderPosition) + '</strong> (entre los 3 primeros de tu rama)'
+    : (d.categoryGenderPosition != null ? 'Lugar en tu categoría y rama: <strong>' + Number(d.categoryGenderPosition) + '</strong>' : (d.categoryPosition != null ? 'Lugar en tu categoría: <strong>' + Number(d.categoryPosition) + '</strong>' : ''));
+  return head
+    + '<p style="font-size:44px;font-weight:800;margin:6px 0">' + esc(d.finishTime) + '</p>'
+    + '<p style="font-size:18px;margin:4px 0">Lugar general: <strong>' + Number(d.position) + '</strong></p>'
+    + (catLine ? '<p style="font-size:18px;margin:4px 0">' + catLine + '</p>' : '')
+    + (d.shirt ? '<p style="font-size:18px;margin:4px 0">👕 ¡Te tocó camiseta! (primeros 100 en cruzar)</p>' : '')
+    + '<p class="muted" style="margin-top:12px">' + esc(d.event ? d.event.name : '') + (d.event && d.event.state === 'En curso' ? ' · carrera en curso, tu lugar ya no cambia' : '') + '</p>';
+}
+async function searchPublicTiming() {
+  const sel = $('#ptEvent');
+  const bibInput = $('#ptBib');
+  const box = $('#ptResult');
+  const eventId = sel ? Number(sel.value) : 0;
+  const bib = bibInput ? Number(bibInput.value) : 0;
+  if (!eventId) { if (box) box.innerHTML = '<p class="error">Primero elige tu carrera.</p>'; return; }
+  if (!Number.isInteger(bib) || bib < 1) { if (box) box.innerHTML = '<p class="error">Escribe tu número de dorsal.</p>'; return; }
+  if (box) box.innerHTML = '<p class="muted">Buscando tu tiempo…</p>';
+  try {
+    const data = await api('/api/timing-public-result?eventId=' + eventId + '&bib=' + bib);
+    if (box) box.innerHTML = publicTimingCardHtml(data);
+  } catch (e) {
+    if (box) box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo consultar. Inténtalo otra vez.') + '</p>';
+  }
+}
+
 function showView(v) {
   // Un estado viejo del historial (versión anterior) puede traer una vista
   // que ya no existe ('search', 'photographer'): caer al inicio.
-  if (!['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].includes(v)) v = 'home';
+  if (!['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race', 'tiempos'].includes(v)) v = 'home';
   // Notificaciones es para cualquier usuario con sesión (atletas
   // incluidos); sin sesión, caer al inicio.
   if (v === 'notifications' && !me) v = 'home';
   // Recompensas también necesita sesión.
   if (v === 'rewards' && !me) v = 'home';
-  ['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race'].forEach(x => {
+  ['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race', 'tiempos'].forEach(x => {
     const el = $('#view-' + x);
     if (el) el.classList.toggle('hidden', x !== v);
   });
@@ -5826,6 +5902,7 @@ function showView(v) {
   if (v === 'account' && me && me.role === 'photographer') loadPhotographer();
   if (v === 'account' && me && me.role === 'organizer') loadOrganizer();
   if (v === 'account' && me) loadMyRegistrations();
+  if (v === 'tiempos') loadPublicTiming();
 }
 
 // ---- Notificaciones: avisos del dueño a los fotógrafos, noticias para
@@ -6661,6 +6738,9 @@ checkInvite();
 // Si la URL trae ?unirme=1 (link para mandar a un fotógrafo), abrir el
 // inicio con el formulario "Soy fotógrafo, quiero unirme" ya desplegado.
 if (new URLSearchParams(location.search).get('unirme')) goToPhotographerForm();
+// Consulta pública de tiempos: ?tiempos=1 abre directo la página
+// para corredores (QR grande en la meta), sin cuenta.
+if (new URLSearchParams(location.search).get('tiempos')) showView('tiempos');
 if (isInAppBrowser()) { const b = $('#inAppBanner'); if (b) b.style.display = ''; }
 
 // ---------- Botón flotante "volver arriba" ----------
