@@ -1,0 +1,343 @@
+// Pruebas del CRONOMETRAJE QR privado (2026-12-10, Orlan).
+// Evento de prueba: 12va. Carrera Atlética 6K CICE 2026, 6 km,
+// domingo 20 dic 2026, salida 08:30 (fecha confirmada tras el flyer
+// del 13). Solo el dueño (Orlan) lo crea y lo administra; los datos
+// se meten a mano conforme se inscriben (formato en papel: dorsal,
+// nombre, sexo F/V, edad, categoría, teléfono; sin playera).
+// Los QR de las calcomanías codifican "OC-T-<dorsal>".
+//
+// Reglas probadas:
+//  1. parseTimingCode: solo el formato exacto OC-T-<n> vale.
+//  2. Crear evento: solo el dueño; sin nombre → 400; sin sesión →
+//     401; atleta → 403. Sin categorías, se precargan las 7 del
+//     formato CICE.
+//  3. Editar evento: fecha/hora/distancia/organizador/categorías
+//     editables (Orlan confirma las categorías cuando las sepa).
+//  4. Generar dorsales 1..450 de un clic; repetir no duplica.
+//  5. Agregar un corredor: dorsal duplicado → 400; sexo distinto de
+//     F/V → 400; edad fuera de 1..120 → 400.
+//  6. Carga masiva en el orden del formato (dorsal, nombre, sexo,
+//     edad, categoría, teléfono): las líneas malas se reportan en
+//     errors y no rompen las demás.
+//  7. Escaneo: QR inválido → 400; dorsal sin corredor → 404;
+//     duplicado → 400 con mensaje claro; sin hora de inicio el
+//     escaneo guarda la hora y el tiempo queda en null; con hora de
+//     inicio, tiempo = escaneo menos inicio, en HH:MM:SS.
+//  8. Resultados: lugar general + lugar por categoría + lugar por
+//     categoría y rama (medallas: 3 primeros de cada categoría y
+//     rama); 👕 a los primeros 100. Borrar un escaneo deja volver a
+//     escanear (así se corrige).
+//  9. Solo el dueño ve y escanea: atleta → 403, sin sesión → 401.
+// 10. Frontend (app.js real, sin jsdom): sección "Cronometraje QR"
+//     solo para el dueño, formulario con los datos CICE, cámara con
+//     BarcodeDetector + entrada manual, lugares por categoría y CSV.
+//
+// Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
+// require.cache, fileStore real, dispatch, contadores manuales.
+// No toca la red ni usa credenciales reales. Al final restaura
+// data/db.json si existía antes.
+'use strict';
+const path = require('path');
+const fs = require('fs');
+
+process.env.AUTH_SECRET = 'test-secret';
+process.env.CLIP_API_KEY = 'test';
+process.env.CLIP_API_SECRET = 'test';
+process.env.SUPABASE_URL = 'https://test.supabase.co';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-key';
+
+const libDir = path.join(__dirname, '..', 'api', '_lib');
+const handlersPath = path.join(libDir, 'handlers.js');
+const storePath = path.join(libDir, 'store.js');
+const mailerPath = path.join(libDir, 'mailer.js');
+const clipPath = path.join(libDir, 'clip.js');
+
+// ---- Mocks: Clip y mailer (el cronometraje no los usa, pero
+// handlers.js los requiere al cargar). ----
+require.cache[clipPath] = { exports: {
+  createCheckoutLink: async () => { throw new Error('Clip no disponible en tests'); },
+  getCheckout: async () => ({ status: 'CHECKOUT_COMPLETED' }),
+} };
+require.cache[mailerPath] = { exports: {
+  sendResetEmail: async () => {},
+  sendSaleEmail: async () => {},
+  sendEmail: async () => {},
+} };
+
+// El adaptador local REAL se carga ANTES de instalar el mock del store.
+const { fileStore: realFileStore } = require(storePath);
+require.cache[storePath] = { exports: { getStore: () => realFileStore } };
+
+const H = require(handlersPath);
+const { dispatch } = H;
+const { signToken } = require(path.join(libDir, 'auth.js'));
+
+const OWNER = { id: 1, name: 'Ricardo Orlan López Velázquez', email: 'dust.since2026@gmail.com', role: 'photographer', isOwner: true, approved: true, displayName: 'Only Dust' };
+const ATHLETE1 = { id: 2, name: 'Atleta Uno', email: 'atleta1@test.mx', role: 'athlete', isOwner: false, approved: true, displayName: '' };
+
+let pass = 0, fail = 0;
+const sectionCounts = {};
+let section = '';
+function check(name, cond, extra) {
+  sectionCounts[section] = sectionCounts[section] || { pass: 0, fail: 0 };
+  if (cond) { pass++; sectionCounts[section].pass++; console.log('  ✓ ' + name); }
+  else { fail++; sectionCounts[section].fail++; console.log('  ✗ FAIL: ' + name + (extra !== undefined ? ' — ' + JSON.stringify(extra) : '')); }
+}
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+let dbBackup = null;
+try { dbBackup = fs.readFileSync(DB_FILE); } catch (_) {}
+function seedDb(db) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+}
+function cleanup() {
+  try {
+    if (dbBackup) fs.writeFileSync(DB_FILE, dbBackup);
+    else fs.unlinkSync(DB_FILE);
+  } catch (_) {}
+}
+function baseDb(overrides) {
+  const db = {
+    users: [OWNER, ATHLETE1],
+    events: [], photos: [], payments: [], downloads: [],
+    views: [], payouts: [], announcements: [], discountCodes: [],
+    eventPhotographers: [], planPayments: [],
+    races: [], registrations: [], organizerPayouts: [], onsiteFeePayments: [],
+    timingEvents: [], timingRunners: [], timingScans: [],
+    seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1, race: 1, registration: 1, organizerPayout: 1, onsiteFeePayment: 1, timingEvent: 1, timingRunner: 1, timingScan: 1 },
+  };
+  if (overrides) Object.assign(db, overrides);
+  return db;
+}
+
+async function call(route, body, userId, query) {
+  return dispatch(route, { body: body || {}, query: query || {}, token: userId === null ? null : signToken(userId === undefined ? 2 : userId) });
+}
+async function callErr(route, body, userId, query) {
+  try { const r = await call(route, body, userId, query); return { ok: true, result: r }; }
+  catch (e) { return { ok: false, status: e.status || 500, message: e.message }; }
+}
+
+(async () => {
+  seedDb(baseDb());
+
+  // ---- 1) parseTimingCode ----
+  section = 'parseo OC-T-N';
+  check('OC-T-123 → 123', H.parseTimingCode('OC-T-123') === 123);
+  check('oc-t-7 en minúsculas → 7', H.parseTimingCode('oc-t-7') === 7);
+  check('con espacios alrededor → 45', H.parseTimingCode('  OC-T-45 ') === 45);
+  check('OC-123-x (boleto, no cronometraje) → null', H.parseTimingCode('OC-123-abcdef12') === null);
+  check('OC-T-abc → null', H.parseTimingCode('OC-T-abc') === null);
+  check('OC-T- (sin número) → null', H.parseTimingCode('OC-T-') === null);
+  check('OC-T-0 → null (dorsal mínimo 1)', H.parseTimingCode('OC-T-0') === null);
+  check('texto vacío → null', H.parseTimingCode('') === null);
+
+  // ---- 2) computeTimingResults: lugares general / categoría / categoría+rama ----
+  section = 'lugares por categoría';
+  const runners = [
+    { bib: 1, name: 'Ana', gender: 'F', category: '15-19' },
+    { bib: 2, name: 'Beto', gender: 'V', category: '15-19' },
+    { bib: 3, name: 'Carmen', gender: 'F', category: '15-19' },
+    { bib: 4, name: 'David', gender: 'V', category: '20-29' },
+  ];
+  const scans = [
+    { id: 1, bib: 2, finishTimeMs: 60000, scannedAt: '2026-12-20T15:31:00.000Z' },
+    { id: 2, bib: 1, finishTimeMs: 90000, scannedAt: '2026-12-20T15:31:30.000Z' },
+    { id: 3, bib: 3, finishTimeMs: 120000, scannedAt: '2026-12-20T15:32:00.000Z' },
+    { id: 4, bib: 4, finishTimeMs: 70000, scannedAt: '2026-12-20T15:31:10.000Z' },
+  ];
+  const rows = H.computeTimingResults({}, runners, scans);
+  const byBib = new Map(rows.map(r => [r.bib, r]));
+  check('orden general por tiempo (2, 4, 1, 3)', rows.map(r => r.bib).join(',') === '2,4,1,3', rows);
+  check('Beto lugar general 1, categoría 1, categoría+rama 1', byBib.get(2).position === 1 && byBib.get(2).categoryPosition === 1 && byBib.get(2).categoryGenderPosition === 1, byBib.get(2));
+  check('David lugar general 2 y 1° en 20-29', byBib.get(4).position === 2 && byBib.get(4).categoryPosition === 1 && byBib.get(4).categoryGenderPosition === 1, byBib.get(4));
+  check('Ana lugar general 3, categoría 2, pero 1ª en 15-19 F', byBib.get(1).position === 3 && byBib.get(1).categoryPosition === 2 && byBib.get(1).categoryGenderPosition === 1, byBib.get(1));
+  check('Carmen lugar general 4, categoría 3, 2ª en 15-19 F', byBib.get(3).position === 4 && byBib.get(3).categoryPosition === 3 && byBib.get(3).categoryGenderPosition === 2, byBib.get(3));
+  check('tiempo en HH:MM:SS', byBib.get(2).finishTime === '00:01:00' && byBib.get(1).finishTime === '00:01:30', byBib.get(2));
+  check('los 4 llevan camiseta (primeros 100)', rows.every(r => r.shirt === true), rows);
+  const rowsNoStart = H.computeTimingResults({}, runners, [{ id: 9, bib: 1, finishTimeMs: null, scannedAt: '2026-12-20T15:31:30.000Z' }]);
+  check('sin hora de inicio: sin lugar y al final', rowsNoStart[0].position === null && rowsNoStart[0].finishTime === '', rowsNoStart);
+
+  // ---- 3) Crear evento ----
+  section = 'crear evento';
+  const created = await callErr('timing-event-create', { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', startAt: new Date('2026-12-20T08:30:00-08:00').toISOString(), location: 'Colegio de Ingenieros Civiles de Ensenada, A.C. (Calle Lisboa #53, Col. Ampliación Moderna)', distance: '6 km', organizer: 'Colegio de Ingenieros Civiles de Ensenada, A.C.' }, 1);
+  check('el dueño crea el evento (201)', created.ok && created.result.status === 201, created);
+  const evId = created.ok ? created.result.data.event.id : 0;
+  check('el evento guarda fecha, distancia y organizador', created.ok && created.result.data.event.eventDate === '2026-12-20' && created.result.data.event.distance === '6 km' && created.result.data.event.organizer === 'Colegio de Ingenieros Civiles de Ensenada, A.C.', created.ok && created.result.data.event);
+  check('sin categorías, se precargan las 7 del formato CICE', created.ok && JSON.stringify(created.result.data.event.categories) === JSON.stringify(H.DEFAULT_TIMING_CATEGORIES), created.ok && created.result.data.event.categories);
+  check('categorías precargadas: Discapacidad, 15-19, 20-29, 40-49, 60-69, 70-79, CICE', created.ok && created.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,40-49,60-69,70-79,CICE', created.ok && created.result.data.event.categories);
+  const noName = await callErr('timing-event-create', { eventDate: '2026-12-20' }, 1);
+  check('sin nombre → 400', !noName.ok && noName.status === 400, noName);
+  const athleteCreate = await callErr('timing-event-create', { name: 'X' }, 2);
+  check('un atleta no puede crear → 403', !athleteCreate.ok && athleteCreate.status === 403, athleteCreate);
+  const anonCreate = await callErr('timing-event-create', { name: 'X' }, null);
+  check('sin sesión no puede crear → 401', !anonCreate.ok && anonCreate.status === 401, anonCreate);
+
+  // ---- 4) Editar evento (fecha/hora/categorías) ----
+  section = 'editar evento';
+  const upd = await callErr('timing-event-update', { eventId: evId, categories: ['Discapacidad', '15-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', 'CICE'] }, 1);
+  check('el dueño agrega 30-39 y 50-59 a las categorías', upd.ok && upd.result.data.event.categories.join(',') === 'Discapacidad,15-19,20-29,30-39,40-49,50-59,60-69,70-79,CICE', upd.ok && upd.result.data.event.categories);
+  const updAthlete = await callErr('timing-event-update', { eventId: evId, name: 'X' }, 2);
+  check('un atleta no puede editar → 403', !updAthlete.ok && updAthlete.status === 403, updAthlete);
+  const updMissing = await callErr('timing-event-update', { eventId: 9999, name: 'X' }, 1);
+  check('evento inexistente → 404', !updMissing.ok && updMissing.status === 404, updMissing);
+
+  // ---- 5) Generar dorsales ----
+  section = 'generar dorsales';
+  const gen = await callErr('timing-runners-generate', { eventId: evId, count: 450 }, 1);
+  check('genera 450 dorsales de un clic', gen.ok && gen.result.data.created === 450 && gen.result.data.total === 450, gen.ok && gen.result.data);
+  const gen2 = await callErr('timing-runners-generate', { eventId: evId, count: 450 }, 1);
+  check('generar de nuevo no duplica (0 nuevos, 450 saltados)', gen2.ok && gen2.result.data.created === 0 && gen2.result.data.skipped === 450, gen2.ok && gen2.result.data);
+  const genBig = await callErr('timing-runners-generate', { eventId: evId, count: 5000 }, 1);
+  check('más de 2000 → 400', !genBig.ok && genBig.status === 400, genBig);
+
+  // ---- 6) Agregar / editar / borrar corredor ----
+  section = 'corredores uno por uno';
+  const add = await callErr('timing-runner-add', { eventId: evId, bib: 451, name: 'Ana López', gender: 'F', age: 17, category: '15-19', phone: '6461234567' }, 1);
+  check('agrega corredor con todos los campos del formato', add.ok && add.result.data.runner.bib === 451 && add.result.data.runner.name === 'Ana López' && add.result.data.runner.gender === 'F' && add.result.data.runner.age === 17 && add.result.data.runner.category === '15-19' && add.result.data.runner.phone === '6461234567', add.ok && add.result.data.runner);
+  const dup = await callErr('timing-runner-add', { eventId: evId, bib: 451, name: 'Otro' }, 1);
+  check('dorsal duplicado → 400', !dup.ok && dup.status === 400, dup);
+  const badGender = await callErr('timing-runner-add', { eventId: evId, bib: 452, name: 'X', gender: 'M' }, 1);
+  check('sexo distinto de F/V → 400', !badGender.ok && badGender.status === 400, badGender);
+  const badAge = await callErr('timing-runner-add', { eventId: evId, bib: 452, name: 'X', age: 200 }, 1);
+  check('edad fuera de rango → 400', !badAge.ok && badAge.status === 400, badAge);
+  const runnerId = add.ok ? add.result.data.runner.id : 0;
+  const updRunner = await callErr('timing-runner-update', { eventId: evId, runnerId, category: '20-29', phone: '' }, 1);
+  check('edita categoría y teléfono del corredor', updRunner.ok && updRunner.result.data.runner.category === '20-29' && updRunner.result.data.runner.phone === '', updRunner);
+  const delRunner = await callErr('timing-runner-delete', { eventId: evId, runnerId }, 1);
+  check('borra corredor sin tiempo', delRunner.ok, delRunner);
+
+  // ---- 7) Carga masiva (orden del formato) ----
+  section = 'carga masiva';
+  const bulk = await callErr('timing-runners-bulk', { eventId: evId, lines: '451, Ana López, F, 17, 15-19, 6461234567\n452, Juan Pérez, V, 34, 30-39,\n453, Sin Sexo, X, 25, 20-29,\n1, Duplicado, F, 20, 20-29,\n454, Viejo, V, 200, 40-49,\n455, Sin Edad, V, , 40-49, 6460000000' }, 1);
+  check('carga 3 válidos de 6 líneas', bulk.ok && bulk.result.data.created === 3 && bulk.result.data.total === 6, bulk.ok && bulk.result.data);
+  check('reporta 3 errores (sexo, duplicado, edad)', bulk.ok && bulk.result.data.errors.length === 3, bulk.ok && bulk.result.data.errors);
+  check('el error de sexo dice F o V', bulk.ok && bulk.result.data.errors.some(e => /F o V/.test(e.reason)), bulk.ok && bulk.result.data.errors);
+  const getAfterBulk = await callErr('timing-event-get', {}, 1, { id: evId });
+  const r455 = getAfterBulk.ok && getAfterBulk.result.data.runners.find(r => r.bib === 455);
+  check('el 455 quedó con edad null y teléfono guardado', r455 && r455.age === null && r455.phone === '6460000000', r455);
+
+  // ---- 8) Escaneo ----
+  section = 'escaneo en meta';
+  // Evento SIN hora de inicio: el escaneo guarda la hora, tiempo null.
+  const evNoStart = await callErr('timing-event-create', { name: 'Prueba sin inicio', eventDate: '2026-12-20' }, 1);
+  const evNoStartId = evNoStart.ok ? evNoStart.result.data.event.id : 0;
+  await callErr('timing-runners-generate', { eventId: evNoStartId, count: 5 }, 1);
+  const scanNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
+  check('sin hora de inicio: escaneo ok, tiempo null, "sin hora de inicio"', scanNoStart.ok && scanNoStart.result.data.finishTimeMs === null && scanNoStart.result.data.hasStartTime === false && scanNoStart.result.data.finishTime === '', scanNoStart.ok && scanNoStart.result.data);
+  const dupNoStart = await callErr('timing-scan', { eventId: evNoStartId, code: 'OC-T-3' }, 1);
+  check('duplicado → 400 con mensaje claro', !dupNoStart.ok && dupNoStart.status === 400 && /ya tiene su llegada registrada/.test(dupNoStart.message), dupNoStart);
+  // Evento CON hora de inicio: tiempo = escaneo menos inicio.
+  const startAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const evTimed = await callErr('timing-event-create', { name: 'Prueba con inicio', eventDate: '2026-12-20', startAt }, 1);
+  const evTimedId = evTimed.ok ? evTimed.result.data.event.id : 0;
+  await callErr('timing-runners-generate', { eventId: evTimedId, count: 5 }, 1);
+  await callErr('timing-runner-update', { eventId: evTimedId, runnerId: (await callErr('timing-event-get', {}, 1, { id: evTimedId })).result.data.runners.find(r => r.bib === 1).id, name: 'Ana', gender: 'F', category: '15-19' }, 1);
+  await callErr('timing-runner-update', { eventId: evTimedId, runnerId: (await callErr('timing-event-get', {}, 1, { id: evTimedId })).result.data.runners.find(r => r.bib === 2).id, name: 'Beto', gender: 'V', category: '15-19' }, 1);
+  const scan1 = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-1' }, 1);
+  check('con hora de inicio: tiempo ≈ 10 min', scan1.ok && scan1.result.data.finishTimeMs > 590000 && scan1.result.data.finishTimeMs < 660000, scan1.ok && scan1.result.data);
+  check('tiempo en HH:MM:SS (00:10:xx)', scan1.ok && /^00:10:\d\d$/.test(scan1.result.data.finishTime), scan1.ok && scan1.result.data);
+  check('el escaneo devuelve lugar general 1 y lugar 15-19 F 1', scan1.ok && scan1.result.data.position === 1 && scan1.result.data.categoryPosition === 1 && scan1.result.data.categoryGenderPosition === 1, scan1.ok && scan1.result.data);
+  const scan2 = await callErr('timing-scan', { eventId: evTimedId, bib: 2 }, 1);
+  check('respaldo manual por dorsal también registra', scan2.ok && scan2.result.data.bib === 2 && scan2.result.data.position === 2 && scan2.result.data.categoryGenderPosition === 1, scan2.ok && scan2.result.data);
+  const badCode = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-2-abcdef12' }, 1);
+  check('QR que no es OC-T-<n> → 400', !badCode.ok && badCode.status === 400, badCode);
+  const noRunner = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-99' }, 1);
+  check('dorsal sin corredor → 404', !noRunner.ok && noRunner.status === 404, noRunner);
+  const noCode = await callErr('timing-scan', { eventId: evTimedId }, 1);
+  check('sin código ni dorsal → 400', !noCode.ok && noCode.status === 400, noCode);
+
+  // ---- 9) Resultados y corrección ----
+  section = 'resultados y corrección';
+  const res = await callErr('timing-results', {}, 1, { eventId: evTimedId });
+  check('resultados ordenados por tiempo (1 antes que 2)', res.ok && res.result.data.results.map(r => r.bib).join(',') === '1,2', res.ok && res.result.data.results);
+  check('resultados traen lugar general y por categoría', res.ok && res.result.data.results[0].position === 1 && res.result.data.results[0].categoryPosition === 1, res.ok && res.result.data.results);
+  check('resultados traen las categorías del evento', res.ok && res.result.data.categories.join(',') === 'Discapacidad,15-19,20-29,40-49,60-69,70-79,CICE', res.ok && res.result.data.categories);
+  const scanId1 = res.ok ? res.result.data.results[0].scanId : 0;
+  const delScan = await callErr('timing-scan-delete', { eventId: evTimedId, scanId: scanId1 }, 1);
+  check('borrar un escaneo (corrección)', delScan.ok, delScan);
+  const rescan = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-1' }, 1);
+  check('tras borrarlo, el dorsal se puede volver a escanear', rescan.ok && rescan.result.data.bib === 1, rescan);
+  const resAthlete = await callErr('timing-results', {}, 2, { eventId: evTimedId });
+  check('un atleta no ve resultados → 403', !resAthlete.ok && resAthlete.status === 403, resAthlete);
+  const resAnon = await callErr('timing-results', {}, null, { eventId: evTimedId });
+  check('sin sesión no ve resultados → 401', !resAnon.ok && resAnon.status === 401, resAnon);
+  const scanAthlete = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-3' }, 2);
+  check('un atleta no puede escanear → 403', !scanAthlete.ok && scanAthlete.status === 403, scanAthlete);
+
+  // ---- 10) Borrar evento ----
+  section = 'borrar evento';
+  const delEv = await callErr('timing-event-delete', { eventId: evNoStartId }, 1);
+  check('el dueño borra el evento de prueba', delEv.ok && delEv.result.data.deleted.runners === 5, delEv.ok && delEv.result.data);
+  const getDeleted = await callErr('timing-event-get', {}, 1, { id: evNoStartId });
+  check('el evento borrado ya no existe → 404', !getDeleted.ok && getDeleted.status === 404, getDeleted);
+
+  // ---- 11) Finalizar carrera y compartir por WhatsApp ----
+  section = 'finalizar y compartir';
+  check('fecha en español: 2026-12-20 → domingo 20 de diciembre de 2026', H.formatTimingDateEs('2026-12-20') === 'domingo 20 de diciembre de 2026');
+  check('fecha inválida se devuelve tal cual', H.formatTimingDateEs('x') === 'x');
+  const shareRows = [
+    { bib: 12, name: 'Ana López', category: '15-19', finishTimeMs: 1471000, finishTime: '00:24:31', position: 1, categoryPosition: 1 },
+    { bib: 45, name: 'Juan Pérez', category: '20-29', finishTimeMs: 1502000, finishTime: '00:25:02', position: 2, categoryPosition: 1 },
+    { bib: 8, name: 'María Ruiz', category: '15-19', finishTimeMs: 1570000, finishTime: '00:26:10', position: 3, categoryPosition: 2 },
+    { bib: 21, name: 'Luis Gómez', category: '15-19', finishTimeMs: 1600000, finishTime: '00:26:40', position: 4, categoryPosition: 3 },
+    { bib: 33, name: 'Sofía Díaz', category: '15-19', finishTimeMs: 1700000, finishTime: '00:28:20', position: 5, categoryPosition: 4 },
+  ];
+  const shareEv = { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', categories: ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE'], finishedAt: '2026-12-20T17:00:00.000Z' };
+  const shareText = H.buildTimingWhatsAppText(shareEv, shareRows, 450);
+  check('el texto lleva nombre y fecha en español', shareText.includes('12va. Carrera Atlética 6K CICE 2026') && shareText.includes('domingo 20 de diciembre de 2026'), shareText);
+  check('el texto dice "Carrera terminada" cuando está finalizada', shareText.includes('✅ Carrera terminada') && !shareText.includes('en curso'), shareText);
+  check('el texto lleva el podio general (3 primeros con tiempo)', shareText.includes('1. Ana López (#12) — 00:24:31') && shareText.includes('2. Juan Pérez (#45) — 00:25:02') && shareText.includes('3. María Ruiz (#8) — 00:26:10'), shareText);
+  check('el texto lleva el podio de cada categoría (15-19 y 20-29)', shareText.includes('📋 15-19:') && shareText.includes('📋 20-29:') && shareText.includes('1. Juan Pérez (#45) — 00:25:02'), shareText);
+  check('el podio por categoría es solo 3 (Sofía, 4ª en 15-19, no sale)', !shareText.includes('Sofía Díaz'), shareText);
+  check('el texto lleva el total que cruzó la meta', shareText.includes('Cruzaron la meta: 5 de 450 corredores.'), shareText);
+  const shareTextLive = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, shareRows, 450);
+  check('en curso el texto dice "Carrera en curso (avance)"', shareTextLive.includes('⏳ Carrera en curso (avance)') && !shareTextLive.includes('Carrera terminada'), shareTextLive);
+  const shareEmpty = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, [], 450);
+  check('sin llegadas: el texto lo dice y no inventa podio', shareEmpty.includes('Todavía no hay llegadas registradas.') && !shareEmpty.includes('Podio general'), shareEmpty);
+  // Flujo: finalizar → escaneo bloqueado → compartir → reabrir → escaneo libre.
+  const finish = await callErr('timing-event-finish', { eventId: evTimedId, finished: true }, 1);
+  check('el dueño finaliza la carrera', finish.ok && finish.result.data.finished === true && !!finish.result.data.event.finishedAt, finish.ok && finish.result.data);
+  const scanClosed = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-3' }, 1);
+  check('con la carrera terminada el escaneo se rechaza → 400', !scanClosed.ok && scanClosed.status === 400 && /terminó/.test(scanClosed.message), scanClosed);
+  const share = await callErr('timing-share', {}, 1, { eventId: evTimedId });
+  check('compartir devuelve texto y link wa.me', share.ok && share.result.data.waUrl.startsWith('https://wa.me/?text=') && share.result.data.text.includes('Carrera terminada'), share.ok && share.result.data);
+  check('compartir dice 2 de 5 cruzaron la meta', share.ok && share.result.data.text.includes('Cruzaron la meta: 2 de 5 corredores.'), share.ok && share.result.data.text);
+  check('compartir marca finished: true', share.ok && share.result.data.finished === true, share.ok && share.result.data);
+  const shareAthlete = await callErr('timing-share', {}, 2, { eventId: evTimedId });
+  check('un atleta no puede compartir → 403', !shareAthlete.ok && shareAthlete.status === 403, shareAthlete);
+  const reopen = await callErr('timing-event-finish', { eventId: evTimedId, finished: false }, 1);
+  check('reabrir quita la fecha de terminado', reopen.ok && reopen.result.data.finished === false && reopen.result.data.event.finishedAt === null, reopen.ok && reopen.result.data);
+  const scanAfterReopen = await callErr('timing-scan', { eventId: evTimedId, code: 'OC-T-3' }, 1);
+  check('tras reabrir, el escaneo vuelve a funcionar', scanAfterReopen.ok && scanAfterReopen.result.data.bib === 3, scanAfterReopen);
+  const shareLive = await callErr('timing-share', {}, 1, { eventId: evTimedId });
+  check('tras reabrir, el texto dice en curso y 3 de 5', shareLive.ok && shareLive.result.data.text.includes('Carrera en curso (avance)') && shareLive.result.data.text.includes('Cruzaron la meta: 3 de 5 corredores.'), shareLive.ok && shareLive.result.data.text);
+
+  // ---- 12) Frontend ----
+  section = 'frontend';
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('el panel tiene la sección "Cronometraje QR" solo para el dueño', appJs.includes('Cronometraje QR') && appJs.includes("me.isOwner ? `<div class=\"panel-sec\" id=\"secCronometraje\">"));
+  check('el formulario trae los datos CICE (nombre, fecha 2026-12-20, 08:30, 6 km)', appJs.includes('12va. Carrera Atlética 6K CICE 2026') && appJs.includes("date: '2026-12-20'") && appJs.includes("time: '08:30'") && appJs.includes("distance: '6 km'"));
+  check('el formulario trae las 7 categorías precargadas', appJs.includes("TM_DEFAULT_CATS = ['Discapacidad', '15-19', '20-29', '40-49', '60-69', '70-79', 'CICE']"));
+  check('el escaneo usa la cámara (BarcodeDetector) y entrada manual', appJs.includes('scanTimingQr') && appJs.includes('BarcodeDetector') && appJs.includes('timingScanByCode') && appJs.includes('timingScanByBib'));
+  check('el resultado del escaneo muestra lugar general, por categoría y por categoría+rama', appJs.includes('Lugar general:') && appJs.includes('categoryPosition') && appJs.includes('categoryGenderPosition'));
+  check('los resultados muestran la camiseta de los primeros 100', appJs.includes('Camiseta (entre los primeros 100)') && appJs.includes('r.shirt'));
+  check('la carga masiva explica el orden del formato (dorsal, nombre, sexo, edad, categoría, teléfono)', appJs.includes('dorsal, nombre, sexo, edad, categoría, teléfono'));
+  check('el CSV de resultados lleva lugares y camiseta', appJs.includes('Lugar categoría y rama,Camiseta') && appJs.includes('downloadTimingCsv'));
+  const tmStart = appJs.indexOf('Cronometraje QR privado');
+  const tmEnd = appJs.indexOf('Registro manual por el organizador', tmStart);
+  const tmJs = tmStart >= 0 && tmEnd > tmStart ? appJs.slice(tmStart, tmEnd) : '';
+  check('no hay campo de playera en el cronometraje (solo el aviso "Sin playera")', tmJs.length > 0 && !/shirtSize|tmShirt/i.test(tmJs) && tmJs.includes('Sin playera'));
+  check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
+  check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
+  check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210a'));
+
+  cleanup();
+  console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
+  for (const [s, c] of Object.entries(sectionCounts)) console.log('  ' + s + ': ' + c.pass + '/' + (c.pass + c.fail));
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); try { cleanup(); } catch (_) {} process.exit(1); });
