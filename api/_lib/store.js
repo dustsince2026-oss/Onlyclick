@@ -22,7 +22,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 // ---------------- Adaptador de archivo local ----------------
 function loadDb() {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (_) {
-    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1 } };
+    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], timingEvents: [], timingRunners: [], timingScans: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1, timingEvent: 1, timingRunner: 1, timingScan: 1 } };
   }
 }
 function saveDb(db) {
@@ -659,6 +659,68 @@ const fileStore = {
     return (loadDb().registrations || []).filter(x => String(x.athleteEmail || '').trim().toLowerCase() === want).sort((a, b) => b.id - a.id);
   },
   async updateRegistration(id, patch) { const db = loadDb(); const r = (db.registrations || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  // ---- Cronometraje QR privado (2026-12-10) ----
+  // Eventos privados de prueba: solo el dueño los crea y los ve. Los
+  // corredores llevan dorsal + nombre opcional; los escaneos, UN solo
+  // registro por dorsal (el unique index de Supabase es el candado
+  // real; aquí el handler revisa antes de insertar).
+  async createTimingEvent(e) {
+    const db = loadDb();
+    if (!db.timingEvents) db.timingEvents = [];
+    if (!db.seq.timingEvent) db.seq.timingEvent = 1;
+    const row = { id: nextId(db, 'timingEvent'), ownerId: Number(e.ownerId), name: String(e.name || ''), eventDate: String(e.eventDate || ''), startAt: e.startAt || null, location: String(e.location || ''), distance: String(e.distance || ''), organizer: String(e.organizer || ''), categories: Array.isArray(e.categories) ? e.categories.map(c => String(c)) : [], finishedAt: e.finishedAt || null, createdAt: new Date().toISOString() };
+    db.timingEvents.push(row); saveDb(db); return row;
+  },
+  async getTimingEvent(id) { return (loadDb().timingEvents || []).find(x => x.id === Number(id)) || null; },
+  async listTimingEvents() { return (loadDb().timingEvents || []).slice().sort((a, b) => b.id - a.id); },
+  async listTimingEventsByOwner(ownerId) { return (loadDb().timingEvents || []).filter(x => Number(x.ownerId) === Number(ownerId)).sort((a, b) => b.id - a.id); },
+  async updateTimingEvent(id, patch) { const db = loadDb(); const r = (db.timingEvents || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  async deleteTimingEvent(id) {
+    const db = loadDb();
+    const ev = (db.timingEvents || []).find(x => x.id === Number(id));
+    if (!ev) return null;
+    const runners = (db.timingRunners || []).filter(x => Number(x.eventId) === Number(id));
+    const scans = (db.timingScans || []).filter(x => Number(x.eventId) === Number(id));
+    db.timingRunners = (db.timingRunners || []).filter(x => Number(x.eventId) !== Number(id));
+    db.timingScans = (db.timingScans || []).filter(x => Number(x.eventId) !== Number(id));
+    db.timingEvents = (db.timingEvents || []).filter(x => x.id !== Number(id));
+    saveDb(db); return { runners: runners.length, scans: scans.length };
+  },
+  async createTimingRunner(r) {
+    const db = loadDb();
+    if (!db.timingRunners) db.timingRunners = [];
+    if (!db.seq.timingRunner) db.seq.timingRunner = 1;
+    const row = { id: nextId(db, 'timingRunner'), eventId: Number(r.eventId), bib: Number(r.bib), name: String(r.name || ''), gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: String(r.category || ''), phone: String(r.phone || ''), createdAt: new Date().toISOString() };
+    db.timingRunners.push(row); saveDb(db); return row;
+  },
+  // Lote: una sola lectura/guardado para los 450 dorsales.
+  async createTimingRunners(rows) {
+    const db = loadDb();
+    if (!db.timingRunners) db.timingRunners = [];
+    if (!db.seq.timingRunner) db.seq.timingRunner = 1;
+    const out = [];
+    for (const r of (rows || [])) {
+      const row = { id: nextId(db, 'timingRunner'), eventId: Number(r.eventId), bib: Number(r.bib), name: String(r.name || ''), gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: String(r.category || ''), phone: String(r.phone || ''), createdAt: new Date().toISOString() };
+      db.timingRunners.push(row); out.push(row);
+    }
+    saveDb(db); return out;
+  },
+  async getTimingRunner(id) { return (loadDb().timingRunners || []).find(x => x.id === Number(id)) || null; },
+  async getTimingRunnerByBib(eventId, bib) { return (loadDb().timingRunners || []).find(x => Number(x.eventId) === Number(eventId) && Number(x.bib) === Number(bib)) || null; },
+  async listTimingRunnersByEvent(eventId) { return (loadDb().timingRunners || []).filter(x => Number(x.eventId) === Number(eventId)).sort((a, b) => a.bib - b.bib); },
+  async updateTimingRunner(id, patch) { const db = loadDb(); const r = (db.timingRunners || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  async deleteTimingRunner(id) { const db = loadDb(); const r = (db.timingRunners || []).find(x => x.id === Number(id)); if (!r) return null; db.timingRunners = (db.timingRunners || []).filter(x => x.id !== Number(id)); saveDb(db); return r; },
+  async createTimingScan(s) {
+    const db = loadDb();
+    if (!db.timingScans) db.timingScans = [];
+    if (!db.seq.timingScan) db.seq.timingScan = 1;
+    const row = { id: nextId(db, 'timingScan'), eventId: Number(s.eventId), runnerId: s.runnerId != null ? Number(s.runnerId) : null, bib: Number(s.bib), finishTimeMs: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, scannedAt: s.scannedAt || new Date().toISOString(), scannedBy: s.scannedBy != null ? Number(s.scannedBy) : null, createdAt: new Date().toISOString() };
+    db.timingScans.push(row); saveDb(db); return row;
+  },
+  async getTimingScan(id) { return (loadDb().timingScans || []).find(x => x.id === Number(id)) || null; },
+  async getTimingScanByBib(eventId, bib) { return (loadDb().timingScans || []).find(x => Number(x.eventId) === Number(eventId) && Number(x.bib) === Number(bib)) || null; },
+  async listTimingScansByEvent(eventId) { return (loadDb().timingScans || []).filter(x => Number(x.eventId) === Number(eventId)).sort((a, b) => a.id - b.id); },
+  async deleteTimingScan(id) { const db = loadDb(); const s = (db.timingScans || []).find(x => x.id === Number(id)); if (!s) return null; db.timingScans = (db.timingScans || []).filter(x => x.id !== Number(id)); saveDb(db); return s; },
   async markRegistrationsPayout(ids, payoutId) {
     const db = loadDb();
     const set = new Set((ids || []).map(Number));
@@ -727,6 +789,9 @@ function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: 
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
     kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null } : null; }
+function mapTimingEvent(r) { return r ? { id: r.id, ownerId: r.owner_id, name: r.name, eventDate: r.event_date || '', startAt: r.start_at || null, location: r.location || '', distance: r.distance || '', organizer: r.organizer || '', categories: Array.isArray(r.categories) ? r.categories.map(c => String(c)) : [], finishedAt: r.finished_at || null, createdAt: r.created_at } : null; }
+function mapTimingRunner(r) { return r ? { id: r.id, eventId: r.event_id, bib: Number(r.bib), name: r.name || '', gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.created_at } : null; }
+function mapTimingScan(r) { return r ? { id: r.id, eventId: r.event_id, runnerId: r.runner_id != null ? Number(r.runner_id) : null, bib: Number(r.bib), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null, scannedAt: r.scanned_at || null, scannedBy: r.scanned_by != null ? Number(r.scanned_by) : null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
@@ -2021,6 +2086,87 @@ const supabaseStore = {
   async getOrganizerPayout(id) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapOrganizerPayout(data); } catch (_) { return null; } },
   async listOrganizerPayouts() { try { const { data, error } = await supabase().from('organizer_payouts').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
   async listOrganizerPayoutsByOrganizer(organizerId) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('organizer_id', Number(organizerId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
+  // ---- Cronometraje QR privado (2026-12-10) ----
+  // Mismo contrato que el adaptador local. Los inserts de lote van en
+  // bloques de 100 para no mandar 450 filas en una sola llamada.
+  async createTimingEvent(e) {
+    const row = { owner_id: Number(e.ownerId), name: String(e.name || ''), event_date: e.eventDate || null, start_at: e.startAt || null, location: String(e.location || ''), distance: String(e.distance || ''), organizer: String(e.organizer || ''), categories: Array.isArray(e.categories) ? e.categories.map(c => String(c)) : [], finished_at: e.finishedAt || null };
+    const { data, error } = await supabase().from('timing_events').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapTimingEvent(data);
+  },
+  async getTimingEvent(id) { try { const { data, error } = await supabase().from('timing_events').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapTimingEvent(data); } catch (_) { return null; } },
+  async listTimingEvents() { try { const { data, error } = await supabase().from('timing_events').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapTimingEvent); } catch (_) { return []; } },
+  async listTimingEventsByOwner(ownerId) { try { const { data, error } = await supabase().from('timing_events').select().eq('owner_id', Number(ownerId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapTimingEvent); } catch (_) { return []; } },
+  async updateTimingEvent(id, patch) {
+    const p = {};
+    if (patch.name !== undefined) p.name = patch.name;
+    if (patch.eventDate !== undefined) p.event_date = patch.eventDate || null;
+    if (patch.startAt !== undefined) p.start_at = patch.startAt || null;
+    if (patch.location !== undefined) p.location = patch.location;
+    if (patch.distance !== undefined) p.distance = patch.distance;
+    if (patch.organizer !== undefined) p.organizer = patch.organizer;
+    if (patch.categories !== undefined) p.categories = Array.isArray(patch.categories) ? patch.categories.map(c => String(c)) : [];
+    if (patch.finishedAt !== undefined) p.finished_at = patch.finishedAt || null;
+    const { data, error } = await supabase().from('timing_events').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapTimingEvent(data);
+  },
+  async deleteTimingEvent(id) {
+    const ev = await this.getTimingEvent(id);
+    if (!ev) return null;
+    const runners = await this.listTimingRunnersByEvent(id);
+    const scans = await this.listTimingScansByEvent(id);
+    const { error: sErr } = await supabase().from('timing_scans').delete().eq('event_id', Number(id));
+    if (sErr) return null;
+    const { error: rErr } = await supabase().from('timing_runners').delete().eq('event_id', Number(id));
+    if (rErr) return null;
+    const { error } = await supabase().from('timing_events').delete().eq('id', Number(id));
+    if (error) return null;
+    return { runners: runners.length, scans: scans.length };
+  },
+  async createTimingRunner(r) {
+    const row = { event_id: Number(r.eventId), bib: Number(r.bib), name: String(r.name || ''), gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: String(r.category || ''), phone: String(r.phone || '') };
+    const { data, error } = await supabase().from('timing_runners').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapTimingRunner(data);
+  },
+  async createTimingRunners(rows) {
+    const out = [];
+    for (let i = 0; i < (rows || []).length; i += 100) {
+      const chunk = rows.slice(i, i + 100).map(r => ({ event_id: Number(r.eventId), bib: Number(r.bib), name: String(r.name || ''), gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: String(r.category || ''), phone: String(r.phone || '') }));
+      const { data, error } = await supabase().from('timing_runners').insert(chunk).select();
+      if (error) throw new Error(error.message);
+      out.push(...(data || []).map(mapTimingRunner));
+    }
+    return out;
+  },
+  async getTimingRunner(id) { try { const { data, error } = await supabase().from('timing_runners').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapTimingRunner(data); } catch (_) { return null; } },
+  async getTimingRunnerByBib(eventId, bib) { try { const { data, error } = await supabase().from('timing_runners').select().eq('event_id', Number(eventId)).eq('bib', Number(bib)).maybeSingle(); if (error) return null; return mapTimingRunner(data); } catch (_) { return null; } },
+  async listTimingRunnersByEvent(eventId) { try { const { data, error } = await supabase().from('timing_runners').select().eq('event_id', Number(eventId)).order('bib'); if (error) return []; return (data || []).map(mapTimingRunner); } catch (_) { return []; } },
+  async updateTimingRunner(id, patch) {
+    const p = {};
+    if (patch.name !== undefined) p.name = String(patch.name || '');
+    if (patch.bib !== undefined) p.bib = Number(patch.bib);
+    if (patch.gender !== undefined) p.gender = String(patch.gender || '').toUpperCase();
+    if (patch.age !== undefined) p.age = patch.age != null ? Number(patch.age) : null;
+    if (patch.category !== undefined) p.category = String(patch.category || '');
+    if (patch.phone !== undefined) p.phone = String(patch.phone || '');
+    const { data, error } = await supabase().from('timing_runners').update(p).eq('id', Number(id)).select().single();
+    if (error) throw new Error(error.message);
+    return mapTimingRunner(data);
+  },
+  async deleteTimingRunner(id) { const { data, error } = await supabase().from('timing_runners').delete().eq('id', Number(id)).select().single(); if (error) return null; return mapTimingRunner(data); },
+  async createTimingScan(s) {
+    const row = { event_id: Number(s.eventId), runner_id: s.runnerId != null ? Number(s.runnerId) : null, bib: Number(s.bib), finish_time_ms: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, scanned_at: s.scannedAt || new Date().toISOString(), scanned_by: s.scannedBy != null ? Number(s.scannedBy) : null };
+    const { data, error } = await supabase().from('timing_scans').insert(row).select().single();
+    if (error) throw new Error(error.message);
+    return mapTimingScan(data);
+  },
+  async getTimingScan(id) { try { const { data, error } = await supabase().from('timing_scans').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapTimingScan(data); } catch (_) { return null; } },
+  async getTimingScanByBib(eventId, bib) { try { const { data, error } = await supabase().from('timing_scans').select().eq('event_id', Number(eventId)).eq('bib', Number(bib)).maybeSingle(); if (error) return null; return mapTimingScan(data); } catch (_) { return null; } },
+  async listTimingScansByEvent(eventId) { try { const { data, error } = await supabase().from('timing_scans').select().eq('event_id', Number(eventId)).order('id'); if (error) return []; return (data || []).map(mapTimingScan); } catch (_) { return []; } },
+  async deleteTimingScan(id) { const { data, error } = await supabase().from('timing_scans').delete().eq('id', Number(id)).select().single(); if (error) return null; return mapTimingScan(data); },
   async updateOrganizerPayout(id, patch) {
     const p = {};
     if (patch.status !== undefined) p.status = patch.status;
