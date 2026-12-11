@@ -633,6 +633,22 @@
       <div id="rewardsBox"></div>
     </div>
   </section>
+
+  <!-- Consulta pública de tiempos (2026-12-11): el corredor entra
+       sin cuenta desde el QR de la meta (?tiempos=1), elige la
+       carrera y mete su dorsal para ver su tiempo. -->
+  <section id="view-tiempos" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:4px">🏁 Consulta tu tiempo</h2>
+      <p class="muted">Elige tu carrera, escribe tu número de dorsal y pica «Ver mi tiempo». No necesitas cuenta.</p>
+      <label for="ptEvent">Carrera</label>
+      <select id="ptEvent" style="width:100%;padding:14px;font-size:17px;margin:6px 0 14px"></select>
+      <label for="ptBib">Tu número de dorsal</label>
+      <input id="ptBib" type="number" inputmode="numeric" min="1" placeholder="Ej. 123" onkeydown="if(event.key==='Enter')searchPublicTiming()" style="width:100%;padding:14px;font-size:22px;text-align:center;margin:6px 0 14px;box-sizing:border-box">
+      <button type="button" class="primary sec-btn-gold" onclick="searchPublicTiming()">Ver mi tiempo</button>
+      <div id="ptResult" style="margin-top:16px"></div>
+    </div>
+  </section>
 </main>
 
 <nav id="bottomNav">
@@ -720,6 +736,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261210i"></script>
+<script src="/app.js?v=20261210j"></script>
 </body>
 </html>
