@@ -14,11 +14,14 @@
 //  3. Editar evento: fecha/hora/distancia/organizador/categorías
 //     editables (Orlan confirma las categorías cuando las sepa).
 //  4. Generar dorsales 1..450 de un clic; repetir no duplica.
-//  5. Agregar un corredor: dorsal duplicado → 400; sexo distinto de
+//  5. Agregar un corredor es upsert: dorsal nuevo crea; dorsal ya
+//     existente (generado) actualiza sus datos sin duplicar; un
+//     campo en blanco no pisa el dato guardado. Sexo distinto de
 //     F/V → 400; edad fuera de 1..120 → 400.
 //  6. Carga masiva en el orden del formato (dorsal, nombre, sexo,
-//     edad, categoría, teléfono): las líneas malas se reportan en
-//     errors y no rompen las demás.
+//     edad, categoría, teléfono): las líneas con dorsal existente
+//     actualizan; las líneas malas se reportan en errors y no
+//     rompen las demás. Reporta creados y actualizados.
 //  7. Escaneo: solo con la carrera iniciada (antes de iniciar → 400
 //     avisando que primero hay que iniciar); QR inválido → 400;
 //     dorsal sin corredor → 404; duplicado → 400 con mensaje claro;
@@ -42,6 +45,11 @@
 //     Tijuana con timingStartTimeLocal (nunca el slice UTC, que
 //     mostraba 16:30); el formulario de edición prellena la hora de
 //     Tijuana, para no corromper el inicio al guardar.
+// 13. Sin edición fantasma: refreshTimingEvent/renderTimingDetail
+//     resetean timingEditId; el formulario re-renderizado nace en
+//     modo agregar (el bug: "Agregar corredor" llamaba update con
+//     un runnerId viejo y el servidor respondía 404 "Ese corredor
+//     no es de este evento.").
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -207,9 +215,9 @@ async function callErr(route, body, userId, query) {
   // ---- 6) Agregar / editar / borrar corredor ----
   section = 'corredores uno por uno';
   const add = await callErr('timing-runner-add', { eventId: evId, bib: 451, name: 'Ana López', gender: 'F', age: 17, category: '15-19', phone: '6461234567' }, 1);
-  check('agrega corredor con todos los campos del formato', add.ok && add.result.data.runner.bib === 451 && add.result.data.runner.name === 'Ana López' && add.result.data.runner.gender === 'F' && add.result.data.runner.age === 17 && add.result.data.runner.category === '15-19' && add.result.data.runner.phone === '6461234567', add.ok && add.result.data.runner);
+  check('agrega corredor con todos los campos del formato (created)', add.ok && add.result.status === 201 && add.result.data.created === true && add.result.data.updated === false && add.result.data.runner.bib === 451 && add.result.data.runner.name === 'Ana López' && add.result.data.runner.gender === 'F' && add.result.data.runner.age === 17 && add.result.data.runner.category === '15-19' && add.result.data.runner.phone === '6461234567', add.ok && add.result.data.runner);
   const dup = await callErr('timing-runner-add', { eventId: evId, bib: 451, name: 'Otro' }, 1);
-  check('dorsal duplicado → 400', !dup.ok && dup.status === 400, dup);
+  check('dorsal ya existente: actualiza el nombre y conserva el resto (upsert, sin 400)', dup.ok && dup.result.status === 200 && dup.result.data.updated === true && dup.result.data.created === false && dup.result.data.runner.name === 'Otro' && dup.result.data.runner.gender === 'F' && dup.result.data.runner.age === 17 && dup.result.data.runner.category === '15-19' && dup.result.data.runner.phone === '6461234567', dup.ok && dup.result.data.runner);
   const badGender = await callErr('timing-runner-add', { eventId: evId, bib: 452, name: 'X', gender: 'M' }, 1);
   check('sexo distinto de F/V → 400', !badGender.ok && badGender.status === 400, badGender);
   const badAge = await callErr('timing-runner-add', { eventId: evId, bib: 452, name: 'X', age: 200 }, 1);
@@ -223,8 +231,8 @@ async function callErr(route, body, userId, query) {
   // ---- 7) Carga masiva (orden del formato) ----
   section = 'carga masiva';
   const bulk = await callErr('timing-runners-bulk', { eventId: evId, lines: '451, Ana López, F, 17, 15-19, 6461234567\n452, Juan Pérez, V, 34, 30-39,\n453, Sin Sexo, X, 25, 20-29,\n1, Duplicado, F, 20, 20-29,\n454, Viejo, V, 200, 40-49,\n455, Sin Edad, V, , 40-49, 6460000000' }, 1);
-  check('carga 3 válidos de 6 líneas', bulk.ok && bulk.result.data.created === 3 && bulk.result.data.total === 6, bulk.ok && bulk.result.data);
-  check('reporta 3 errores (sexo, duplicado, edad)', bulk.ok && bulk.result.data.errors.length === 3, bulk.ok && bulk.result.data.errors);
+  check('carga 3 nuevos y actualiza 1 existente de 6 líneas', bulk.ok && bulk.result.data.created === 3 && bulk.result.data.updated === 1 && bulk.result.data.total === 6, bulk.ok && bulk.result.data);
+  check('reporta 2 errores (sexo y edad); el dorsal existente ya no es error', bulk.ok && bulk.result.data.errors.length === 2, bulk.ok && bulk.result.data.errors);
   check('el error de sexo dice F o V', bulk.ok && bulk.result.data.errors.some(e => /F o V/.test(e.reason)), bulk.ok && bulk.result.data.errors);
   const getAfterBulk = await callErr('timing-event-get', {}, 1, { id: evId });
   const r455 = getAfterBulk.ok && getAfterBulk.result.data.runners.find(r => r.bib === 455);
@@ -363,7 +371,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210c'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210d'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -426,6 +434,41 @@ async function callErr(route, body, userId, query) {
   check('en curso se muestra la hora real de inicio en hora de Tijuana', appJs.includes('Carrera en curso') && appJs.includes('inició ') && appJs.includes('timingStartTimeLocal(ev.startedAt)'));
   check('el escáner avisa que primero hay que iniciar', appJs.includes('Primero inicia la carrera') && appJs.includes('todavía no inicia'));
   check('el estado Programada / En curso / Terminada está en el detalle', appJs.includes("timingState(ev)") && appJs.includes('Carrera programada') && appJs.includes('Carrera en curso') && appJs.includes('Carrera terminada'));
+
+  // ---- 14) Agregar es upsert: generar dorsales y llenar después ----
+  section = 'agregar es upsert';
+  // El flujo de Orlan: genera los 450 dorsales y luego va llenando
+  // los nombres conforme se inscriben. Agregar un dorsal ya
+  // generado actualiza sus datos; no duplica ni da error.
+  const evUp = await callErr('timing-event-create', { name: 'Prueba upsert', eventDate: '2026-12-20' }, 1);
+  const evUpId = evUp.ok ? evUp.result.data.event.id : 0;
+  await callErr('timing-runners-generate', { eventId: evUpId, count: 450 }, 1);
+  const addNew = await callErr('timing-runner-add', { eventId: evUpId, bib: 501, name: 'Nuevo', gender: 'V', age: 40, category: '40-49', phone: '6461111111' }, 1);
+  check('agregar dorsal nuevo crea (201, created)', addNew.ok && addNew.result.status === 201 && addNew.result.data.created === true && addNew.result.data.updated === false, addNew.ok && addNew.result.data);
+  const addGen = await callErr('timing-runner-add', { eventId: evUpId, bib: 1, name: 'Pedro Juárez', gender: 'V', age: 38, category: '30-39' }, 1);
+  check('agregar dorsal ya generado actualiza (200, updated, sin 400)', addGen.ok && addGen.result.status === 200 && addGen.result.data.updated === true && addGen.result.data.created === false && addGen.result.data.runner.name === 'Pedro Juárez' && addGen.result.data.runner.age === 38 && addGen.result.data.runner.category === '30-39', addGen.ok && addGen.result.data);
+  const getUp = await callErr('timing-event-get', {}, 1, { id: evUpId });
+  check('no se duplicó el dorsal 1 (451 corredores: 450 generados + 1 nuevo)', getUp.ok && getUp.result.data.runners.length === 451 && getUp.result.data.runners.filter(r => r.bib === 1).length === 1, getUp.ok && getUp.result.data.runners.length);
+  const addBlank = await callErr('timing-runner-add', { eventId: evUpId, bib: 1, name: '', gender: '', age: '', category: '', phone: '6462222222' }, 1);
+  check('campo vacío no pisa el dato guardado (solo entra el teléfono nuevo)', addBlank.ok && addBlank.result.data.updated === true && addBlank.result.data.runner.name === 'Pedro Juárez' && addBlank.result.data.runner.gender === 'V' && addBlank.result.data.runner.age === 38 && addBlank.result.data.runner.category === '30-39' && addBlank.result.data.runner.phone === '6462222222', addBlank.ok && addBlank.result.data.runner);
+  // Carga masiva con dorsales ya generados: actualiza y reporta
+  // creados y actualizados por separado. La última línea repite el
+  // dorsal 2 con el teléfono en blanco: no pisa el ya guardado.
+  const bulkUp = await callErr('timing-runners-bulk', { eventId: evUpId, lines: '2, Ana López, F, 17, 15-19, 6463333333\n3, Juan Pérez, V, 34, 30-39,\n601, Nuevo Seis, V, 50, 50-59,\n1, , , , , 6464444444\n2, Ana López, F, 17, 15-19,' }, 1);
+  check('carga masiva: 1 creado y 4 actualizados de 5 líneas, sin errores', bulkUp.ok && bulkUp.result.data.created === 1 && bulkUp.result.data.updated === 4 && bulkUp.result.data.errors.length === 0 && bulkUp.result.data.total === 5, bulkUp.ok && bulkUp.result.data);
+  const getUp2 = await callErr('timing-event-get', {}, 1, { id: evUpId });
+  const upByBib = new Map(getUp2.ok ? getUp2.result.data.runners.map(r => [r.bib, r]) : []);
+  check('la carga masiva llenó el dorsal 2 y conservó su teléfono al repetirlo en blanco', upByBib.get(2) && upByBib.get(2).name === 'Ana López' && upByBib.get(2).phone === '6463333333', upByBib.get(2));
+  check('la carga masiva no pisó el nombre del 1 y sí guardó su teléfono nuevo', upByBib.get(1) && upByBib.get(1).name === 'Pedro Juárez' && upByBib.get(1).phone === '6464444444', upByBib.get(1));
+  check('la carga masiva creó el 601', upByBib.get(601) && upByBib.get(601).name === 'Nuevo Seis', upByBib.get(601));
+  check('total tras la carga: 452 corredores, sin duplicados', getUp2.ok && getUp2.result.data.runners.length === 452, getUp2.ok && getUp2.result.data.runners.length);
+  // Frontend: sin modo edición fantasma tras un re-render.
+  const refreshSrc = appJs.slice(appJs.indexOf('async function refreshTimingEvent'), appJs.indexOf('function timingShowTab'));
+  check('refreshTimingEvent resetea timingEditId (sin edición fantasma)', refreshSrc.includes('timingEditId = null'));
+  const renderSrc = appJs.slice(appJs.indexOf('function renderTimingDetail'), appJs.indexOf('function timingRunnersHtml'));
+  check('renderTimingDetail resetea timingEditId (el formulario nace en modo agregar)', renderSrc.includes('timingEditId = null'));
+  check('agregar distingue creado de actualizado en el mensaje', appJs.includes('Datos guardados: ') && appJs.includes('r.updated'));
+  check('la carga masiva reporta nuevos y actualizados', appJs.includes('nuevos y ') && appJs.includes('actualizados de '));
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
