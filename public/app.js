@@ -34,7 +34,13 @@ function imgToken() { return token ? '&token=' + encodeURIComponent(token) : '';
 // para que los teléfonos que guardaron la miniatura LIMPIA de antes del
 // deploy la vuelvan a bajar, esta vez marcada (la marcada es no-store).
 function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1&wm=1' + (needsToken === false ? '' : imgToken()); }
-function coverImgUrl(eventId, needsToken) { return '/api/cover?eventId=' + eventId + (needsToken === false ? '' : imgToken()); }
+function coverImgUrl(eventId, needsToken, coverPath) {
+  // &v= con la versión de la portada (el coverPath cambia en cada subida):
+  // sin esto, la URL es siempre la misma y el teléfono/edge sirven la
+  // portada anterior guardada en caché hasta por un día.
+  const v = coverPath ? '&v=' + encodeURIComponent(String(coverPath).split('/').pop()) : '';
+  return '/api/cover?eventId=' + eventId + v + (needsToken === false ? '' : imgToken());
+}
 function raceCoverUrl(raceId) { return '/api/race-cover?raceId=' + raceId; }
 // URL del comprobante de un pago a organizador (privada: el token va en
 // la URL porque un <img> no manda el header Bearer).
@@ -4214,7 +4220,7 @@ function eventCard(e) {
   // galería (bindEventCards), ni al dueño.
   if (e.isUpcoming) {
     return `<div class="event-card" data-ev="${e.id}" data-upcoming="1" role="button" tabindex="0">
-    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
+    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
     <div class="event-body">
       <strong>${esc(e.name)}</strong> <span class="badge official">Próximo evento</span> ${e.isHidden ? '<span class="badge">Oculto</span>' : ''}
       ${e.photographerName ? `<span class="muted">Fotos de ${esc(e.photographerName)}</span>` : ''}
@@ -4225,7 +4231,7 @@ function eventCard(e) {
   }
   const priceTxt = e.freeMode ? 'Descarga gratis' : 'Desde $' + price + ' MXN/foto';
   return `<div class="event-card" data-ev="${e.id}" role="button" tabindex="0">
-    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
+    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
     <div class="event-body">
       <strong>${esc(e.name)}</strong> ${e.isExclusive ? '<span class="badge official">Exclusivo OnlyClick</span>' : (e.isOfficial ? '<span class="badge official">✓ Álbum oficial Only Click</span>' : '')} ${e.isHidden ? '<span class="badge">Oculto</span>' : ''}
       ${e.photographerName ? `<span class="muted">Fotos de ${esc(e.photographerName)}</span>` : ''}
@@ -4516,7 +4522,7 @@ async function loadEventDetail(eventId, push) {
     ${me && me.role === 'photographer' && me.approved !== false && r.event.photographerId !== me.id && !r.event.isExclusive ? (r.isParticipant
       ? `<p class="ok">Ya participas en este evento · Tu precio: $${r.myPrice || r.event.priceMxn} MXN por foto</p>`
       : `<div class="card"><p><strong>¿Vas a cubrir este evento?</strong> Únete y sube tus fotos aquí: cada quien vende las suyas a su precio.</p><div class="row"><input id="joinPrice" type="number" min="${me && me.isOwner ? 1 : 50}" max="5000" value="${me && me.isOwner ? 20 : 50}" style="max-width:130px"><button id="joinBtn" class="primary">Unirme a este evento</button></div>${me && !me.isOwner ? '<p class="muted">Mínimo $50 por foto</p>' : ''}<p id="joinStatus" class="muted"></p></div>`) : ''}
-    ${r.event.coverPath ? `<img src="${coverImgUrl(eventId, !!r.event.isHidden)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
+    ${r.event.coverPath ? `<img src="${coverImgUrl(eventId, !!r.event.isHidden, r.event.coverPath)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <p class="muted">${esc(r.event.sport)} · ${esc(r.event.eventDate)} · ${esc(r.event.location)} · ${r.event.freeMode ? 'Descarga gratis' : 'De pago · $' + (r.event.priceMxn || 20) + ' MXN por foto'}</p>
     <div class="row"><button class="primary search-all-btn" style="width:100%">Buscar por selfie o dorsal</button></div>
     <p id="evFaceStatus" class="muted"></p>
@@ -5458,7 +5464,7 @@ async function loadPhotographer() {
     const msg = `Hola ${a.name}, tu solicitud para ser fotógrafo de OnlyClick fue aprobada. Crea tu cuenta con este link: ${url}`;
     window.open('https://wa.me/' + waPhone + '?text=' + encodeURIComponent(msg), '_blank');
   });
-  function renderCovPreview() { const ev = events.find(e => e.id === Number($('#covEvent').value)); $('#covPreview').innerHTML = ev && ev.coverPath ? `<img src="${coverImgUrl(ev.id)}&t=${Date.now()}" alt="" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px">` : '<p class="muted">Este evento aún no tiene portada.</p>'; }
+  function renderCovPreview() { const ev = events.find(e => e.id === Number($('#covEvent').value)); $('#covPreview').innerHTML = ev && ev.coverPath ? `<img src="${coverImgUrl(ev.id, undefined, ev.coverPath)}&t=${Date.now()}" alt="" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px">` : '<p class="muted">Este evento aún no tiene portada.</p>'; }
   $('#covEvent').onchange = renderCovPreview;
   renderCovPreview();
   $('#covBtn').onclick = async () => {
