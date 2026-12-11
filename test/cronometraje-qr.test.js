@@ -73,6 +73,12 @@
 //     al inicio se rechaza, y un escaneo encolado de antes de
 //     finalizar se acepta al subir. Finalizar/compartir con cola
 //     pendiente avisa cuántos faltan.
+// 17. DNF (2026-12-11): solo al terminar, el corredor con nombre
+//     nunca escaneado va después de los que cruzaron, agrupado por
+//     categoría, sin tiempo ni lugares; el dorsal vacío no sale.
+//     En curso y al reabrir no hay DNF. WhatsApp terminado lleva
+//     el conteo y el CSV las filas DNF al final, sin mover lugares,
+//     podios, camisetas ni el conteo de los que cruzaron.
 //
 // Patrón de test/planes.test.js: clip.js y mailer.js mockeados con
 // require.cache, fileStore real, dispatch, contadores manuales.
@@ -394,7 +400,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210g'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261210h'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -862,6 +868,123 @@ async function callErr(route, body, userId, query) {
   delete global.timingScanQueueOnlineHook; delete global.timingScanQueueNotice;
   for (const fnName of Object.keys(feQueueFns)) delete global[fnName];
 
+
+  // ---- 18) DNF al terminar: registrados que no cruzaron ----
+  section = 'DNF al terminar';
+  const dnfEvent = { categories: ['15-19', '20-29', '30-39', 'CICE'], startedAt: '2026-12-20T16:30:00.000Z', finishedAt: '2026-12-20T17:30:00.000Z' };
+  const dnfRunners = [
+    { id: 1, bib: 1, name: 'Ana', gender: 'F', age: 17, category: '15-19', phone: '6460000001' },
+    { id: 2, bib: 2, name: 'Beto', gender: 'V', age: 18, category: '15-19', phone: '6460000002' },
+    { id: 3, bib: 3, name: 'Carmen', gender: 'F', age: 25, category: '20-29', phone: '6460000003' },
+    { id: 4, bib: 4, name: 'David', gender: 'V', age: 19, category: '15-19', phone: '6460000004' },
+    { id: 5, bib: 5, name: 'Elena', gender: 'F', age: 16, category: '15-19', phone: '6460000005' },
+    { id: 6, bib: 6, name: '', gender: 'V', age: 18, category: '15-19', phone: '' },
+    { id: 7, bib: 7, name: '   ', gender: 'F', age: 24, category: '20-29', phone: '' },
+    { id: 8, bib: 8, name: 'Fabio', gender: 'V', age: 34, category: '30-39', phone: '' },
+    { id: 9, bib: 9, name: 'Gabriela', gender: 'F', age: 41, category: 'CICE', phone: '' },
+    { id: 10, bib: 10, name: 'Hugo', gender: 'V', age: 12, category: '', phone: '' },
+    { id: 11, bib: 11, name: 'Irene', gender: 'F', age: 22, category: '20-29', phone: '' },
+  ];
+  const dnfScans = [
+    { id: 1, bib: 1, finishTimeMs: 120000, scannedAt: '2026-12-20T16:32:00.000Z' },
+    { id: 2, bib: 2, finishTimeMs: 60000, scannedAt: '2026-12-20T16:31:00.000Z' },
+  ];
+  const dnfRows = H.computeTimingResults(dnfEvent, dnfRunners, dnfScans);
+  check('terminada: primero los que cruzaron y luego DNF agrupados por categoría/rama/nombre', dnfRows.map(r => r.bib).join(',') === '2,1,5,4,3,11,8,9,10', dnfRows.map(r => [r.bib, r.category, r.gender, r.dnf]));
+  check('dorsales vacíos o con solo espacios no salen como DNF', !dnfRows.some(r => r.bib === 6 || r.bib === 7), dnfRows.map(r => r.bib));
+  const dnfOnly = dnfRows.filter(r => r.dnf);
+  check('DNF sin tiempo, hora ni lugares y marcados DNF', dnfOnly.length === 7 && dnfOnly.every(r => r.finishTime === 'DNF' && r.finishTimeMs === null && r.scannedAt === null && r.position === null && r.categoryPosition === null && r.categoryGenderPosition === null && r.shirt === false && r.scanId === null), dnfOnly);
+  check('DNF no mueve lugares de los que cruzaron', dnfRows[0].position === 1 && dnfRows[0].categoryPosition === 1 && dnfRows[1].position === 2 && dnfRows[1].categoryPosition === 2 && dnfRows[1].categoryGenderPosition === 1, dnfRows.slice(0, 2));
+  const liveRows = H.computeTimingResults({ ...dnfEvent, finishedAt: null }, dnfRunners, dnfScans);
+  check('en curso no salen DNF (todavía pueden llegar)', liveRows.map(r => r.bib).join(',') === '2,1' && !liveRows.some(r => r.dnf), liveRows);
+  const manyFinishers = Array.from({ length: 102 }, (_, i) => ({ id: i + 1, bib: i + 1, name: 'Corredor ' + (i + 1), gender: i % 2 ? 'F' : 'V', age: 30, category: '30-39', phone: '' }));
+  const manyScans = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, bib: i + 1, finishTimeMs: (i + 1) * 1000, scannedAt: new Date(Date.parse('2026-12-20T16:30:00.000Z') + (i + 1) * 1000).toISOString() }));
+  const shirtRows = H.computeTimingResults(dnfEvent, manyFinishers, manyScans);
+  check('camisetas intactas con DNF: 100 sí, 101 no, DNF no', shirtRows[99].bib === 100 && shirtRows[99].shirt === true && shirtRows[100].bib === 101 && shirtRows[100].shirt === false && shirtRows[101].bib === 102 && shirtRows[101].dnf === true && shirtRows[101].shirt === false && shirtRows[101].position === null, shirtRows.slice(99));
+  const shareWithDnf = H.buildTimingWhatsAppText(shareEv, shareRows.concat([
+    { bib: 99, name: 'No Llegó Uno', category: '15-19', finishTimeMs: null, finishTime: 'DNF', dnf: true },
+    { bib: 100, name: 'No Llegó Dos', category: '20-29', finishTimeMs: null, finishTime: 'DNF', dnf: true },
+  ]), 450);
+  check('WhatsApp terminado lleva conteo DNF sin listar nombres y conserva Cruzaron', shareWithDnf.includes('Cruzaron la meta: 5 de 450 corredores.') && shareWithDnf.includes('No cruzaron (DNF): 2.') && !shareWithDnf.includes('No Llegó Uno') && !shareWithDnf.includes('No Llegó Dos'), shareWithDnf);
+  const shareLiveWithDnfRows = H.buildTimingWhatsAppText({ ...shareEv, finishedAt: null }, shareRows.concat([{ bib: 99, name: 'No Llegó Uno', category: '15-19', finishTimeMs: null, finishTime: 'DNF', dnf: true }]), 450);
+  check('WhatsApp de avance no lleva conteo DNF', shareLiveWithDnfRows.includes('Carrera en curso (avance)') && !shareLiveWithDnfRows.includes('No cruzaron (DNF)'), shareLiveWithDnfRows);
+
+  // Flujo completo: avance sin DNF → terminar con DNF → reabrir
+  // sin DNF → escanear a una DNF → terminar otra vez.
+  const dnfStartAt = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const evDnf = await callErr('timing-event-create', { name: 'Prueba DNF', eventDate: '2026-12-20', startAt: dnfStartAt }, 1);
+  const evDnfId = evDnf.ok ? evDnf.result.data.event.id : 0;
+  await callErr('timing-runners-generate', { eventId: evDnfId, count: 6 }, 1);
+  await callErr('timing-runner-add', { eventId: evDnfId, bib: 1, name: 'Ana', gender: 'F', age: 17, category: '15-19' }, 1);
+  await callErr('timing-runner-add', { eventId: evDnfId, bib: 2, name: 'Beto', gender: 'V', age: 18, category: '15-19' }, 1);
+  await callErr('timing-runner-add', { eventId: evDnfId, bib: 3, name: 'Carmen', gender: 'F', age: 25, category: '20-29' }, 1);
+  await callErr('timing-runner-add', { eventId: evDnfId, bib: 4, name: 'David', gender: 'V', age: 19, category: '15-19' }, 1);
+  await callErr('timing-runner-add', { eventId: evDnfId, bib: 6, name: 'Elena', gender: 'F', age: 16, category: '15-19' }, 1);
+  await callErr('timing-event-start', { eventId: evDnfId, useProgrammed: true }, 1);
+  await callErr('timing-scan', { eventId: evDnfId, code: 'OC-T-2' }, 1);
+  await callErr('timing-scan', { eventId: evDnfId, code: 'OC-T-1' }, 1);
+  const dnfLiveResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
+  check('flujo en curso: resultados solo con los que cruzaron, sin DNF', dnfLiveResults.ok && dnfLiveResults.result.data.results.map(r => r.bib).join(',') === '2,1' && dnfLiveResults.result.data.dnf === 0, dnfLiveResults.ok && dnfLiveResults.result.data.results);
+  const dnfLiveShare = await callErr('timing-share', {}, 1, { eventId: evDnfId });
+  check('flujo avance WhatsApp: 2 de 6 y sin conteo DNF', dnfLiveShare.ok && dnfLiveShare.result.data.text.includes('Cruzaron la meta: 2 de 6 corredores.') && !dnfLiveShare.result.data.text.includes('No cruzaron (DNF)'), dnfLiveShare.ok && dnfLiveShare.result.data.text);
+  await callErr('timing-event-finish', { eventId: evDnfId, finished: true }, 1);
+  const dnfFinishedResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
+  check('flujo terminada: DNF al final por categoría y dorsal vacío 5 fuera', dnfFinishedResults.ok && dnfFinishedResults.result.data.results.map(r => r.bib).join(',') === '2,1,6,4,3' && dnfFinishedResults.result.data.dnf === 3 && dnfFinishedResults.result.data.scanned === 2, dnfFinishedResults.ok && dnfFinishedResults.result.data.results);
+  const dnfFinishedShare = await callErr('timing-share', {}, 1, { eventId: evDnfId });
+  check('flujo terminada WhatsApp: Cruzaron 2 de 6, DNF 3 y sin nombres DNF', dnfFinishedShare.ok && dnfFinishedShare.result.data.text.includes('Cruzaron la meta: 2 de 6 corredores.') && dnfFinishedShare.result.data.text.includes('No cruzaron (DNF): 3.') && !dnfFinishedShare.result.data.text.includes('Carmen') && !dnfFinishedShare.result.data.text.includes('David') && !dnfFinishedShare.result.data.text.includes('Elena'), dnfFinishedShare.ok && dnfFinishedShare.result.data.text);
+  await callErr('timing-event-finish', { eventId: evDnfId, finished: false }, 1);
+  const dnfReopenedResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
+  check('al reabrir desaparecen los DNF', dnfReopenedResults.ok && dnfReopenedResults.result.data.results.map(r => r.bib).join(',') === '2,1' && dnfReopenedResults.result.data.dnf === 0, dnfReopenedResults.ok && dnfReopenedResults.result.data.results);
+  const scanFormerDnf = await callErr('timing-scan', { eventId: evDnfId, code: 'OC-T-3' }, 1);
+  check('una ex DNF escaneada tras reabrir entra normal con lugar', scanFormerDnf.ok && scanFormerDnf.result.data.bib === 3 && scanFormerDnf.result.data.position === 3 && scanFormerDnf.result.data.categoryPosition === 1, scanFormerDnf.ok && scanFormerDnf.result.data);
+  await callErr('timing-event-finish', { eventId: evDnfId, finished: true }, 1);
+  const dnfFinalResults = await callErr('timing-results', {}, 1, { eventId: evDnfId });
+  check('al terminar otra vez quedan solo los DNF restantes', dnfFinalResults.ok && dnfFinalResults.result.data.results.map(r => r.bib).join(',') === '2,1,3,6,4' && dnfFinalResults.result.data.dnf === 2 && dnfFinalResults.result.data.results[2].dnf === false, dnfFinalResults.ok && dnfFinalResults.result.data.results);
+
+  // Frontend: tabla agrupada, últimas llegadas sin DNF y CSV real.
+  const feResultsHtml = extractFn(appJs, 'timingResultsHtml');
+  const feRecentHtml = extractFn(appJs, 'timingRecentHtml');
+  const feDownloadCsv = extractFnAsync(appJs, 'downloadTimingCsv');
+  check('las funciones de resultados/CSV existen en app.js', typeof feResultsHtml === 'function' && typeof feRecentHtml === 'function' && typeof feDownloadCsv === 'function');
+  global.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const feRows = [
+    { scanId: 1, bib: 2, name: 'Beto', gender: 'V', category: '15-19', finishTime: '00:24:00', scannedAt: '2026-12-20T16:54:00.000Z', position: 1, categoryPosition: 1, categoryGenderPosition: 1, shirt: true, dnf: false },
+    { scanId: null, bib: 6, name: 'Elena', gender: 'F', category: '15-19', finishTime: 'DNF', scannedAt: null, position: null, categoryPosition: null, categoryGenderPosition: null, shirt: false, dnf: true },
+    { scanId: null, bib: 3, name: 'Carmen', gender: 'F', category: '20-29', finishTime: 'DNF', scannedAt: null, position: null, categoryPosition: null, categoryGenderPosition: null, shirt: false, dnf: true },
+  ];
+  const feHtml = feResultsHtml({ finishedAt: '2026-12-20T17:30:00.000Z' }, feRows);
+  check('frontend: DNF agrupados por categoría después de los que cruzaron', feHtml.indexOf('Beto') < feHtml.indexOf('No cruzaron la meta (DNF) · 15-19') && feHtml.indexOf('No cruzaron la meta (DNF) · 15-19') < feHtml.indexOf('Elena') && feHtml.indexOf('Elena') < feHtml.indexOf('No cruzaron la meta (DNF) · 20-29') && feHtml.indexOf('No cruzaron la meta (DNF) · 20-29') < feHtml.indexOf('Carmen'), feHtml);
+  check('frontend: fila DNF marcada, sin hora y sin botón Borrar', feHtml.includes('<strong>DNF</strong>') && (feHtml.match(/>Borrar<\/button>/g) || []).length === 1 && !feHtml.includes('timingDeleteScan(null)'), feHtml);
+  global.timingCurrent = { results: feRows, runners: [
+    { bib: 2, name: 'Beto', age: 18, phone: '6460000002' },
+    { bib: 6, name: 'Elena', age: 16, phone: '6460000006' },
+    { bib: 3, name: 'Carmen', age: 25, phone: '6460000003' },
+  ] };
+  const recentHtml = feRecentHtml();
+  check('frontend: últimas llegadas no incluye DNF', recentHtml.includes('#2') && recentHtml.includes('Beto') && !recentHtml.includes('Elena') && !recentHtml.includes('DNF'), recentHtml);
+  let csvParts = null;
+  const RealBlob = global.Blob;
+  const RealUrl = global.URL;
+  const savedDocument = Object.getOwnPropertyDescriptor(global, 'document');
+  global.Blob = class extends RealBlob { constructor(parts, opts) { super(parts, opts); csvParts = parts; } };
+  global.URL = { createObjectURL: () => 'blob:dnf-test', revokeObjectURL: () => {} };
+  Object.defineProperty(global, 'document', { configurable: true, writable: true, value: {
+    createElement: () => ({ click() {}, remove() {} }),
+    body: { appendChild() {} },
+  } });
+  global.api = async () => ({ results: feRows });
+  global.timingCurrentId = evDnfId;
+  global.alert = () => {};
+  await feDownloadCsv();
+  const csvText = csvParts ? String(csvParts[0]) : '';
+  const csvLines = csvText.replace(/^\ufeff/, '').split('\r\n');
+  check('CSV: encabezado y filas en orden, DNF al final con DNF en tiempo', csvLines.length === 4 && csvLines[1].includes('"Beto"') && csvLines[2].includes('"Elena"') && csvLines[3].includes('"Carmen"') && csvLines[2].endsWith('"DNF",""') && csvLines[3].endsWith('"DNF",""'), csvLines);
+  check('CSV: DNF sin lugares ni camiseta, con edad y teléfono', csvLines[2].startsWith('"","","","No","6","Elena","F","16","15-19","6460000006","DNF",""'), csvLines[2]);
+  global.Blob = RealBlob;
+  global.URL = RealUrl;
+  if (savedDocument) Object.defineProperty(global, 'document', savedDocument); else delete global.document;
+  delete global.esc; delete global.timingCurrent; delete global.api; delete global.timingCurrentId; delete global.alert;
+  check('frontend: el encabezado no cuenta DNF como llegadas', appJs.includes('results.filter(r => !r.dnf).length') && appJs.includes("dnfCount ? ' · ' + dnfCount + ' DNF'"));
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
