@@ -2152,6 +2152,34 @@ function timingStartAtIso(dateVal, timeVal) {
   return d.toISOString();
 }
 
+// La hora de inicio se guarda como instante UTC (ISO con Z); al
+// mostrarla hay que convertirla a hora de Tijuana (America/Tijuana).
+// NUNCA cortar el ISO con slice(11, 16): eso mostraba la hora UTC y
+// 08:30 de Tijuana se veía como 16:30. También se usa para prellenar
+// el campo de hora al editar: si se prellenara con la hora UTC, al
+// guardar se corrompería el inicio (+8 h).
+function timingStartTimeLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Tijuana', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+  } catch (_) {
+    // Sin soporte de zona en Intl: la hora local del teléfono (que
+    // está en Tijuana) es la misma.
+    const p = n => String(n).padStart(2, '0');
+    return p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+}
+// Estado del evento: Programada (sin iniciar) → En curso (iniciada,
+// sin terminar) → Terminada.
+function timingState(ev) {
+  if (!ev) return 'Programada';
+  if (ev.finishedAt) return 'Terminada';
+  if (ev.startedAt) return 'En curso';
+  return 'Programada';
+}
+
 async function loadTiming() {
   const box = $('#timingBox');
   if (!box) return;
@@ -2225,15 +2253,28 @@ function renderTimingDetail() {
   const ev = timingCurrent.event;
   const runners = timingCurrent.runners || [];
   const results = timingCurrent.results || [];
+  const state = timingState(ev);
+  // Lugar y organizador en líneas separadas con etiqueta; si el
+  // nombre del organizador ya viene dentro del lugar, no se repite.
+  const orgLine = (ev.organizer && String(ev.location || '').indexOf(ev.organizer) === -1) ? '<br>Organiza: ' + esc(ev.organizer) : '';
   box.innerHTML = `
   <button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Todos los eventos</button>
   <h3>${esc(ev.name)}</h3>
-  <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(String(ev.startAt).slice(11, 16)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>${esc(ev.location || '')} · ${esc(ev.organizer || '')}</p>
+  <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(timingStartTimeLocal(ev.startAt)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>Lugar: ${esc(ev.location || 'sin lugar')}${orgLine}</p>
   <p class="muted">${runners.length} corredores · ${results.length} llegadas registradas</p>
-  ${ev.finishedAt ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : '<p class="muted">⏳ Carrera en curso</p>'}
+  ${state === 'Terminada' ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : state === 'En curso' ? '<p class="muted">⏳ Carrera en curso' + (ev.startedAt ? ' · inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' : '') + '</p>' : '<p class="muted">📅 Carrera programada · todavía no inicia</p>'}
   <div class="row">
-    ${ev.finishedAt ? '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>' : '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>'}
+    ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="toggleTimingStart()">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
     <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
+  </div>
+  <div id="tmStartBox" class="hidden">
+    <p class="muted">¿Desde qué hora corre el reloj oficial?</p>
+    <div class="row">
+      ${ev.startAt ? '<button class="primary" onclick="startTimingEvent(true)">Usar ' + esc(timingStartTimeLocal(ev.startAt)) + ' programada</button>' : ''}
+      <button class="primary" onclick="startTimingEvent(false)">Usar la hora de ahorita</button>
+      <button class="secondary" onclick="toggleTimingStart()">Cancelar</button>
+    </div>
+    ${ev.startAt ? '<p class="muted">La hora programada es ' + esc(timingStartTimeLocal(ev.startAt)) + ' h. Si ya pasó, el reloj arranca desde esa hora.</p>' : '<p class="muted">Este evento no tiene hora programada: el reloj arranca desde ahorita.</p>'}
   </div>
   <div class="row">
     <button data-tmtab="runners" class="${timingTab === 'runners' ? 'primary' : 'secondary'}" onclick="timingShowTab('runners')">Corredores</button>
@@ -2361,6 +2402,7 @@ async function timingBulkRunners() {
 
 function timingScanHtml(ev) {
   if (ev.finishedAt) return `<p><span class="sec-pill">✅ Carrera terminada</span></p><p class="muted">El escaneo está cerrado: ya no se registran más llegadas. Si fue por error, reabre la carrera con el botón de arriba. Los resultados están en la pestaña Resultados.</p>`;
+  if (!ev.startedAt) return `<p class="muted">📅 La carrera todavía no inicia.</p><p class="muted">Primero inicia la carrera: pica "Iniciar carrera" arriba para arrancar el reloj; después de eso se pueden registrar las llegadas.</p>`;
   return `
   <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal.</p>
   <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
@@ -2486,6 +2528,20 @@ async function timingDeleteScan(scanId) {
 // Finalizar / reabrir la carrera (solo el dueño, con confirmación).
 // Al finalizar se cierra el escaneo y se abre la pantalla de
 // resultados; si se picó por error, se reabre.
+function toggleTimingStart() {
+  const box = $('#tmStartBox');
+  if (box) box.classList.toggle('hidden');
+}
+// Inicia la carrera: el reloj oficial corre desde la hora programada
+// (si así se elige) o desde ahorita. Después de iniciar, la pestaña
+// de escaneo ya acepta llegadas.
+async function startTimingEvent(useProgrammed) {
+  try {
+    await api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, useProgrammed: !!useProgrammed }) });
+    timingTab = 'scan';
+    refreshTimingEvent();
+  } catch (e) { alert(e.message); }
+}
 async function finishTimingEvent() {
   if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
   try {
@@ -2533,7 +2589,7 @@ function toggleTimingEdit() {
   if (box) box.classList.toggle('hidden');
 }
 function timingEditHtml(ev) {
-  const startTime = ev.startAt ? String(ev.startAt).slice(11, 16) : '';
+  const startTime = ev.startAt ? timingStartTimeLocal(ev.startAt) : '';
   return `
   <div class="sec-field"><label class="sec-label">Nombre del evento</label><input id="tmEditName" value="${esc(ev.name)}"></div>
   <div class="sec-row3">
