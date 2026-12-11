@@ -5596,7 +5596,7 @@ function parseTimingCode(code) {
   return bib;
 }
 function publicTimingEvent(ev) {
-  return ev ? { id: ev.id, ownerId: ev.ownerId, name: ev.name, eventDate: ev.eventDate || '', startAt: ev.startAt || null, location: ev.location || '', distance: ev.distance || '', organizer: ev.organizer || '', categories: Array.isArray(ev.categories) ? ev.categories.slice() : [], finishedAt: ev.finishedAt || null, createdAt: ev.createdAt } : null;
+  return ev ? { id: ev.id, ownerId: ev.ownerId, name: ev.name, eventDate: ev.eventDate || '', startAt: ev.startAt || null, startedAt: ev.startedAt || null, location: ev.location || '', distance: ev.distance || '', organizer: ev.organizer || '', categories: Array.isArray(ev.categories) ? ev.categories.slice() : [], finishedAt: ev.finishedAt || null, createdAt: ev.createdAt } : null;
 }
 function publicTimingRunner(r) {
   return r ? { id: r.id, eventId: r.eventId, bib: Number(r.bib), name: r.name || '', gender: r.gender || '', age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.createdAt } : null;
@@ -5854,6 +5854,7 @@ async function bulkTimingRunners(store, user, body) {
 async function scanTiming(store, user, body) {
   const ev = await timingEventOwner(store, user, body.eventId);
   if (ev.finishedAt) throw err(400, 'Esta carrera ya terminó: el escaneo está cerrado. Si fue por error, reábrela con "Reabrir carrera".');
+  if (!ev.startedAt) throw err(400, 'Primero inicia la carrera: pica "Iniciar carrera" en el evento para arrancar el reloj. Todavía no se pueden registrar llegadas.');
   let bib = null;
   const code = String(body.code || '').trim();
   if (code) {
@@ -5871,8 +5872,12 @@ async function scanTiming(store, user, body) {
   if (dup) throw err(400, 'El dorsal ' + bib + ' ya tiene su llegada registrada (' + (dup.finishTimeMs != null ? formatFinishTime(dup.finishTimeMs) : 'sin hora de inicio') + '). Para corregirlo, borra su escaneo en Resultados y vuelve a escanear.');
   const scannedAt = new Date().toISOString();
   let finishTimeMs = null;
-  if (ev.startAt) {
-    const startMs = Date.parse(ev.startAt);
+  // El reloj oficial es started_at (hora real del disparo, o la
+  // programada si así se inició); startAt solo es la referencia
+  // programada y queda como respaldo.
+  const effectiveStart = ev.startedAt || ev.startAt;
+  if (effectiveStart) {
+    const startMs = Date.parse(effectiveStart);
     if (Number.isFinite(startMs)) finishTimeMs = Date.parse(scannedAt) - startMs;
   }
   let scan;
@@ -5888,7 +5893,7 @@ async function scanTiming(store, user, body) {
   const scans = await store.listTimingScansByEvent(ev.id);
   const results = computeTimingResults(ev, runners, scans);
   const row = results.find(r => Number(r.scanId) === Number(scan.id)) || null;
-  return { status: 200, data: { ok: true, scan: publicTimingScan(scan), bib, name: runner.name || '', gender: runner.gender || '', category: runner.category || '', finishTimeMs, finishTime: finishTimeMs != null ? formatFinishTime(finishTimeMs) : '', hasStartTime: !!ev.startAt, position: row ? row.position : null, categoryPosition: row ? row.categoryPosition : null, categoryGenderPosition: row ? row.categoryGenderPosition : null, shirt: row ? !!row.shirt : false, totalScanned: scans.length } };
+  return { status: 200, data: { ok: true, scan: publicTimingScan(scan), bib, name: runner.name || '', gender: runner.gender || '', category: runner.category || '', finishTimeMs, finishTime: finishTimeMs != null ? formatFinishTime(finishTimeMs) : '', hasStartTime: !!(ev.startedAt || ev.startAt), position: row ? row.position : null, categoryPosition: row ? row.categoryPosition : null, categoryGenderPosition: row ? row.categoryGenderPosition : null, shirt: row ? !!row.shirt : false, totalScanned: scans.length } };
 }
 
 // POST /api/timing-scan-delete { eventId, scanId } — borra UN escaneo
@@ -5901,12 +5906,37 @@ async function deleteTimingScan(store, user, body) {
   return { status: 200, data: { ok: true } };
 }
 
+// POST /api/timing-event-start { eventId, useProgrammed? } — arranca
+// el reloj oficial de la carrera (solo el dueño). Fija started_at:
+// con la hora programada (startAt) si useProgrammed y hay una, o con
+// la hora actual. La hora programada se queda como referencia y se
+// puede seguir editando; el reloj oficial corre desde started_at.
+// Si ya hay llegadas registradas no se puede reiniciar (primero hay
+// que borrar los escaneos); si ya terminó, primero hay que reabrirla.
+async function startTimingEvent(store, user, body) {
+  const ev = await timingEventOwner(store, user, body.eventId);
+  if (ev.finishedAt) throw err(400, 'Esta carrera ya terminó. Reábrela primero si quieres volver a iniciarla.');
+  const scans = await store.listTimingScansByEvent(ev.id);
+  if (scans.length) throw err(400, 'Ya hay llegadas registradas: no se puede cambiar el inicio. Borra los escaneos en Resultados para reiniciar.');
+  let startedAt = null;
+  if (body.useProgrammed) {
+    if (!ev.startAt) throw err(400, 'Este evento no tiene hora programada. Pon una hora al editarlo, o inicia con la hora de ahorita.');
+    startedAt = ev.startAt;
+  } else {
+    startedAt = new Date().toISOString();
+  }
+  const updated = await store.updateTimingEvent(ev.id, { startedAt });
+  return { status: 200, data: { event: publicTimingEvent(updated), startedAt: updated.startedAt } };
+}
+
 // POST /api/timing-event-finish { eventId, finished } — marca el
 // evento como terminado (cierra el escaneo) o lo reabre
-// (finished: false) si se picó por error. Solo el dueño.
+// (finished: false) si se picó por error. Solo el dueño. Solo se
+// puede terminar una carrera ya iniciada.
 async function finishTimingEvent(store, user, body) {
   const ev = await timingEventOwner(store, user, body.eventId);
   const finished = body.finished !== false;
+  if (finished && !ev.startedAt) throw err(400, 'Primero inicia la carrera: pica "Iniciar carrera" para arrancar el reloj.');
   const updated = await store.updateTimingEvent(ev.id, { finishedAt: finished ? new Date().toISOString() : null });
   return { status: 200, data: { event: publicTimingEvent(updated), finished } };
 }
@@ -5928,10 +5958,11 @@ function formatTimingDateEs(iso) {
 // no aquí. El texto dice si la carrera sigue en curso o ya terminó.
 function buildTimingWhatsAppText(event, results, runnersCount) {
   const finished = !!(event && event.finishedAt);
+  const started = !!(event && event.startedAt);
   const lines = [];
   lines.push('🏁 ' + (event.name || 'Carrera'));
   if (event.eventDate) lines.push('📅 ' + formatTimingDateEs(event.eventDate));
-  lines.push(finished ? '✅ Carrera terminada' : '⏳ Carrera en curso (avance)');
+  lines.push(finished ? '✅ Carrera terminada' : started ? '⏳ Carrera en curso (avance)' : '📅 Carrera programada (todavía no inicia)');
   lines.push('');
   const withTime = (results || []).filter(r => r.finishTimeMs != null);
   if (!withTime.length) {
@@ -5977,7 +6008,7 @@ async function getTimingResults(store, user, query) {
   const runners = await store.listTimingRunnersByEvent(ev.id);
   const scans = await store.listTimingScansByEvent(ev.id);
   const results = computeTimingResults(ev, runners, scans);
-  return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!ev.startAt, runners: runners.length, scanned: scans.length, results } };
+  return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!(ev.startedAt || ev.startAt), runners: runners.length, scanned: scans.length, results } };
 }
 
 async function confirmRegistration(store, reg, clipData) {
@@ -6153,6 +6184,7 @@ async function dispatch(route, req) {
     case 'timing-scan': return scanTiming(store, user, b);
     case 'timing-scan-delete': return deleteTimingScan(store, user, b);
     case 'timing-event-finish': return finishTimingEvent(store, user, b);
+    case 'timing-event-start': return startTimingEvent(store, user, b);
     case 'timing-share': return getTimingShare(store, user, req.query);
     case 'timing-results': return getTimingResults(store, user, req.query);
     case 'my-registrations': return myRegistrations(store, user);
