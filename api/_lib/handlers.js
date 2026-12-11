@@ -5615,11 +5615,17 @@ function publicTimingScan(s) {
 //   null.
 // - shirt: los primeros 100 en cruzar la meta llevan camiseta
 //   (beneficio del flyer).
+// - DNF (decisión de Orlan 2026-12-11): solo con la carrera
+//   TERMINADA, un corredor CON nombre que nunca fue escaneado va
+//   después de todos los que cruzaron, agrupado por categoría y
+//   marcado DNF, sin tiempo ni lugares. Los dorsales generados
+//   vacíos (sin nombre) no son DNF. En curso no salen, porque
+//   todavía pueden llegar; al reabrir desaparecen solos.
 function computeTimingResults(event, runners, scans) {
   const byBib = new Map((runners || []).map(r => [Number(r.bib), r]));
   const rows = (scans || []).map(s => {
     const r = byBib.get(Number(s.bib));
-    return { scanId: s.id, bib: Number(s.bib), name: r ? (r.name || '') : '', gender: r ? (r.gender || '') : '', category: r ? (r.category || '') : '', finishTimeMs: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, finishTime: s.finishTimeMs != null ? formatFinishTime(Number(s.finishTimeMs)) : '', scannedAt: s.scannedAt || null };
+    return { scanId: s.id, runnerId: r && r.id != null ? Number(r.id) : (s.runnerId != null ? Number(s.runnerId) : null), bib: Number(s.bib), name: r ? (r.name || '') : '', gender: r ? (r.gender || '') : '', age: r && r.age != null ? Number(r.age) : null, category: r ? (r.category || '') : '', phone: r ? (r.phone || '') : '', finishTimeMs: s.finishTimeMs != null ? Number(s.finishTimeMs) : null, finishTime: s.finishTimeMs != null ? formatFinishTime(Number(s.finishTimeMs)) : '', scannedAt: s.scannedAt || null, dnf: false };
   });
   rows.sort((a, b) => {
     if (a.finishTimeMs == null && b.finishTimeMs == null) return String(a.scannedAt || '').localeCompare(String(b.scannedAt || ''));
@@ -5644,6 +5650,47 @@ function computeTimingResults(event, runners, scans) {
       }
     }
   });
+  if (event && event.finishedAt) {
+    const scannedBibs = new Set((scans || []).map(s => Number(s.bib)));
+    const categoryOrder = new Map();
+    for (const category of (event.categories || [])) {
+      const key = String(category || '').trim();
+      if (key && !categoryOrder.has(key)) categoryOrder.set(key, categoryOrder.size);
+    }
+    const genderOrder = { F: 0, V: 1 };
+    const dnfRows = (runners || [])
+      .filter(r => String(r.name || '').trim() && !scannedBibs.has(Number(r.bib)))
+      .map(r => ({
+        scanId: null,
+        runnerId: r.id != null ? Number(r.id) : null,
+        bib: Number(r.bib),
+        name: String(r.name || '').trim(),
+        gender: r.gender || '',
+        age: r.age != null ? Number(r.age) : null,
+        category: r.category || '',
+        phone: r.phone || '',
+        finishTimeMs: null,
+        finishTime: 'DNF',
+        scannedAt: null,
+        dnf: true,
+        position: null,
+        categoryPosition: null,
+        categoryGenderPosition: null,
+        shirt: false,
+      }))
+      .sort((a, b) => {
+        const aCategory = String(a.category || '').trim();
+        const bCategory = String(b.category || '').trim();
+        const aRank = aCategory && categoryOrder.has(aCategory) ? categoryOrder.get(aCategory) : Number.MAX_SAFE_INTEGER;
+        const bRank = bCategory && categoryOrder.has(bCategory) ? categoryOrder.get(bCategory) : Number.MAX_SAFE_INTEGER;
+        return (aRank - bRank)
+          || aCategory.localeCompare(bCategory, 'es')
+          || ((genderOrder[a.gender] != null ? genderOrder[a.gender] : 2) - (genderOrder[b.gender] != null ? genderOrder[b.gender] : 2))
+          || a.name.localeCompare(b.name, 'es')
+          || (a.bib - b.bib);
+      });
+    rows.push(...dnfRows);
+  }
   return rows;
 }
 // Categorías precargadas de la Carrera CICE 6K: todas las bandas de
@@ -6079,6 +6126,7 @@ function buildTimingWhatsAppText(event, results, runnersCount) {
   }
   lines.push('');
   lines.push('🏃 Cruzaron la meta: ' + withTime.length + ' de ' + Number(runnersCount || 0) + ' corredores.');
+  if (finished) lines.push('🚫 No cruzaron (DNF): ' + (results || []).filter(r => r.dnf).length + '.');
   return lines.join('\n');
 }
 
@@ -6091,7 +6139,7 @@ async function getTimingShare(store, user, query) {
   const scans = await store.listTimingScansByEvent(ev.id);
   const results = computeTimingResults(ev, runners, scans);
   const text = buildTimingWhatsAppText(ev, results, runners.length);
-  return { status: 200, data: { event: publicTimingEvent(ev), finished: !!ev.finishedAt, scanned: scans.length, runners: runners.length, text, waUrl: 'https://wa.me/?text=' + encodeURIComponent(text) } };
+  return { status: 200, data: { event: publicTimingEvent(ev), finished: !!ev.finishedAt, scanned: scans.length, dnf: results.filter(r => r.dnf).length, runners: runners.length, text, waUrl: 'https://wa.me/?text=' + encodeURIComponent(text) } };
 }
 
 // GET /api/timing-results?eventId= — tabla de resultados ordenada por
@@ -6101,7 +6149,7 @@ async function getTimingResults(store, user, query) {
   const runners = await store.listTimingRunnersByEvent(ev.id);
   const scans = await store.listTimingScansByEvent(ev.id);
   const results = computeTimingResults(ev, runners, scans);
-  return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!(ev.startedAt || ev.startAt), runners: runners.length, scanned: scans.length, results } };
+  return { status: 200, data: { event: publicTimingEvent(ev), categories: publicTimingEvent(ev).categories, hasStartTime: !!(ev.startedAt || ev.startAt), runners: runners.length, scanned: scans.length, dnf: results.filter(r => r.dnf).length, results } };
 }
 
 async function confirmRegistration(store, reg, clipData) {
