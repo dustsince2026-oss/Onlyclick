@@ -45,6 +45,12 @@
   h2 { font-size: 22px; font-weight: 800; margin: 4px 0 12px; }
   h3 { font-size: 18px; font-weight: 800; margin: 0 0 12px; }
   .card { background: #17171c; border: 1px solid #26262c; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  /* Tarjeta de notificaciones compacta (Orlan 2026-12-11): estaba muy grandota. */
+  .push-compact { padding: 10px 12px; margin-bottom: 12px; }
+  .push-compact h3 { font-size: 15px; margin: 0 0 4px; }
+  .push-compact p { font-size: 13px; margin: 0 0 8px; }
+  .push-compact p:last-child { margin-bottom: 0; }
+  .push-compact button { padding: 8px 12px; font-size: 13px; }
   /* ---------- Panel fotógrafo en lista ---------- */
   .panel-sec { color: #9a9aa2; font-size: 12px; font-weight: 700; letter-spacing: 2px; margin: 18px 2px 8px; text-transform: uppercase; }
   .panel-list { background: #17171c; border: 1px solid #4d4d57; border-radius: 16px; overflow: hidden; margin-bottom: 4px; }
@@ -661,9 +667,9 @@
         <p id="profileInfo" class="muted"></p>
         <button id="profileLogout" class="secondary">Cerrar sesión</button>
       </div>
-      <div class="card" id="pushAcctCard">
+      <div class="card push-compact" id="pushAcctCard">
         <h3>Notificaciones en este teléfono</h3>
-        <p class="muted">¿Quieres que te avisemos cuando lleguen tus fotos o te llegue un mensaje de OnlyClick? Actívalas y te suena arriba en el teléfono.</p>
+        <p class="muted">Te avisamos en este teléfono cuando haya algo nuevo de OnlyClick.</p>
         <div class="row"><button id="pushEnableBtnAcct" class="primary sec-btn-gold">Activar notificaciones en este teléfono</button></div>
         <p id="pushStatusAcct" class="muted"></p>
       </div>
@@ -802,6 +808,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211f"></script>
+<script src="/app.js?v=20261211g"></script>
 </body>
 </html>
