@@ -272,6 +272,7 @@
   .help-faq-q.open { border-color: #d4af37; color: #d4af37; }
   .help-faq-a { display: none; padding: 0 12px 12px; margin: -4px 0 8px; color: #d8d8d8; line-height: 1.55; font-size: 15px; }
   .help-faq-a.open { display: block; }
+  .linklike { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
   /* ---------- Recompensas (2026-11-20) ---------- */
   .reward-stars { font-size: 30px; letter-spacing: 6px; color: #d4af37; line-height: 1.2; }
   .reward-link { display: flex; gap: 8px; align-items: center; }
@@ -580,6 +581,7 @@
       <p>Publica tu carrera con inscripciones en OnlyClick: cobra en línea y recibe el precio íntegro. Crea tu cuenta como organizador y OnlyClick la aprueba.</p>
       <button class="primary" type="button" onclick="showView('account')">Crear cuenta de organizador</button>
     </div>
+    <p class="muted" style="text-align:center;margin-top:14px"><button type="button" class="linklike" id="calendarTermsLink" onclick="openLegalDoc('carreras')">Términos y condiciones de carreras</button></p>
   </section>
 
   <!-- INSCRIPCIÓN A CARRERA (2026-11-29) -->
@@ -705,6 +707,7 @@
     <div class="panel-sec" id="legalSec">LEGAL</div>
     <div class="panel-list" id="legalList">
       <button type="button" class="panel-row" id="legalTermsRow"><span class="panel-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg></span><span class="panel-label">Términos y condiciones</span><span class="panel-chev">›</span></button>
+      <button type="button" class="panel-row" id="legalCarrerasRow" style="display:none"><span class="panel-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span><span class="panel-label">Términos de carreras</span><span class="panel-chev">›</span></button>
       <button type="button" class="panel-row" id="legalPrivacyRow"><span class="panel-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><span class="panel-label">Aviso de privacidad</span><span class="panel-chev">›</span></button>
     </div>
   </section>
@@ -807,7 +810,7 @@
 
 <div id="helpModal">
   <div class="help-card">
-    <div class="help-head"><h3>Ayuda</h3><button type="button" id="helpModalX" class="legal-x" aria-label="Cerrar">✕</button></div>
+    <div class="help-head"><h3 id="helpTitle">Ayuda</h3><button type="button" id="helpModalX" class="legal-x" aria-label="Cerrar">✕</button></div>
     <div class="help-body">
       <input id="helpSearch" type="search" placeholder="Busca tu duda... (p. ej. dorsal, pago, selfie)" autocomplete="off" aria-label="Buscar en las preguntas frecuentes">
       <div id="helpFaqList"></div>
@@ -821,6 +824,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261212e"></script>
+<script src="/app.js?v=20261212f"></script>
 </body>
 </html>
