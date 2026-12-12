@@ -212,12 +212,14 @@
   .race-circle { width: 34px; height: 34px; border-radius: 50%; background: #d4af37; color: #141414; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
   .month-day-empty { min-height: 40px; }
   @media (max-width: 480px) { .month-day { min-height: 34px; font-size: 13px; } .race-circle { width: 30px; height: 30px; } }
-  /* ---------- Pestañas del calendario de carreras (2026-12-09, Orlan):
-       Próximas carreras / Calendario / Carreras finalizadas, como las
-       pestañas de NextGoal. ---------- */
-  .cal-tabs { display: flex; gap: 24px; border-bottom: 1px solid #26262c; margin: 12px 0 16px; overflow-x: auto; }
-  .cal-tab { background: none; border: none; color: #a7a7ad; font-size: 16px; font-weight: 600; padding: 10px 2px; margin: 0; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; white-space: nowrap; }
-  .cal-tab.active { color: #f5f5f2; font-weight: 800; border-bottom-color: #d4af37; }
+  /* ---------- Pestañas del calendario de carreras (2026-12-11, Orlan):
+       Próximas carreras / Calendario / Carreras finalizadas como BOTONES
+       verdes que caben completos en el teléfono, sin scroll lateral;
+       texto en dos renglones (Próximas/carreras, Carreras/finalizadas). */
+  .cal-tabs { display: flex; gap: 8px; margin: 12px 0 16px; }
+  .cal-tab { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: rgba(47,191,113,.10); border: 1.5px solid rgba(47,191,113,.55); border-radius: 12px; color: #c9f5da; font-size: 15px; font-weight: 700; line-height: 1.15; text-align: center; padding: 9px 4px; margin: 0; cursor: pointer; }
+  .cal-tab span { display: block; }
+  .cal-tab.active { background: linear-gradient(180deg, #3ddc84, #1f9d57); border-color: #3ddc84; color: #06130b; font-weight: 800; }
   /* ---------- Navegación inferior fija (móvil) ---------- */
   #bottomNav { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(11,11,14,.97); border-top: 2px solid #d4af37; display: flex; z-index: 40; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
   #bottomNav button { flex: 1; background: none; border: none; color: #d8d8dc; font-size: 14px; font-weight: 600; padding: 10px 4px; margin: 0; border-radius: 8px; }
@@ -299,7 +301,6 @@
   body.carreras-mode .nav-bell { color: #3ddc84; }
   body.carreras-mode .avatar { background: #2fbf71; color: #06130b; }
   body.carreras-mode button.primary { background: linear-gradient(180deg, #3ddc84, #1f9d57); color: #06130b; }
-  body.carreras-mode .cal-tab.active { border-bottom-color: #2fbf71; }
   body.carreras-mode .race-circle, body.carreras-mode .month-cal-nav { background: #2fbf71; color: #06130b; }
   body.carreras-mode .month-day.today { color: #3ddc84; }
   body.carreras-mode .event-cta { color: #3ddc84; }
@@ -555,9 +556,9 @@
     <h2>Calendario de carreras</h2>
     <p class="muted">Carreras con inscripciones abiertas en OnlyClick. Pica una carrera para ver fecha, lugar, distancias, precios y cupo, e inscribirte.</p>
     <div class="cal-tabs" role="tablist">
-      <button type="button" class="cal-tab active" data-cal-tab="list" onclick="setCalendarTab('list')">Próximas carreras</button>
-      <button type="button" class="cal-tab" data-cal-tab="month" onclick="setCalendarTab('month')">Calendario</button>
-      <button type="button" class="cal-tab" data-cal-tab="past" onclick="setCalendarTab('past')">Carreras finalizadas</button>
+      <button type="button" class="cal-tab active" data-cal-tab="list" onclick="setCalendarTab('list')" aria-label="Próximas carreras"><span>Próximas</span><span>carreras</span></button>
+      <button type="button" class="cal-tab" data-cal-tab="month" onclick="setCalendarTab('month')"><span>Calendario</span></button>
+      <button type="button" class="cal-tab" data-cal-tab="past" onclick="setCalendarTab('past')" aria-label="Carreras finalizadas"><span>Carreras</span><span>finalizadas</span></button>
     </div>
     <div id="calendarList"></div>
     <div id="calendarMonth" class="hidden"></div>
@@ -808,6 +809,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211g"></script>
+<script src="/app.js?v=20261211h"></script>
 </body>
 </html>
