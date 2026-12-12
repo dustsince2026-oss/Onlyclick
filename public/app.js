@@ -808,10 +808,39 @@ let ownerOrgPayoutReqs = [];
 // muestra solo las carreras ya creadas (todas, activas y terminadas)
 // + CLABE + pagos; 'crear' muestra solo el formulario de crear carrera.
 let orgTab = 'mis-eventos';
+// ---- Subdominio de carreras + enlace bonito por evento (2026-12-11) ----
+// carreras.onlyclick.com.mx es la página exclusiva de inscripciones
+// (estilo OLIC): abre directo en el Calendario de carreras y cada
+// carrera tiene su enlace bonito /<slug> (ej. /posada-atletica-5k-2026),
+// para que el organizador sienta que tiene su página de su evento.
+// Mismo servidor, misma base de datos, mismas cuentas.
+function isCarrerasHost() { return String(location.hostname || '').startsWith('carreras.'); }
+// Slug desde el nombre: minúsculas, sin acentos, guiones.
+function raceSlug(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'carrera';
+}
+// Slug único de una carrera dentro de la lista: si otra carrera genera
+// el mismo slug, desempata con -<id> al final.
+function raceSlugFor(race, all) {
+  const base = raceSlug(race && race.name);
+  const dup = (all || []).some(x => Number(x.id) !== Number(race.id) && raceSlug(x.name) === base);
+  return dup ? base + '-' + race.id : base;
+}
+// Enlace público bonito de la carrera: en producción va al subdominio
+// de carreras; en local/pruebas se queda en el mismo origen.
+function raceShareUrl(race, all) {
+  const slug = raceSlugFor(race, all);
+  const host = String(location.hostname || '');
+  if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) {
+    return 'https://carreras.onlyclick.com.mx/' + slug;
+  }
+  return location.origin + '/' + slug;
+}
 function shareRace(raceId) {
   const r = orgRaces.find(x => Number(x.id) === Number(raceId));
   if (!r) return;
-  const url = location.origin + '/?race=' + r.id;
+  const url = raceShareUrl(r, orgRaces);
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => Number(d.priceMxn || 0))) : 0;
   const text = '¡Inscríbete a ' + r.name + '! 🏃 El ' + fmtFechaCorta(r.eventDate) + (r.location ? ' en ' + r.location : '') + (minPrice ? ' Distancias desde $' + minPrice + ' MXN.' : '') + ' Regístrate en OnlyClick.';
   shareLink(url, text).then(res => {
@@ -910,6 +939,20 @@ async function handleDeepLinks() {
   const legalPath = location.pathname.replace(/\/+$/, '') || '/';
   if (legalPath === '/privacidad') { openLegalDoc('privacy'); return; }
   if (legalPath === '/terminos') { openLegalDoc('terms'); return; }
+  // Enlace bonito de carrera (/<slug>, 2026-12-11): abre la página
+  // pública de esa carrera, igual que ?race=<id>. Funciona en el
+  // dominio principal y en carreras.onlyclick.com.mx. Solo un segmento
+  // sin punto (los archivos traen extensión); si el slug no es de
+  // ninguna carrera, se sigue con el flujo normal.
+  const slugMatch = legalPath.match(/^\/([a-z0-9][a-z0-9-]*)$/);
+  if (slugMatch && !payReturnHandled) {
+    try {
+      const r = await api('/api/races');
+      const races = r.races || [];
+      const found = races.find(x => raceSlugFor(x, races) === slugMatch[1]);
+      if (found) { showView('race'); await loadRace(found.id); return; }
+    } catch (_) {}
+  }
   // Link de referido (?ref=...): se revisa primero, antes que el
   // carrito compartido o la foto.
   await checkReferral();
@@ -6732,11 +6775,22 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // La sesión se resuelve primero: el inicio, el regreso de un pago y
 // los links profundos usan el carrito, y el carrito activo depende de
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
-refreshAuth().finally(() => {
+refreshAuth().finally(async () => {
   loadHome();
   handlePayReturn();
   handlePlanReturn();
-  handleDeepLinks();
+  await handleDeepLinks();
+  // Modo carreras (2026-12-11): en carreras.onlyclick.com.mx la página
+  // abre directo en el Calendario de carreras, no en el inicio de
+  // fotos. Solo cambia la vista inicial: la navegación inferior sigue
+  // funcionando igual. No pisa links profundos (?race=, ?event=,
+  // ?tiempos=1, /<slug>…): si algo ya abrió otra vista o la URL trae
+  // parámetros (salvo ?ref=), se respeta eso.
+  if (isCarrerasHost() && currentView === 'home' && !resetToken) {
+    const q = new URLSearchParams(location.search);
+    const deep = [...q.keys()].some(k => k !== 'ref');
+    if (!deep) showView('calendar');
+  }
   updateCartBadge();
 });
 if (resetToken) showView('account');
