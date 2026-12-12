@@ -20,7 +20,7 @@ function loadSlugFns(hostname, origin) {
   assert.ok(start > 0 && end > start, 'helpers de slug presentes en app.js');
   const code = appJs.slice(start, end);
   const location = { hostname, origin: origin || ('https://' + hostname) };
-  const factory = new Function('location', code + '\nreturn { isCarrerasHost, raceSlug, raceSlugFor, raceShareUrl };');
+  const factory = new Function('location', code + '\nreturn { isCarrerasHost, raceSlug, raceSlugFor, raceShareUrl, fotosUrl };');
   return factory(location);
 }
 
@@ -103,5 +103,48 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211b'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211c'));
+});
+
+test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
+  assert.strictEqual(loadSlugFns('carreras.onlyclick.com.mx').fotosUrl(), 'https://onlyclick.com.mx');
+  assert.strictEqual(loadSlugFns('carreras.localhost', 'http://carreras.localhost:3000').fotosUrl(),
+    'http://carreras.localhost:3000/');
+});
+
+test('identidad carreras: marca, título y botón de fotos solo en subdominio', () => {
+  assert.ok(appJs.includes('function applyCarrerasIdentity() {'), 'función de identidad presente');
+  assert.ok(appJs.includes("if (!isCarrerasHost()) return;"),
+    'en el dominio principal no toca nada');
+  assert.ok(appJs.includes("document.body.classList.add('carreras-mode');"), 'clase carreras-mode');
+  assert.ok(appJs.includes("document.title = 'OnlyClick Carreras — Inscripciones a carreras';"),
+    'título de pestaña propio');
+  assert.ok(appJs.includes('ONLY <b>CLICK</b> <span class="brand-carreras">CARRERAS</span>'),
+    'marca OnlyClick CARRERAS');
+  assert.ok(appJs.includes("a.textContent = 'Busca tus fotos en OnlyClick';"),
+    'botón esquina con el texto exacto de Orlan');
+  assert.ok(appJs.includes('a.href = fotosUrl();'), 'botón enlaza a la página de fotos');
+  assert.ok(appJs.includes('applyCarrerasIdentity();\nrefreshAuth()'),
+    'identidad se aplica al arrancar');
+  assert.ok(appJs.includes("$('#brandHome').onclick = () => showView(isCarrerasHost() ? 'calendar' : 'home');"),
+    'logo lleva a Carreras en el subdominio');
+});
+
+test('identidad carreras: CSS verde y navegación de fotos oculta', () => {
+  assert.ok(indexHtml.includes('body.carreras-mode { background: #07120c; }'), 'fondo propio');
+  assert.ok(indexHtml.includes('body.carreras-mode button.primary'), 'botones principales verdes');
+  for (const v of ['home', 'events', 'myphotos']) {
+    assert.ok(indexHtml.includes('body.carreras-mode #bottomNav button[data-view="' + v + '"]'),
+      'nav inferior sin ' + v);
+    assert.ok(indexHtml.includes('body.carreras-mode #topNav button[data-view="' + v + '"]'),
+      'nav superior sin ' + v);
+  }
+  assert.ok(indexHtml.includes('body.carreras-mode #cartTopBtn { display: none !important; }'),
+    'sin carrito de fotos');
+  assert.ok(indexHtml.includes('.nav-carreras-only { display: none !important; }'),
+    'Mis inscripciones oculta en dominio principal');
+  assert.strictEqual((indexHtml.match(/nav-myregs/g) || []).length, 2,
+    'Mis inscripciones en nav superior e inferior');
+  assert.ok(indexHtml.includes('class="photos-btn"') === false, 'botón fotos lo crea app.js solo en subdominio');
+  assert.ok(indexHtml.includes('.photos-btn {'), 'estilo del botón de fotos');
 });
