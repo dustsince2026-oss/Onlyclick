@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211j'));
+  assert.ok(indexHtml.includes('/app.js?v=20261212b'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -155,7 +155,7 @@ test('carrerasUrl: la etiqueta de la principal lleva al subdominio', () => {
   assert.strictEqual(loadSlugFns('localhost', 'http://localhost:3000').carrerasUrl(), 'http://localhost:3000/');
 });
 
-test('etiquetas cruzadas arriba a la derecha, ambas páginas', () => {
+test('etiquetas cruzadas flotantes arriba a la derecha, ambas páginas', () => {
   assert.ok(appJs.includes('function applyCrossLinkTab() {'), 'función de etiqueta presente');
   assert.ok(appJs.includes("a.className = 'cross-tab cross-tab-fotos';"), 'dorada en carreras');
   assert.ok(appJs.includes("a.className = 'cross-tab cross-tab-carreras';"), 'verde en principal');
@@ -165,12 +165,16 @@ test('etiquetas cruzadas arriba a la derecha, ambas páginas', () => {
   assert.ok(indexHtml.includes('.cross-tab-fotos {'), 'CSS dorada');
   assert.ok(indexHtml.includes('.cross-tab-carreras {'), 'CSS verde');
   assert.ok(!indexHtml.includes('writing-mode: vertical-rl'), 'ya no vertical en medio (estorba)');
-  assert.ok(indexHtml.includes('.cross-tab-wrap { display: flex; justify-content: flex-end; }'),
-    'renglón propio arriba a la derecha, bajo la barra');
+  assert.ok(indexHtml.includes('.cross-tab-wrap { position: sticky; top: var(--header-h, 78px); z-index: 39; display: flex; justify-content: flex-end; pointer-events: none; }'),
+    'flotante: sticky bajo la barra, no se esconde al bajar');
+  assert.ok(indexHtml.includes('.cross-tab { pointer-events: auto;'),
+    'la etiqueta sí recibe clics aunque el renglón no bloquee');
   assert.ok(appJs.includes("header.parentNode.insertBefore(wrap, header.nextSibling)"),
     'se inserta justo debajo del encabezado');
-  assert.ok(!/\.cross-tab \{[^}]*position: fixed/.test(indexHtml),
-    'no fija: se va con el scroll, no tapa contenido');
+  assert.ok(appJs.includes("document.documentElement.style.setProperty('--header-h', header.offsetHeight + 'px')"),
+    'top medido de la altura real del header');
+  assert.ok(appJs.includes("window.addEventListener('resize', syncHeaderH)"),
+    'se reajusta si cambia el tamaño');
   assert.ok(!appJs.includes("a.id = 'photosBtn';"), 'ya no botón en el encabezado');
 });
 
