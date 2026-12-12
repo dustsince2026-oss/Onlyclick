@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261211j', html.includes('/app.js?v=20261211j'));
+  check('frontend: index.html usa /app.js?v=20261212b', html.includes('/app.js?v=20261212b'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -1367,6 +1367,43 @@ const REG_BODY = (over) => Object.assign({
   check('categorías: la página de la carrera muestra las categorías por distancia', appJs.includes('raceDistCategoriesText') && appJs.includes('categorías: '));
   check('categorías: el certificado y la tarjeta muestran el lugar dentro de la categoría', appJs.includes("positionScope === 'category'") && appJs.includes('Lugar: '));
   check('categorías: el frontend valida rangos (máximo 10, sin traslaparse)', appJs.includes('raceCatValidateRanges') && appJs.includes('Máximo 10 categorías por distancia'));
+
+  // ================= Informativa (2026-12-12) =================
+  section = 'informativa';
+  console.log('\n[informativa] Carrera solo informativa sin inscripción en línea');
+  const INFO_TXT = 'Inscripciones en oficinas CICE y Calicopy. Participa con tu donativo: Kilo, Lata o Litro. Más información al 646 136 5550.';
+  const infoNoTxt = await callErr('race-create', { name: 'Info Sin Texto', eventDate: '2026-12-20', location: 'CICE Ensenada', distances: [{ label: '6K' }], infoOnly: true }, orgId);
+  check('informativa: sin texto de dónde inscribirse → 400', !infoNoTxt.ok && infoNoTxt.status === 400, infoNoTxt);
+  const infoCreated = await callErr('race-create', { name: '12va. Carrera Atlética 6K CICE 2026', eventDate: '2026-12-20', location: 'CICE, Calle Lisboa #53, Col. Ampliación Moderna, Ensenada', distances: [{ label: '6K' }], infoOnly: true, infoText: INFO_TXT, onsiteSale: true, onsiteFeeZone: 'city' }, orgId);
+  check('informativa: creada sin precio, infoOnly + texto guardados', infoCreated.ok && infoCreated.result.data.race.infoOnly === true && infoCreated.result.data.race.infoText === INFO_TXT && infoCreated.result.data.race.distances[0].priceMxn === 0, infoCreated.result && infoCreated.result.data);
+  check('informativa: venta en sitio forzada apagada', infoCreated.ok && infoCreated.result.data.race.onsiteSale === false, infoCreated.result && infoCreated.result.data.race);
+  const infoId = infoCreated.ok ? infoCreated.result.data.race.id : null;
+  const infoList = await callErr('races', {}, null);
+  const infoRow = infoList.ok ? (infoList.result.data.races || []).find(r => r.id === infoId) : null;
+  check('informativa: sale en la lista pública, open=false, texto público', !!infoRow && infoRow.open === false && infoRow.infoOnly === true && infoRow.infoText === INFO_TXT, infoRow);
+  const infoGet = await callErr('race-get', {}, null, { raceId: infoId });
+  check('informativa: página pública con info y open=false', infoGet.ok && infoGet.result.data.race.infoOnly === true && infoGet.result.data.race.open === false && infoGet.result.data.race.infoText === INFO_TXT, infoGet.result && infoGet.result.data);
+  const infoCheckout = await callErr('registration-checkout-create', REG_BODY({ raceId: infoId, distanceLabel: '6K' }), 2);
+  check('informativa: checkout en línea rechazado con el texto presencial', !infoCheckout.ok && infoCheckout.status === 400 && String(infoCheckout.message || '').includes('solo informativa') && String(infoCheckout.message || '').includes('Kilo, Lata o Litro'), infoCheckout);
+  check('informativa: raceIsOpen false aunque status open', H.raceIsOpen({ status: 'open', infoOnly: true }, 0) === false && H.raceIsOpen({ status: 'open' }, 0) === true);
+  // Editar: apagar informativa y volver a prenderla.
+  const infoOff = await callErr('race-update', { raceId: infoId, infoOnly: false }, orgId);
+  check('informativa: se puede apagar al editar', infoOff.ok && infoOff.result.data.race.infoOnly === false, infoOff.result && infoOff.result.data);
+  const infoOnNoTxt = await callErr('race-update', { raceId: infoId, infoOnly: true, infoText: '' }, orgId);
+  check('informativa: prenderla sin texto → 400', !infoOnNoTxt.ok && infoOnNoTxt.status === 400, infoOnNoTxt);
+  const infoOn = await callErr('race-update', { raceId: infoId, infoOnly: true, infoText: INFO_TXT }, orgId);
+  check('informativa: se puede volver a prender con texto', infoOn.ok && infoOn.result.data.race.infoOnly === true && infoOn.result.data.race.infoText === INFO_TXT, infoOn.result && infoOn.result.data);
+  const infoOther = await callErr('race-update', { raceId: infoId, infoOnly: false }, 2);
+  check('informativa: un atleta no puede editarla → 403', !infoOther.ok && infoOther.status === 403, infoOther);
+  // Normal sigue con inscripción: la carrera de prueba sigue abierta.
+  const normalList = await callErr('races', {}, null);
+  check('informativa: la carrera normal sigue abierta con inscripción', normalList.ok && (normalList.result.data.races || []).some(r => r.infoOnly === false && r.open === true), normalList.result && normalList.result.data.races);
+  // Frontend: casilla + campo en crear/editar, tarjeta y página pública.
+  check('informativa: frontend crear/editar con casilla y campo de texto', appJs.includes('Solo informativa (sin inscripción en línea)') && appJs.includes('Dónde inscribirse / información') && appJs.includes('rcInfoOnly') && appJs.includes('reInfoOnly-') && appJs.includes('infoText'));
+  check('informativa: tarjeta del calendario marca Inscripción presencial y Ver información', appJs.includes('Inscripción presencial') && appJs.includes('Ver información →'));
+  check('informativa: página pública muestra el texto sin formulario de pago', appJs.includes('r.infoOnly') && appJs.includes('Dónde inscribirse / información</strong>'));
+  check('informativa: migración SQL presente', fs.existsSync(path.join(__dirname, '..', 'migration-carreras-informativas-2026-12-12.sql')));
+
 
   cleanup();
   console.log('\nInscripciones: ' + pass + ' pasaron, ' + fail + ' fallaron.');
