@@ -64,6 +64,8 @@ const ROUTES = {
   'timing-scan': 'timing-scan', 'timing-scan-delete': 'timing-scan-delete', 'timing-event-finish': 'timing-event-finish', 'timing-event-start': 'timing-event-start', 'timing-share': 'timing-share', 'timing-results': 'timing-results',
   // Consulta pública de tiempos (2026-12-11): página ?tiempos=1.
   'timing-public-events': 'timing-public-events', 'timing-public-result': 'timing-public-result',
+  // Solicitud de cronometraje QR desde carreras (2026-12-11).
+  'timing-requests': 'timing-requests', 'timing-request-activate': 'timing-request-activate', 'timing-request-reject': 'timing-request-reject',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
   'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
