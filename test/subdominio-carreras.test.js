@@ -20,7 +20,7 @@ function loadSlugFns(hostname, origin) {
   assert.ok(start > 0 && end > start, 'helpers de slug presentes en app.js');
   const code = appJs.slice(start, end);
   const location = { hostname, origin: origin || ('https://' + hostname) };
-  const factory = new Function('location', code + '\nreturn { isCarrerasHost, raceSlug, raceSlugFor, raceShareUrl, fotosUrl, carrerasUrl };');
+  const factory = new Function('location', code + '\nreturn { isCarrerasHost, carrerasInitialView, raceSlug, raceSlugFor, raceShareUrl, fotosUrl, carrerasUrl };');
   return factory(location);
 }
 
@@ -71,10 +71,49 @@ test('isCarrerasHost: solo el subdominio carreras.', () => {
 });
 
 test('frontend: modo carreras abre en calendario sin pisar links profundos', () => {
-  assert.ok(appJs.includes("if (isCarrerasHost() && currentView === 'home' && !resetToken)"),
-    'vista inicial calendario solo en subdominio y sin otra vista abierta');
-  assert.ok(appJs.includes("if (!deep) showView('calendar');"),
-    'no pisa ?race=/?event=/?tiempos=1');
+  assert.ok(appJs.includes("showView(carrerasInitialView(location.pathname, location.search))"),
+    'vista inicial se fija de inmediato, antes de resolver la sesión');
+  assert.ok(appJs.includes("if (!isCarrerasHost()) loadHome();"),
+    'el inicio de fotos ni se carga en el subdominio');
+  assert.ok(!appJs.includes("const deep = [...q.keys()].some(k => k !== 'ref');"),
+    'ya no: cualquier parámetro se tomaba como link profundo (bug fbclid)');
+});
+
+test('carrerasInitialView: fbclid y rastreo de redes abren en calendario', () => {
+  const { carrerasInitialView } = loadSlugFns('carreras.onlyclick.com.mx');
+  // El caso de Orlan: link editado en Facebook, el navegador interno
+  // agrega ?fbclid=… y la página se veía revuelta (hero de fotos).
+  assert.strictEqual(carrerasInitialView('/', '?fbclid=IwAR0abc123'), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', '?utm_source=facebook&utm_medium=social'), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', '?gclid=xyz&fbclid=abc'), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', ''), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', '?ref=ABC123'), 'calendar');
+  // Links de fotos no secuestran el subdominio.
+  assert.strictEqual(carrerasInitialView('/', '?event=8&photo=12'), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', '?carrito=1,2'), 'calendar');
+  assert.strictEqual(carrerasInitialView('/', '?unirme=1'), 'calendar');
+  // Rutas reales de carreras sí abren lo suyo.
+  assert.strictEqual(carrerasInitialView('/', '?tiempos=1'), 'tiempos');
+  assert.strictEqual(carrerasInitialView('/', '?tiempos=1&fbclid=abc'), 'tiempos');
+  assert.strictEqual(carrerasInitialView('/', '?reset=token123'), 'account');
+  // Slug con fbclid: arranca en calendario y handleDeepLinks abre la
+  // carrera encima (el slug sale del pathname, no del query).
+  assert.strictEqual(carrerasInitialView('/12va-carrera-atletica-6k-cice-2026', '?fbclid=abc'), 'calendar');
+  assert.ok(appJs.includes("const slugMatch = legalPath.match(/^\\/([a-z0-9][a-z0-9-]*)$/);"),
+    'slug se resuelve del pathname, inmune a ?fbclid=');
+});
+
+test('hero de fotos nunca se renderiza en carreras', () => {
+  assert.ok(appJs.includes("if (isCarrerasHost() && ['home', 'events', 'myphotos', 'cart'].includes(v)) v = 'calendar';"),
+    'showView mapea vistas de fotos al calendario en el subdominio');
+  assert.ok(indexHtml.includes('body.carreras-mode #view-home, body.carreras-mode #view-events,'),
+    'CSS: vistas de fotos ocultas siempre en carreras');
+  assert.ok(appJs.includes("const carrito = isCarrerasHost() ? null : q.get('carrito');"),
+    'carrito compartido no abre en carreras');
+  assert.ok(appJs.includes('if (eventId && !payReturnHandled && !isCarrerasHost())'),
+    'álbum de fotos no abre en carreras');
+  assert.ok(appJs.includes("if (!isCarrerasHost() && new URLSearchParams(location.search).get('unirme'))"),
+    'formulario de fotógrafo no abre en carreras');
 });
 
 test('frontend: /<slug> abre la carrera y ?race=<id> sigue igual', () => {
@@ -103,7 +142,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261212c'));
+  assert.ok(indexHtml.includes('/app.js?v=20261212d'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
