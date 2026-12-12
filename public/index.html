@@ -320,6 +320,10 @@
   body.carreras-mode #bottomNav button[data-view="events"],
   body.carreras-mode #bottomNav button[data-view="myphotos"],
   body.carreras-mode #cartTopBtn { display: none !important; }
+  /* Las vistas de fotos no existen en carreras: ni el hero ni eventos
+     se muestran aunque algo pida esa vista (bug Facebook 2026-12-12). */
+  body.carreras-mode #view-home, body.carreras-mode #view-events,
+  body.carreras-mode #view-myphotos, body.carreras-mode #view-cart { display: none !important; }
   body.carreras-mode .nav-carreras-only { display: block !important; }
   @media (min-width: 720px) { body.carreras-mode #topNav .nav-carreras-only { display: block !important; } }
   /* Etiqueta cruzada (2026-12-12, Orlan): FLOTANTE arriba a la
@@ -815,6 +819,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261212c"></script>
+<script src="/app.js?v=20261212d"></script>
 </body>
 </html>
