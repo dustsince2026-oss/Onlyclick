@@ -322,15 +322,16 @@
   body.carreras-mode #cartTopBtn { display: none !important; }
   body.carreras-mode .nav-carreras-only { display: block !important; }
   @media (min-width: 720px) { body.carreras-mode #topNav .nav-carreras-only { display: block !important; } }
-  /* Botón de la esquina: el puente de vuelta a las fotos. Dorado como
-     la página principal, para que se note que lleva a la otra página. */
-  /* Etiqueta en la orilla (2026-12-11, Orlan): pestaña fija pegada al
-     borde derecho que cruza a la otra página, visible siempre sin
-     estorbar el contenido ni la navegación inferior. */
-  .cross-tab { position: fixed; right: 0; top: 42%; z-index: 900; writing-mode: vertical-rl; font-weight: 900; font-size: 13px; letter-spacing: .4px; text-decoration: none; padding: 14px 7px; border-radius: 12px 0 0 12px; box-shadow: -2px 2px 10px rgba(0,0,0,.45); }
+  /* Etiqueta cruzada (2026-12-11, Orlan): arriba a la derecha, justo
+     debajo de la barra superior (logo/Mi cuenta), pegada a la orilla.
+     Va en su propio renglón en el flujo de la página: no tapa el
+     encabezado ni el contenido, y se va con el scroll para no
+     estorbar la lectura (antes era vertical fija en medio y estorbaba). */
+  .cross-tab-wrap { display: flex; justify-content: flex-end; }
+  .cross-tab { display: inline-block; font-weight: 900; font-size: 13.5px; letter-spacing: .3px; text-decoration: none; padding: 8px 16px 9px; border-radius: 0 0 0 14px; box-shadow: -2px 3px 10px rgba(0,0,0,.4); white-space: nowrap; }
   .cross-tab-fotos { background: linear-gradient(180deg, #e3c15a, #c9a227); color: #141414 !important; }
   .cross-tab-carreras { background: linear-gradient(180deg, #3ddc84, #1f9d57); color: #06130b !important; }
-  @media (max-width: 620px) { .cross-tab { font-size: 12px; padding: 12px 6px; top: 38%; } }
+  @media (max-width: 620px) { .cross-tab { font-size: 12.5px; padding: 7px 13px 8px; } }
   /* Hero de carreras: foto de corredores con el título encima, arriba
      del calendario (estilo Carreras México). */
   .carreras-hero { background: linear-gradient(180deg, rgba(7,18,12,.25), rgba(7,18,12,.88)), url('/fondo-carreras.jpg') center 35% / cover no-repeat; border: 1px solid rgba(47,191,113,.55); border-radius: 16px; padding: 64px 18px 20px; margin: 4px 0 16px; text-align: left; }
@@ -809,6 +810,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211h"></script>
+<script src="/app.js?v=20261211j"></script>
 </body>
 </html>
