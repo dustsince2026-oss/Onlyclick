@@ -1081,6 +1081,7 @@ async function handleDeepLinks() {
   const legalPath = location.pathname.replace(/\/+$/, '') || '/';
   if (legalPath === '/privacidad') { openLegalDoc('privacy'); return; }
   if (legalPath === '/terminos') { openLegalDoc('terms'); return; }
+  if (legalPath === '/terminos-carreras') { openLegalDoc('carreras'); return; }
   // Enlace bonito de carrera (/<slug>, 2026-12-11): abre la página
   // pública de esa carrera, igual que ?race=<id>. Funciona en el
   // dominio principal y en carreras.onlyclick.com.mx. Solo un segmento
@@ -4121,6 +4122,66 @@ const LEGAL_DOCS = {
 <p>OnlyClick opera desde México y usa proveedores ubicados en Estados Unidos (Supabase, Vercel, Google y Clip). Cuando tus datos se procesan en esos servicios, se transfieren conforme a los mecanismos reconocidos por las leyes de privacidad aplicables.</p>
 <h3>11. Cambios a este aviso</h3>
 <p>Podemos actualizar este aviso cuando lancemos funciones, cambien las regulaciones o cambien proveedores. Avisaremos los cambios materiales por correo o dentro de la plataforma antes de que entren en vigor. La fecha al inicio refleja la versión más reciente.</p>` },
+  carreras: { title: "Términos y Condiciones — OnlyClick Carreras", html: `<h2>Términos y Condiciones — OnlyClick Carreras</h2>
+<p>Última actualización: 12 de diciembre de 2026.</p>
+<p>Estos términos aplican al área de carreras de OnlyClick (carreras.onlyclick.com.mx): inscripciones en línea, boleto con QR, entrega de kits, resultados y tiempos. Están escritos en lenguaje claro; si algo no se entiende, escríbenos por WhatsApp al 644 453 1015.</p>
+<h3>1. Qué es OnlyClick Carreras</h3>
+<p>OnlyClick Carreras es una plataforma para publicar carreras e inscribirse en línea. <strong>El organizador de cada carrera es el responsable del evento</strong>: la ruta, la fecha, la hora, los premios, la seguridad y todo lo que pase el día de la carrera. OnlyClick pone la herramienta de inscripción, el boleto con QR y, cuando el organizador lo contrata, el cronometraje con QR y las fotos.</p>
+<h3>2. Inscripciones y pago</h3>
+<ul>
+<li>Te inscribes creando tu cuenta y pagando en línea con tarjeta u OXXO, a través de Clip, de forma segura. Nunca guardamos los datos de tu tarjeta.</li>
+<li>Al precio de la inscripción se le suma el <strong>cargo por servicio bancario</strong> (la comisión de la pasarela de pago), que paga el atleta. El total que vas a pagar se te muestra antes de confirmar; no hay cargos sorpresa después.</li>
+<li><strong>Tu inscripción queda confirmada solo cuando el pago se confirma.</strong> Con tarjeta suele ser en minutos; con OXXO puede tardar horas y hasta 1 o 2 días hábiles. Mientras el pago no se confirme, tu lugar y tu número de dorsal no están apartados.</li>
+<li>Si la carrera tiene cupo y se llena, las inscripciones se cierran. Si tiene fecha límite, después de esa fecha ya no te puedes inscribir en línea.</li>
+<li>Tu número de dorsal se asigna en orden de pago confirmado.</li>
+</ul>
+<h3>3. Boleto con QR y entrega de kits</h3>
+<ul>
+<li>Al confirmarse tu pago, en tu cuenta, en «Mis inscripciones», te aparece tu <strong>boleto con código QR</strong> y tu número de dorsal. Ese QR es personal: no lo compartas, porque quien lo presente puede recoger tu kit.</li>
+<li>Para recoger tu kit enseñas el QR desde tu teléfono o en captura de pantalla. El organizador lo escanea y queda marcada la entrega; el mismo QR no se puede usar dos veces.</li>
+<li>El lugar, la fecha y el horario de entrega de kits los pone el organizador en la página de la carrera. Si no recoges tu kit en ese horario, es con el organizador, no con OnlyClick.</li>
+</ul>
+<h3>4. Carta responsiva</h3>
+<p>Al inscribirte aceptas la <strong>carta responsiva digital</strong> de la carrera: declaras que estás en condiciones físicas de participar, que asumes el riesgo propio de la actividad deportiva y que autorizas el uso de tu imagen en las fotos del evento. La aceptación queda registrada con fecha y hora en tu inscripción. Si no estás de acuerdo, no completes la inscripción.</p>
+<h3>5. Cancelaciones y reembolsos</h3>
+<ul>
+<li><strong>Los reembolsos los decide el organizador</strong> de cada carrera, según sus reglas. OnlyClick procesa el reembolso cuando el organizador lo autoriza.</li>
+<li>Si el organizador cancela la carrera, él decide si reembolsa, reprograma o transfiere tu inscripción a otra fecha, y debe avisarte. OnlyClick le ayuda a comunicarlo por la plataforma.</li>
+<li>El cargo por servicio bancario puede no ser reembolsable, porque lo cobra la pasarela de pago y no se devuelve.</li>
+<li>Si pagaste y tu inscripción no se confirmó (por ejemplo, pagaste en OXXO después de la fecha límite), escríbenos por WhatsApp y lo revisamos contigo y con el organizador.</li>
+</ul>
+<h3>6. Cambios de fecha o de lugar</h3>
+<p>Si el organizador cambia la fecha, la hora o el lugar de la carrera, debe avisarlo por la plataforma y por sus canales. Tu inscripción sigue valiendo para la nueva fecha, salvo que el organizador diga otra cosa. OnlyClick no es responsable de esos cambios, pero te avisamos en cuanto el organizador los publique.</p>
+<h3>7. Resultados y tiempos con QR</h3>
+<ul>
+<li>Cuando la carrera tiene cronometraje con QR, tu tiempo se registra al escanear el QR de tu dorsal en la meta.</li>
+<li>Los tiempos y lugares son <strong>de referencia</strong>: pueden corregirse si hay un error de lectura, un dorsal tapado o una reclamación. El resultado oficial lo valida el organizador.</li>
+<li>Si tu tiempo no aparece o está mal, repórtalo al organizador el mismo día de la carrera, cuando todavía se puede revisar.</li>
+</ul>
+<h3>8. Fotos del evento</h3>
+<p>Cuando OnlyClick cubre las fotos de la carrera, podrás buscarlas por tu número de dorsal o por selfie y comprarlas en onlyclick.com.mx. Al inscribirte autorizas que tu imagen aparezca en esas fotos, como dice la carta responsiva. Los álbumes se borran 60 días después del evento, así que descarga tus fotos antes.</p>
+<h3>9. Carreras solo informativas</h3>
+<p>Algunas carreras aparecen en el calendario solo como información, con la marca «Inscripción presencial». En esos casos <strong>la inscripción es directamente con el organizador</strong>, fuera de OnlyClick: nosotros no cobramos, no generamos boleto y no respondemos por esa inscripción. La página de la carrera dice dónde inscribirse.</p>
+<h3>10. Responsabilidades del organizador</h3>
+<ul>
+<li>Publicar información verdadera: fecha, lugar, distancias, precios, cupo, premios y entrega de kits.</li>
+<li>Realizar el evento como lo anunció, con la seguridad y los permisos que correspondan.</li>
+<li>Entregar los kits y premios ofrecidos y atender las reclamaciones de los corredores.</li>
+<li>Decidir y comunicar cancelaciones, cambios y reembolsos.</li>
+</ul>
+<h3>11. Responsabilidades del corredor</h3>
+<ul>
+<li>Inscribirte con tus datos verdaderos y en la categoría que te corresponde.</li>
+<li>Cuidar tu boleto con QR y presentarlo para recoger tu kit.</li>
+<li>Llegar a tiempo, seguir la ruta y las indicaciones del organizador, y correr con tu dorsal visible para que te registren el tiempo y salgas en las fotos.</li>
+<li>Participar solo si estás en condiciones de salud para hacerlo.</li>
+</ul>
+<h3>12. Tus datos personales</h3>
+<p>Tus datos de inscripción (nombre, correo, categoría, talla, contacto de emergencia) se usan para operar la carrera y se comparten con el organizador de esa carrera, que los necesita para entregar kits y publicar resultados. El detalle completo está en nuestro <button type="button" class="linklike" onclick="openLegalDoc('privacy')">Aviso de Privacidad</button>. No vendemos tus datos.</p>
+<h3>13. Contacto</h3>
+<p>Para dudas de la plataforma, tu cuenta o tu pago: WhatsApp 644 453 1015. Para dudas del evento (ruta, kits, premios, cambios): directamente con el organizador, cuyo WhatsApp aparece en la página de su carrera.</p>
+<h3>14. Cambios en estos términos</h3>
+<p>Podemos actualizar estos términos cuando lancemos funciones nuevas o cambien las reglas aplicables. Avisaremos los cambios importantes dentro de la plataforma. Si sigues usando OnlyClick Carreras después del aviso, aceptas la nueva versión. Estos términos se rigen por las leyes de México.</p>` },
 };
 function openLegalDoc(key) {
   const doc = LEGAL_DOCS[key]; if (!doc) return;
@@ -6636,6 +6697,8 @@ const legalTermsRow = $('#legalTermsRow');
 if (legalTermsRow) legalTermsRow.onclick = () => openLegalDoc('terms');
 const legalPrivacyRow = $('#legalPrivacyRow');
 if (legalPrivacyRow) legalPrivacyRow.onclick = () => openLegalDoc('privacy');
+const legalCarrerasRow = $('#legalCarrerasRow');
+if (legalCarrerasRow) { legalCarrerasRow.style.display = isCarrerasHost() ? '' : 'none'; legalCarrerasRow.onclick = () => openLegalDoc('carreras'); }
 const legalModalClose = $('#legalModalClose');
 if (legalModalClose) legalModalClose.onclick = closeLegalDoc;
 const legalModalX = $('#legalModalX');
@@ -7140,7 +7203,7 @@ initToTopBtn();
 // El botón vive abajo a la IZQUIERDA (el de "volver arriba" está a la
 // derecha) y abre un modal con buscador + acordeón de preguntas.
 // Si la respuesta no está, el botón de WhatsApp abre el chat de Orlan.
-const HELP_FAQ = [
+const HELP_FAQ_FOTOS = [
   { q: '¿Cómo busco mis fotos por número de dorsal?', a: 'En el álbum, pica «Buscar por selfie o dorsal», escribe tu número de dorsal y te salen solo tus fotos, sin revisar una por una.' },
   { q: '¿Cómo busco mis fotos por selfie?', a: 'En el álbum, pica «Buscar por selfie o dorsal», luego «Por selfie»: tómate una foto o elige una de tu galería. Tu selfie solo se usa para buscar, no se guarda.' },
   { q: '¿Cuánto cuesta cada foto?', a: 'El precio lo pone el fotógrafo de cada evento y se ve en la foto.' },
@@ -7152,13 +7215,33 @@ const HELP_FAQ = [
   { q: 'Soy fotógrafo, ¿cómo vendo mis fotos aquí?', a: 'En el inicio pica «Soy fotógrafo, quiero unirme a OnlyClick» y llena el formulario. Revisamos tu solicitud y te avisamos.' },
   { q: '¿Cómo creo mi cuenta?', a: 'Pica «Crear cuenta» y regístrate con tu correo y una contraseña. Para entrar solo necesitas tu correo y contraseña.' },
 ];
+
+// Ayuda del área de CARRERAS (Orlan 2026-12-12): en el subdominio el
+// botón "? Ayuda" responde dudas de inscripciones, no de fotos.
+const HELP_FAQ_CARRERAS = [
+  { q: '¿Cómo me inscribo a una carrera?', a: 'En el calendario pica la carrera, elige tu distancia y categoría, llena tus datos, acepta la carta responsiva y paga con tarjeta u OXXO. Tu inscripción queda confirmada cuando el pago se confirma.' },
+  { q: '¿Dónde está mi boleto con QR?', a: 'En tu cuenta, en «Mis inscripciones»: abre tu carrera y ahí está tu boleto con QR y tu número de dorsal. Enséñalo desde tu teléfono o en captura de pantalla.' },
+  { q: '¿Cómo recojo mi kit?', a: 'En el lugar y horario que dice la página de la carrera, enseñando tu boleto con QR. El organizador lo escanea y te entrega tu kit y tu dorsal.' },
+  { q: 'Pagué en OXXO y no aparece mi inscripción, ¿qué hago?', a: 'El pago en OXXO puede tardar horas y hasta 1 o 2 días hábiles en confirmarse. Cuando se confirme, tu inscripción y tu boleto aparecen solos en «Mis inscripciones».' },
+  { q: '¿Cómo veo mis resultados y mi tiempo?', a: 'En la página de la carrera, cuando el organizador publique los resultados. Si la carrera tuvo cronometraje con QR, tu tiempo se registró al escanear tu dorsal en la meta.' },
+  { q: '¿Cómo me llegan los avisos del organizador?', a: 'Activa las notificaciones en «Mi cuenta» y te llegan al teléfono los avisos de tus carreras: entrega de kits, cambios de horario y resultados.' },
+  { q: '¿Dónde veo las fotos de la carrera?', a: 'En onlyclick.com.mx, busca el álbum del evento y encuentra tus fotos por tu número de dorsal o por selfie.' },
+  { q: 'La carrera dice «Inscripción presencial», ¿cómo me inscribo?', a: 'Esa carrera no se inscribe en línea: la página dice dónde inscribirte directamente con el organizador.' },
+  { q: '¿Cómo contacto al organizador?', a: 'En la página de la carrera está su botón de WhatsApp. Para dudas de tu cuenta o tu pago, escríbenos a nosotros por el botón de abajo.' },
+  { q: 'Soy organizador, ¿cómo publico mi carrera?', a: 'Crea tu cuenta como organizador y OnlyClick la aprueba. Ya aprobada, en «Mis carreras» creas tu carrera con inscripciones en línea y recibes el precio íntegro.' },
+];
+function helpFaqForHost() { return isCarrerasHost() ? HELP_FAQ_CARRERAS : HELP_FAQ_FOTOS; }
+function helpWhatsAppUrl() {
+  const text = isCarrerasHost() ? 'Hola, tengo una duda sobre las carreras de OnlyClick.' : 'Hola, tengo una duda sobre OnlyClick.';
+  return 'https://wa.me/526444531015?text=' + encodeURIComponent(text);
+}
 const HELP_WHATSAPP_URL = 'https://wa.me/526444531015?text=' + encodeURIComponent('Hola, tengo una duda sobre OnlyClick.');
 function renderHelpFaq(filter) {
   const list = $('#helpFaqList'); if (!list) return;
   const q = (filter || '').trim().toLowerCase();
   list.innerHTML = '';
   let shown = 0;
-  HELP_FAQ.forEach(item => {
+  helpFaqForHost().forEach(item => {
     if (q && !(item.q.toLowerCase().includes(q) || item.a.toLowerCase().includes(q))) return;
     shown++;
     const wrap = document.createElement('div');
@@ -7173,6 +7256,8 @@ function renderHelpFaq(filter) {
   const noRes = $('#helpNoResults'); if (noRes) noRes.style.display = shown ? 'none' : '';
 }
 function openHelpModal() {
+  const t = $('#helpTitle'); if (t) t.textContent = isCarrerasHost() ? 'Ayuda de carreras' : 'Ayuda';
+  const sp = $('#helpSearch'); if (sp) sp.placeholder = isCarrerasHost() ? 'Busca tu duda... (p. ej. boleto, kit, pago)' : 'Busca tu duda... (p. ej. dorsal, pago, selfie)';
   renderHelpFaq('');
   const s = $('#helpSearch'); if (s) s.value = '';
   const m = $('#helpModal'); if (m) m.style.display = 'flex';
@@ -7186,7 +7271,7 @@ function initHelpBtn() {
   const x = $('#helpModalX'); if (x) x.onclick = closeHelpModal;
   const close = $('#helpModalClose'); if (close) close.onclick = closeHelpModal;
   const wa = $('#helpWhatsAppBtn');
-  if (wa) wa.onclick = () => window.open(HELP_WHATSAPP_URL, '_blank');
+  if (wa) wa.onclick = () => window.open(helpWhatsAppUrl(), '_blank');
   const m = $('#helpModal');
   if (m) m.addEventListener('click', (e) => { if (e.target === m) closeHelpModal(); });
   renderHelpFaq('');
