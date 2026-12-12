@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211e'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211f'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -205,4 +205,94 @@ test('pestaña Calendario solo en carreras, no en la principal', () => {
     'sin acceso de navegación al calendario en la principal');
   assert.ok(indexHtml.includes('id="view-calendar"'), 'la vista calendario no se borra');
   assert.ok(appJs.includes('b.textContent = \'Carreras\';'), 'en el subdominio se llama Carreras');
+});
+
+test('Mis inscripciones y Mi cuenta son secciones separadas en carreras', () => {
+  // Botones de navegación con su sección (superior e inferior).
+  assert.strictEqual((indexHtml.match(/data-account-section="panel"/g) || []).length, 2,
+    'Mis inscripciones/Mis carreras = sección panel');
+  assert.strictEqual((indexHtml.match(/data-account-section="cuenta"/g) || []).length, 2,
+    'Cuenta = sección cuenta');
+  assert.ok(indexHtml.includes('id="profileCard"'), 'tarjeta de cuenta identificable');
+  assert.ok(indexHtml.includes('id="legalSec"') && indexHtml.includes('id="legalList"'),
+    'legal identificable para mostrarlo solo en Mi cuenta');
+  assert.ok(indexHtml.includes('Términos y condiciones') && indexHtml.includes('Aviso de privacidad'),
+    'apartados legales presentes');
+  assert.ok(indexHtml.includes('id="profileLogout"'), 'cerrar sesión en la tarjeta de cuenta');
+  // Ya no es la misma vista con scroll hasta la tarjeta.
+  assert.ok(!appJs.includes("const c = document.getElementById(org ? 'view-organizer' : 'myRegsCard');"),
+    'sin scroll a la tarjeta como pseudo-separación');
+  assert.ok(appJs.includes("showView(b.dataset.view, b.dataset.accountSection)"),
+    'la navegación lleva su sección');
+  assert.ok(appJs.includes("pushNav({ view: v, section: v === 'account' ? accountSection : undefined })"),
+    'historial recuerda la sección');
+  assert.ok(appJs.includes('showView(st.view, st.section);'), 'atrás restaura la sección');
+});
+
+test('applyAccountSection: atleta, organizador y dueño ven solo su sección', () => {
+  const start = appJs.indexOf('function applyAccountSection() {');
+  const end = appJs.indexOf('function showView(v, section) {');
+  assert.ok(start > 0 && end > start, 'applyAccountSection presente');
+  const code = appJs.slice(start, end);
+  function run({ host, me, section }) {
+    const els = {};
+    for (const id of ['legalSec', 'legalList', 'profileCard', 'pushAcctCard', 'rewardsBtn',
+      'myRegsCard', 'view-organizer', 'view-photographer']) els[id] = { style: {} };
+    const document = { getElementById: id => els[id] || null };
+    const factory = new Function('document', 'me', 'isCarrerasHost', 'section',
+      'let accountSection = section;\n' + code + '\napplyAccountSection();');
+    factory(document, me, () => host === 'carreras', section);
+    return Object.fromEntries(Object.entries(els).map(([k, v]) => [k, v.style.display]));
+  }
+  const atleta = { role: 'athlete', isOwner: false };
+  const org = { role: 'organizer', isOwner: false };
+  const dueno = { role: 'athlete', isOwner: true };
+  // Atleta en Mis inscripciones: SOLO inscripciones.
+  let d = run({ host: 'carreras', me: atleta, section: 'panel' });
+  assert.strictEqual(d.myRegsCard, '');
+  assert.strictEqual(d.profileCard, 'none');
+  assert.strictEqual(d.legalSec, 'none'); assert.strictEqual(d.legalList, 'none');
+  assert.strictEqual(d['view-organizer'], 'none');
+  // Atleta en Mi cuenta: nombre/cerrar sesión + legal, sin inscripciones.
+  d = run({ host: 'carreras', me: atleta, section: 'cuenta' });
+  assert.strictEqual(d.profileCard, '');
+  assert.strictEqual(d.legalSec, ''); assert.strictEqual(d.legalList, '');
+  assert.strictEqual(d.myRegsCard, 'none');
+  assert.strictEqual(d['view-organizer'], 'none');
+  // Organizador en Mis carreras: SOLO su panel.
+  d = run({ host: 'carreras', me: org, section: 'panel' });
+  assert.strictEqual(d['view-organizer'], '');
+  assert.strictEqual(d.myRegsCard, 'none');
+  assert.strictEqual(d.profileCard, 'none');
+  assert.strictEqual(d.legalList, 'none');
+  // Dueño igual: panel de carreras, sin fotos ni cuenta mezclada.
+  d = run({ host: 'carreras', me: dueno, section: 'panel' });
+  assert.strictEqual(d['view-organizer'], '');
+  assert.strictEqual(d['view-photographer'], 'none');
+  assert.strictEqual(d.myRegsCard, 'none');
+  // Organizador/dueño en Mi cuenta: cuenta + legal, sin panel.
+  for (const me of [org, dueno]) {
+    d = run({ host: 'carreras', me, section: 'cuenta' });
+    assert.strictEqual(d.profileCard, '');
+    assert.strictEqual(d.legalList, '');
+    assert.strictEqual(d['view-organizer'], 'none');
+  }
+  // Principal: no esconde legal ni toca la cuenta de fotos.
+  d = run({ host: 'principal', me: atleta, section: 'panel' });
+  assert.strictEqual(d.legalSec, ''); assert.strictEqual(d.legalList, '');
+  assert.strictEqual(d.profileCard, undefined);
+  assert.strictEqual(d.myRegsCard, undefined);
+});
+
+test('showView carga solo lo de la sección abierta en carreras', () => {
+  assert.ok(appJs.includes("if (v === 'account') applyAccountSection();"));
+  assert.ok(appJs.includes("const panel = !isCarrerasHost() || accountSection === 'panel';"));
+  assert.ok(appJs.includes("if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer();"),
+    'panel organizador solo en Mis carreras (principal igual)');
+  assert.ok(appJs.includes("if (v === 'account' && me && (!isCarrerasHost() || (panel && me.role !== 'organizer' && !me.isOwner))) loadMyRegistrations();"),
+    'inscripciones solo en su sección (principal igual)');
+  assert.ok(appJs.includes("showView('account', isCarrerasHost() ? 'panel' : undefined)"),
+    'menú del avatar abre la sección panel en carreras');
+  assert.ok(appJs.includes('<button id="umAccount">Mi cuenta</button>'),
+    'menú del avatar también lleva a Mi cuenta');
 });
