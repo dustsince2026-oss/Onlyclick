@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261212b', html.includes('/app.js?v=20261212b'));
+  check('frontend: index.html usa /app.js?v=20261212c', html.includes('/app.js?v=20261212c'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -1403,6 +1403,32 @@ const REG_BODY = (over) => Object.assign({
   check('informativa: tarjeta del calendario marca Inscripción presencial y Ver información', appJs.includes('Inscripción presencial') && appJs.includes('Ver información →'));
   check('informativa: página pública muestra el texto sin formulario de pago', appJs.includes('r.infoOnly') && appJs.includes('Dónde inscribirse / información</strong>'));
   check('informativa: migración SQL presente', fs.existsSync(path.join(__dirname, '..', 'migration-carreras-informativas-2026-12-12.sql')));
+
+  // ================= 12. El dueño crea carreras =================
+  section = '12-dueno-crea';
+  console.log('\n[12] El dueño también crea carreras (2026-12-12)');
+  const ownerInfo = await callErr('race-create', { name: 'CICE Informativa del Dueño', eventDate: '2026-12-20', location: 'CICE, Ensenada', distances: [{ label: '6K' }], infoOnly: true, infoText: INFO_TXT }, 1);
+  check('dueño: crea carrera informativa → 201, organizerId = dueño', ownerInfo.ok && ownerInfo.result.status === 201 && ownerInfo.result.data.race.organizerId === 1 && ownerInfo.result.data.race.infoOnly === true, ownerInfo.result && ownerInfo.result.data);
+  const ownerRaceId = ownerInfo.ok ? ownerInfo.result.data.race.id : null;
+  check('dueño: no se auto-notifica al crear su carrera', !(readDb().announcements || []).some(a => String(a.title || '').includes('CICE Informativa del Dueño')));
+  const ownerPubList = await callErr('races', {}, null);
+  const ownerRow = ownerPubList.ok ? (ownerPubList.result.data.races || []).find(r => r.id === ownerRaceId) : null;
+  check('dueño: su carrera sale en el calendario público con su nombre', !!ownerRow && ownerRow.infoOnly === true && ownerRow.open === false && !!ownerRow.organizerName, ownerRow);
+  const ownerMine = await callErr('organizer-races', {}, 1);
+  check('dueño: organizer-races lista las suyas para editarlas', ownerMine.ok && (ownerMine.result.data.races || []).some(r => r.id === ownerRaceId), ownerMine.result && ownerMine.result.data);
+  const ownerEdit = await callErr('race-update', { raceId: ownerRaceId, description: 'Editada por el dueño' }, 1);
+  check('dueño: edita su carrera', ownerEdit.ok && ownerEdit.result.data.race.description === 'Editada por el dueño', ownerEdit.result && ownerEdit.result.data);
+  const orgTouchOwner = await callErr('race-update', { raceId: ownerRaceId, description: 'Cambio del organizador' }, orgId);
+  check('dueño: un organizador NO toca la carrera del dueño (403)', !orgTouchOwner.ok && orgTouchOwner.status === 403, orgTouchOwner);
+  const orgDeleteOwner = await callErr('race-delete', { raceId: ownerRaceId }, orgId);
+  check('dueño: un organizador NO borra la carrera del dueño (403)', !orgDeleteOwner.ok && orgDeleteOwner.status === 403, orgDeleteOwner);
+  const ownerRegs = await callErr('race-registrations', {}, 1, { raceId: ownerRaceId });
+  check('dueño: ve inscritos de su carrera', ownerRegs.ok && ownerRegs.result.data.race.id === ownerRaceId, ownerRegs.result && ownerRegs.result.data);
+  const ownerNormal = await callErr('race-create', { name: 'Carrera Normal del Dueño', eventDate: '2027-01-10', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 200 }] }, 1);
+  check('dueño: también crea carrera normal con inscripción', ownerNormal.ok && ownerNormal.result.data.race.open !== false && ownerNormal.result.data.race.organizerId === 1, ownerNormal.result && ownerNormal.result.data);
+  const ownerDelete = await callErr('race-delete', { raceId: ownerNormal.ok ? ownerNormal.result.data.race.id : -1 }, 1);
+  check('dueño: borra su carrera sin pagados', ownerDelete.ok && ownerDelete.result.data.ok === true, ownerDelete);
+  check('dueño: frontend panel del dueño en carreras con Crear carrera', appJs.includes('ownerRacePanel') && appJs.includes('function ownerRaceMode') && appJs.includes("loadOrganizer(false, '#ownerRacePanel')") && appJs.includes('reloadOrgPanel'));
 
 
   cleanup();
