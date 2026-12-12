@@ -869,12 +869,11 @@ function carrerasUrl() {
   if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) return 'https://carreras.onlyclick.com.mx';
   return location.origin + '/';
 }
-// Etiqueta cruzada (2026-12-11, Orlan): arriba a la derecha, justo
-// debajo de la barra superior, pegada a la orilla, en su propio
-// renglón para no tapar nada y que se vaya con el scroll (la vertical
-// fija en medio estorbaba para leer). En carreras es dorada ("Busca
-// tus fotos en OnlyClick"); en la principal es verde ("Inscríbete a
-// carreras").
+// Etiqueta cruzada (2026-12-12, Orlan): FLOTANTE arriba a la
+// derecha, justo debajo de la barra superior, pegada a la orilla, y
+// que NO se esconda al bajar la página (sticky bajo el header, que
+// también es sticky). En carreras es dorada ("Busca tus fotos en
+// OnlyClick"); en la principal es verde ("Inscríbete a carreras").
 function applyCrossLinkTab() {
   if (document.getElementById('crossLinkTab')) return;
   const a = document.createElement('a');
@@ -894,6 +893,14 @@ function applyCrossLinkTab() {
   const header = document.querySelector('header');
   if (header && header.parentNode) header.parentNode.insertBefore(wrap, header.nextSibling);
   else document.body.insertBefore(wrap, document.body.firstChild);
+  // La etiqueta flotante se pega justo debajo del header sticky: su
+  // top es la altura real del header (cambia entre principal/carreras
+  // y móvil/escritorio), medida aquí y al cambiar el tamaño.
+  const syncHeaderH = () => {
+    if (header) document.documentElement.style.setProperty('--header-h', header.offsetHeight + 'px');
+  };
+  syncHeaderH();
+  window.addEventListener('resize', syncHeaderH);
 }
 // Etiqueta de rol según la página: en carreras el fotógrafo trabaja
 // como deportista (su panel vive en la principal) y el dueño se dice
@@ -1249,7 +1256,7 @@ function raceDistText(d) {
   const eff = raceDistPrice(d);
   const base = Number(d.priceMxn || 0);
   if (raceDistEarlyActive(d)) return esc(d.label) + ' $' + eff + ' · pronto pago hasta el ' + esc(fmtFechaCorta(d.earlyUntil)) + ', luego $' + base;
-  return esc(d.label) + ' $' + eff;
+  return eff > 0 ? esc(d.label) + ' $' + eff : esc(d.label); // informativa sin precio (2026-12-12)
 }
 // Categorías por distancia (2026-12-09, Orlan): las bandas fijas de
 // siempre son la base por defecto; el organizador puede cambiar los
@@ -1338,11 +1345,11 @@ function raceCard(r) {
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
     ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
-      <strong>${esc(r.name)}</strong> <span class="badge official">Inscripciones</span>
+      <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Inscripción presencial' : 'Inscripciones'}</span>
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
-      <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
-      <span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>
-      <span class="event-cta">Inscribirme →</span>
+      <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${!r.infoOnly && minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
+      ${r.infoOnly ? `<span class="muted">${esc(r.infoText || 'Inscripción presencial.')}</span>` : `<span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>`}
+      <span class="event-cta">${r.infoOnly ? 'Ver información →' : 'Inscribirme →'}</span>
     </div></div>`;
 }
 function bindRaceCards() {
@@ -1377,7 +1384,11 @@ async function loadRace(raceId) {
     }
   }
   let formHtml = '';
-  if (!r.open) {
+  if (r.infoOnly) {
+    // Carrera informativa (2026-12-12): sin inscripción en línea; el
+    // texto de dónde inscribirse va bien visible.
+    formHtml = `<p><span class="badge official">Inscripción presencial</span></p><p><strong>Dónde inscribirse / información</strong></p><p>${esc(r.infoText || 'La inscripción es presencial.')}</p>`;
+  } else if (!r.open) {
     formHtml = r.status === 'paused'
       ? '<p class="muted">Las inscripciones de esta carrera están en pausa por el momento. Vuelve a intentarlo más tarde.</p>'
       : '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
@@ -1424,10 +1435,10 @@ async function loadRace(raceId) {
     <h3>${esc(r.name)}</h3>
     <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}
-    ${deadline}${cupo}
+    ${r.infoOnly ? '' : deadline + cupo}
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
     <p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>
-    <p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>
+    ${r.infoOnly ? '' : `<p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>`}
     ${deleteRaceHtml}
   </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
   regCoupon = null;
@@ -1776,6 +1787,12 @@ async function loadOrganizer(onlyRender) {
       <input id="rcDeadline" type="date">
       <label class="muted">Portada de la carrera (opcional)</label>
       <input id="rcCover" type="file" accept="image/*">
+      <label><input id="rcInfoOnly" type="checkbox" onchange="document.getElementById('rcInfoTextWrap').classList.toggle('hidden', !this.checked)"> Solo informativa (sin inscripción en línea)</label>
+      <p class="muted">Sale en el calendario con su información, pero nadie se inscribe ni paga en línea: la inscripción es presencial (ej. con donativo). Las distancias pueden ir sin precio.</p>
+      <div id="rcInfoTextWrap" class="hidden">
+        <label class="muted">Dónde inscribirse / información</label>
+        <textarea id="rcInfoText" rows="3" placeholder="Ej. Inscripciones en oficinas CICE y Calicopy. Participa con tu donativo: Kilo, Lata o Litro. Más información al 646 136 5550."></textarea>
+      </div>
       <label><input id="rcOnsite" type="checkbox" onchange="document.getElementById('rcFeeZone').classList.toggle('hidden', !this.checked)"> Venta en sitio el día de la carrera</label>
       <p class="muted">Si la prendes, en tu panel aparece el modo "Venta en sitio" para vender inscripciones en la mesa de registro (efectivo o tarjeta). Puedes prenderla o apagarla cuando quieras en Editar.</p>
       <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
@@ -1801,7 +1818,7 @@ async function loadOrganizer(onlyRender) {
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
       ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
-      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
+      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.infoOnly ? '<span class="badge official">Inscripción presencial</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
       ${raceTimingBoxHtml(r)}
@@ -1830,6 +1847,12 @@ async function loadOrganizer(onlyRender) {
           <option value="paused"${r.status === 'paused' ? ' selected' : ''}>En pausa</option>
           <option value="closed"${r.status === 'closed' ? ' selected' : ''}>Cerrada</option>
         </select>
+        <label><input id="reInfoOnly-${Number(r.id)}" type="checkbox"${r.infoOnly ? ' checked' : ''} onchange="document.getElementById('reInfoTextWrap-${Number(r.id)}').classList.toggle('hidden', !this.checked)"> Solo informativa (sin inscripción en línea)</label>
+        <p class="muted">Sale en el calendario con su información, pero nadie se inscribe ni paga en línea: la inscripción es presencial.</p>
+        <div id="reInfoTextWrap-${Number(r.id)}" class="${r.infoOnly ? '' : 'hidden'}">
+          <label class="muted">Dónde inscribirse / información</label>
+          <textarea id="reInfoText-${Number(r.id)}" rows="3" placeholder="Ej. Inscripciones en oficinas CICE y Calicopy. Participa con tu donativo: Kilo, Lata o Litro. Más información al 646 136 5550.">${esc(r.infoText || '')}</textarea>
+        </div>
         <label><input id="reOnsite-${Number(r.id)}" type="checkbox"${r.onsiteSale ? ' checked' : ''} onchange="document.getElementById('reFeeZone-${Number(r.id)}').classList.toggle('hidden', !this.checked)"> Venta en sitio el día de la carrera</label>
         <p class="muted">Prendida: en "Ver inscritos" aparece el modo "Venta en sitio" para vender en la mesa (efectivo o tarjeta). Apagada: nadie puede vender en sitio en esta carrera.</p>
         <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
@@ -1918,6 +1941,8 @@ async function saveRaceEdit(raceId) {
     onsiteSale: !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked),
     onsiteFeeZone: (() => { const on = !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked); if (!on) return ''; const picked = document.querySelector('input[name="reFeeZone-' + raceId + '"]:checked'); return picked ? picked.value : ''; })(),
     timingQr: !!($('#reTiming-' + raceId) && $('#reTiming-' + raceId).checked),
+    infoOnly: !!($('#reInfoOnly-' + raceId) && $('#reInfoOnly-' + raceId).checked),
+    infoText: ($('#reInfoText-' + raceId) ? $('#reInfoText-' + raceId).value.trim() : ''),
     distances,
   };
   // Con la cuota ya pagada no hace falta elegir zona de nuevo (el
@@ -1947,11 +1972,14 @@ async function deleteRace(raceId, confirmedCount) {
 async function submitRaceCreate(e) {
   e.preventDefault();
   const st = $('#rcStatus');
+  const rcInfoOnly = !!($('#rcInfoOnly') && $('#rcInfoOnly').checked);
+  const rcInfoText = ($('#rcInfoText') ? $('#rcInfoText').value.trim() : '');
+  if (rcInfoOnly && !rcInfoText) { if (st) st.textContent = 'Escribe dónde inscribirse / información para la carrera informativa.'; return; }
   const distances = [];
   for (let i = 1; i <= 4; i++) {
     const label = ($('#rcD' + i + 'L').value || '').trim();
-    const price = Number($('#rcD' + i + 'P').value);
-    if (label && Number.isFinite(price) && price > 0) {
+    const price = $('#rcD' + i + 'P').value === '' ? 0 : Number($('#rcD' + i + 'P').value);
+    if (label && Number.isFinite(price) && (price > 0 || rcInfoOnly)) {
       const d = { label, priceMxn: price };
       const earlyPrice = Number($('#rcD' + i + 'E').value);
       const earlyUntil = ($('#rcD' + i + 'U').value || '').trim();
@@ -1978,7 +2006,7 @@ async function submitRaceCreate(e) {
       distances.push(d);
     }
   }
-  if (!distances.length) { if (st) st.textContent = 'Agrega al menos una distancia con su precio.'; return; }
+  if (!distances.length) { if (st) st.textContent = rcInfoOnly ? 'Agrega al menos una distancia.' : 'Agrega al menos una distancia con su precio.'; return; }
   const rcOnsiteOn = !!($('#rcOnsite') && $('#rcOnsite').checked);
   const rcFeeZone = rcOnsiteOn ? (((document.querySelector('input[name="rcFeeZone"]:checked') || {}).value) || '') : '';
   if (rcOnsiteOn && !rcFeeZone) { if (st) st.textContent = 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).'; return; }
@@ -1995,6 +2023,8 @@ async function submitRaceCreate(e) {
     onsiteSale: rcOnsiteOn,
     onsiteFeeZone: rcFeeZone,
     timingQr: !!($('#rcTiming') && $('#rcTiming').checked),
+    infoOnly: rcInfoOnly,
+    infoText: rcInfoText,
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
