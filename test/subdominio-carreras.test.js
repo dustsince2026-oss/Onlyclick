@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211h'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211j'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -155,7 +155,7 @@ test('carrerasUrl: la etiqueta de la principal lleva al subdominio', () => {
   assert.strictEqual(loadSlugFns('localhost', 'http://localhost:3000').carrerasUrl(), 'http://localhost:3000/');
 });
 
-test('etiquetas cruzadas en la orilla, ambas páginas', () => {
+test('etiquetas cruzadas arriba a la derecha, ambas páginas', () => {
   assert.ok(appJs.includes('function applyCrossLinkTab() {'), 'función de etiqueta presente');
   assert.ok(appJs.includes("a.className = 'cross-tab cross-tab-fotos';"), 'dorada en carreras');
   assert.ok(appJs.includes("a.className = 'cross-tab cross-tab-carreras';"), 'verde en principal');
@@ -164,7 +164,13 @@ test('etiquetas cruzadas en la orilla, ambas páginas', () => {
   assert.ok(appJs.includes('if (!isCarrerasHost()) applyCrossLinkTab();'), 'principal también la pone');
   assert.ok(indexHtml.includes('.cross-tab-fotos {'), 'CSS dorada');
   assert.ok(indexHtml.includes('.cross-tab-carreras {'), 'CSS verde');
-  assert.ok(indexHtml.includes('writing-mode: vertical-rl'), 'pegada a la orilla, vertical');
+  assert.ok(!indexHtml.includes('writing-mode: vertical-rl'), 'ya no vertical en medio (estorba)');
+  assert.ok(indexHtml.includes('.cross-tab-wrap { display: flex; justify-content: flex-end; }'),
+    'renglón propio arriba a la derecha, bajo la barra');
+  assert.ok(appJs.includes("header.parentNode.insertBefore(wrap, header.nextSibling)"),
+    'se inserta justo debajo del encabezado');
+  assert.ok(!/\.cross-tab \{[^}]*position: fixed/.test(indexHtml),
+    'no fija: se va con el scroll, no tapa contenido');
   assert.ok(!appJs.includes("a.id = 'photosBtn';"), 'ya no botón en el encabezado');
 });
 
@@ -187,8 +193,8 @@ test('sin panel de fotógrafo en carreras; roles claros', () => {
     'menú sin Panel fotógrafo en carreras');
   assert.ok(appJs.includes("opt.remove()"), 'sin crear cuenta de fotógrafo en carreras');
   assert.ok(appJs.includes('function loadOwnerCarreras() {'), 'panel del dueño solo carreras');
-  assert.ok(appJs.includes("box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees);"),
-    'dueño: organizadores/pagos/cuotas, nada de fotos');
+  assert.ok(appJs.includes("box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);"),
+    'dueño: organizadores/pagos/cuotas + cronometraje QR, nada de fotos');
   assert.ok(appJs.includes("b.textContent = (me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones';"),
     'etiqueta según rol');
   assert.ok(appJs.includes('>Mis carreras</button>'), 'pestaña organizador renombrada');
