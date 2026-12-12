@@ -71,6 +71,11 @@ let pendingCapError = ''; // error de tope de subida: se muestra al terminar de 
 let planReturnNotice = ''; // aviso de ?plan=pagado|error: se muestra en la pestaña Mi plan
 // Navegación con la flecha de atrás del teléfono (historial del navegador)
 let currentView = 'home';
+// En carreras, "Mi cuenta" y "Mis inscripciones/Mis carreras" son
+// secciones separadas de la vista cuenta (Orlan 2026-12-11): 'cuenta'
+// = nombre, cerrar sesión y legal; 'panel' = solo inscripciones del
+// atleta o solo el panel de carreras del organizador/dueño.
+let accountSection = 'cuenta';
 let suppressPush = false;
 let lightboxPushed = false;
 let lastBackAtHome = 0;
@@ -584,6 +589,7 @@ async function refreshAuth() {
       // Etiqueta clara según rol: organizador/dueño = Mis carreras,
       // atleta = Mis inscripciones.
       document.querySelectorAll('.nav-myregs').forEach(b => { b.textContent = (me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'; });
+      applyAccountSection();
       const initials = me.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'OC';
       sessionEl.innerHTML = `<button id="avatarBtn" class="avatar" aria-label="Mi cuenta">${esc(initials)}</button>`;
       renderUserMenu();
@@ -593,7 +599,7 @@ async function refreshAuth() {
       const rb = $('#rewardsBtn');
       if (rb) rb.onclick = () => showView('rewards');
       const rback = $('#rewardsBack');
-      if (rback) rback.onclick = () => showView('account');
+      if (rback) rback.onclick = () => showView('account', 'cuenta');
       updateNotificationsNav();
       refreshNotifBadge();
       checkRewardsOnce();
@@ -635,10 +641,12 @@ function renderUserMenu() {
   m.innerHTML = `<div class="um-name">Hola, ${esc(me.name)}</div>
     <div class="um-sub">${esc(me.email)} · ${roleLabel()}</div>
     ${!carreras && me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
-    ${carreras ? `<button id="umPanel">${(me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'}</button>` : ''}
+    ${carreras ? `<button id="umPanel">${(me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'}</button><button id="umAccount">Mi cuenta</button>` : ''}
     <button id="umLogout">Cerrar sesión</button>`;
   const up = m.querySelector('#umPanel');
-  if (up) up.onclick = () => { closeUserMenu(); showView('account'); };
+  if (up) up.onclick = () => { closeUserMenu(); showView('account', isCarrerasHost() ? 'panel' : undefined); };
+  const ua = m.querySelector('#umAccount');
+  if (ua) ua.onclick = () => { closeUserMenu(); showView('account', 'cuenta'); };
   m.querySelector('#umLogout').onclick = doLogout;
 }
 function closeUserMenu() { $('#userMenu').classList.add('hidden'); }
@@ -925,14 +933,9 @@ function applyCarrerasIdentity() {
   if (roleSel) { const opt = roleSel.querySelector('option[value="photographer"]'); if (opt) opt.remove(); }
   const note = document.getElementById('photoTakenNote');
   if (note) note.style.display = 'none';
-  // "Mis inscripciones" abre la cuenta y baja hasta su tarjeta.
-  document.querySelectorAll('.nav-myregs').forEach(b => b.addEventListener('click', () => {
-    setTimeout(() => {
-      const org = me && (me.role === 'organizer' || me.isOwner);
-      const c = document.getElementById(org ? 'view-organizer' : 'myRegsCard');
-      if (c) c.scrollIntoView({ block: 'start' });
-    }, 60);
-  }));
+  // "Mis inscripciones/Mis carreras" y "Mi cuenta" son secciones
+  // separadas (data-account-section + applyAccountSection), ya no la
+  // misma vista con scroll hasta la tarjeta.
 }
 function shareRace(raceId) {
   const r = orgRaces.find(x => Number(x.id) === Number(raceId));
@@ -6075,7 +6078,27 @@ async function searchPublicTiming() {
   }
 }
 
-function showView(v) {
+// Separación real en carreras (Orlan 2026-12-11): "Mis
+// inscripciones" muestra SOLO las inscripciones del atleta y "Mis
+// carreras" SOLO el panel del organizador/dueño; "Mi cuenta" muestra
+// nombre/datos, notificaciones, cerrar sesión y lo legal, sin la
+// lista duplicada. En la principal no toca nada.
+function applyAccountSection() {
+  const legal = [document.getElementById('legalSec'), document.getElementById('legalList')];
+  if (!isCarrerasHost() || !me) { legal.forEach(el => { if (el) el.style.display = ''; }); return; }
+  const panel = accountSection === 'panel';
+  const org = me.role === 'organizer' || me.isOwner;
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('profileCard', !panel);
+  show('pushAcctCard', !panel);
+  show('rewardsBtn', false);
+  show('myRegsCard', panel && !org);
+  show('view-organizer', panel && org);
+  show('view-photographer', false);
+  legal.forEach(el => { if (el) el.style.display = panel ? 'none' : ''; });
+}
+
+function showView(v, section) {
   // Un estado viejo del historial (versión anterior) puede traer una vista
   // que ya no existe ('search', 'photographer'): caer al inicio.
   if (!['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race', 'tiempos'].includes(v)) v = 'home';
@@ -6088,8 +6111,14 @@ function showView(v) {
     const el = $('#view-' + x);
     if (el) el.classList.toggle('hidden', x !== v);
   });
-  document.querySelectorAll('button[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  if (v !== currentView) { currentView = v; lastBackAtHome = 0; pushNav({ view: v }); }
+  const prevSection = accountSection;
+  if (v === 'account' && (section === 'panel' || section === 'cuenta')) accountSection = section;
+  document.querySelectorAll('button[data-view]').forEach(b => b.classList.toggle('active',
+    b.dataset.view === v && !(isCarrerasHost() && v === 'account' && b.dataset.accountSection && b.dataset.accountSection !== accountSection)));
+  if (v !== currentView || (v === 'account' && accountSection !== prevSection)) {
+    currentView = v; lastBackAtHome = 0;
+    pushNav({ view: v, section: v === 'account' ? accountSection : undefined });
+  }
   // Ir a Inicio siempre deja arriba del todo, como volver a entrar a
   // la página: el scroll se quedaba donde estaba y se caía a media
   // página, en la sección de organizadores (Orlan 2026-11-18).
@@ -6101,10 +6130,14 @@ function showView(v) {
   if (v === 'cart') renderCartView();
   if (v === 'notifications') loadNotifications();
   if (v === 'rewards') loadRewards();
+  if (v === 'account') applyAccountSection();
+  // En carreras solo se carga lo de la sección abierta; en la
+  // principal todo como antes.
+  const panel = !isCarrerasHost() || accountSection === 'panel';
   if (v === 'account' && me && me.role === 'photographer' && !isCarrerasHost()) loadPhotographer();
-  if (v === 'account' && me && me.role === 'organizer') loadOrganizer();
-  if (v === 'account' && me && me.isOwner && isCarrerasHost() && me.role !== 'organizer') loadOwnerCarreras();
-  if (v === 'account' && me) loadMyRegistrations();
+  if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer();
+  if (v === 'account' && me && me.isOwner && isCarrerasHost() && me.role !== 'organizer' && panel) loadOwnerCarreras();
+  if (v === 'account' && me && (!isCarrerasHost() || (panel && me.role !== 'organizer' && !me.isOwner))) loadMyRegistrations();
   if (v === 'tiempos') loadPublicTiming();
 }
 
@@ -6432,7 +6465,7 @@ function applyNavState(st) {
     if (st && st.event) { showView('events'); loadEventDetail(st.event); }
     else if (st && st.view) {
       if (st.view === 'events') $('#eventDetail').innerHTML = '';
-      showView(st.view);
+      showView(st.view, st.section);
     } else { showView('home'); }
   } finally { suppressPush = false; }
 }
@@ -6459,7 +6492,7 @@ window.addEventListener('popstate', (e) => {
   applyNavState(st);
 });
 
-document.querySelectorAll('button[data-view]').forEach(b => b.onclick = () => showView(b.dataset.view));
+document.querySelectorAll('button[data-view]').forEach(b => b.onclick = () => showView(b.dataset.view, b.dataset.accountSection));
 // Modal de búsqueda: un solo botón en inicio, evento y cierre de página.
 document.addEventListener('click', (e) => { if (e.target.closest('.search-all-btn')) openSearchModal(); if (e.target.closest('#exploreEventsBtn')) showView('events'); });
 const searchModalClose = $('#searchModalClose');
