@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261210j', html.includes('/app.js?v=20261210j'));
+  check('frontend: index.html usa /app.js?v=20261211b', html.includes('/app.js?v=20261211b'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -379,7 +379,7 @@ const REG_BODY = (over) => Object.assign({
   check('frontend: Gestión del dueño muestra el comprobante como fila compacta con Abrir y Descargar', appJs.includes('Pagos de inscripciones a organizadores') && appJs.includes("shareOrgPayoutReceipt(${Number(r.id)}, 'owner')") && appJs.includes('download="comprobante-pago-${Number(r.id)}.jpg">Descargar</a>'));
   check('frontend: el regreso de Clip de una inscripción muestra el dorsal', appJs.includes('Tu dorsal es el') && appJs.includes('/api/registration-checkout-status'));
   check('frontend: el link ?race= abre la página de la carrera', appJs.includes("q.get('race')") && appJs.includes('loadRace('));
-  check('frontend: el organizador comparte el link de su carrera', appJs.includes('function shareRace') && appJs.includes('onclick="shareRace(') && appJs.includes("/?race=' + r.id"));
+  check('frontend: el organizador comparte el link bonito de su carrera (subdominio carreras, 2026-12-11)', appJs.includes('function shareRace') && appJs.includes('onclick="shareRace(') && appJs.includes('raceShareUrl(r, orgRaces)') && appJs.includes('carreras.onlyclick.com.mx/'));
   check('frontend: la CLABE del organizador se guarda por /api/set-payout-clabe', appJs.includes('saveOrgClabe') && appJs.includes('/api/set-payout-clabe'));
   check('frontend: la confirmación de inscripción se reintenta sola cada minuto', appJs.includes('function pollRegistrationStatus') && appJs.includes('REG_POLL_INTERVAL_MS = 60000') && appJs.includes("api('/api/registration-checkout-status'"));
   check('frontend: el reintento tiene tope de 10 intentos y un solo temporizador', appJs.includes('REG_POLL_MAX_ATTEMPTS = 10') && appJs.includes('let regPollTimer = null') && appJs.includes('function stopRegPoll'));
