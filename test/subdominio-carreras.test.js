@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261212b'));
+  assert.ok(indexHtml.includes('/app.js?v=20261212c'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -197,8 +197,8 @@ test('sin panel de fotógrafo en carreras; roles claros', () => {
     'menú sin Panel fotógrafo en carreras');
   assert.ok(appJs.includes("opt.remove()"), 'sin crear cuenta de fotógrafo en carreras');
   assert.ok(appJs.includes('function loadOwnerCarreras() {'), 'panel del dueño solo carreras');
-  assert.ok(appJs.includes("box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);"),
-    'dueño: organizadores/pagos/cuotas + cronometraje QR, nada de fotos');
+  assert.ok(appJs.includes("box.innerHTML = '<div id=\"ownerRacePanel\"></div>' + organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);"),
+    'dueño: sus carreras + organizadores/pagos/cuotas + cronometraje QR, nada de fotos');
   assert.ok(appJs.includes("b.textContent = (me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones';"),
     'etiqueta según rol');
   assert.ok(appJs.includes('>Mis carreras</button>'), 'pestaña organizador renombrada');
@@ -300,8 +300,10 @@ test('applyAccountSection: atleta, organizador y dueño ven solo su sección', (
 test('showView carga solo lo de la sección abierta en carreras', () => {
   assert.ok(appJs.includes("if (v === 'account') applyAccountSection();"));
   assert.ok(appJs.includes("const panel = !isCarrerasHost() || accountSection === 'panel';"));
-  assert.ok(appJs.includes("if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer();"),
+  assert.ok(appJs.includes("if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer(false, '#orgPanel');"),
     'panel organizador solo en Mis carreras (principal igual)');
+  assert.ok(appJs.includes("await loadOrganizer(false, '#ownerRacePanel');") && appJs.includes('function ownerRaceMode'),
+    'el dueño crea carreras desde su panel en carreras (2026-12-12)');
   assert.ok(appJs.includes("if (v === 'account' && me && (!isCarrerasHost() || (panel && me.role !== 'organizer' && !me.isOwner))) loadMyRegistrations();"),
     'inscripciones solo en su sección (principal igual)');
   assert.ok(appJs.includes("showView('account', isCarrerasHost() ? 'panel' : undefined)"),
