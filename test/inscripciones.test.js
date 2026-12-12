@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261211g', html.includes('/app.js?v=20261211g'));
+  check('frontend: index.html usa /app.js?v=20261211h', html.includes('/app.js?v=20261211h'));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -717,7 +717,7 @@ const REG_BODY = (over) => Object.assign({
   // ================= 18. Pestañas Próximas carreras / Calendario / Carreras finalizadas =================
   section = '18-calendar-tabs';
   console.log('\n[18] Pestañas del calendario de carreras (Próximas carreras / Calendario / Carreras finalizadas)');
-  check('pestañas: existen las tres (Próximas carreras, Calendario, Carreras finalizadas) en ese orden', html.includes('data-cal-tab="list"') && html.includes('data-cal-tab="month"') && html.includes('data-cal-tab="past"') && html.indexOf('data-cal-tab="list"') < html.indexOf('data-cal-tab="month"') && html.indexOf('data-cal-tab="month"') < html.indexOf('data-cal-tab="past"') && html.includes('>Próximas carreras<') && html.includes('>Calendario<') && html.includes('>Carreras finalizadas<'));
+  check('pestañas: existen las tres (Próximas carreras, Calendario, Carreras finalizadas) en ese orden', html.includes('data-cal-tab="list"') && html.includes('data-cal-tab="month"') && html.includes('data-cal-tab="past"') && html.indexOf('data-cal-tab="list"') < html.indexOf('data-cal-tab="month"') && html.indexOf('data-cal-tab="month"') < html.indexOf('data-cal-tab="past"') && html.includes('<span>Próximas</span><span>carreras</span>') && html.includes('<span>Calendario</span>') && html.includes('<span>Carreras</span><span>finalizadas</span>'));
   check('pestañas: la barra está dentro de la vista del calendario', html.indexOf('class="cal-tabs"') > html.indexOf('id="view-calendar"') && html.indexOf('class="cal-tabs"') < html.indexOf('id="calendarList"'));
   check('pestañas: Próximas carreras activa por defecto en el HTML', html.includes('class="cal-tab active" data-cal-tab="list"'));
   check('pestañas: la cuadrícula del mes y las finalizadas empiezan ocultas', html.includes('id="calendarMonth" class="hidden"') && html.includes('id="calendarPast" class="hidden"'));
@@ -728,7 +728,7 @@ const REG_BODY = (over) => Object.assign({
   check('pestañas: loadCalendar separa próximas de finalizadas', appJs.includes("const pastBox = $('#calendarPast')") && appJs.includes('pastBox.innerHTML = pastHtml') && appJs.includes('Carreras finalizadas</h3>'));
   check('pestañas: la lista ya no mezcla las finalizadas en el mismo bloque', !/if \(past\.length\) html \+=/.test(appJs));
   check('pestañas: al cargar se aplica la pestaña (Próximas carreras por defecto)', appJs.includes("setCalendarTab(calendarTab || 'list')"));
-  check('pestañas: estilos de pestañas existen (barra + activa subrayada)', html.includes('.cal-tabs') && html.includes('.cal-tab.active') && html.includes('border-bottom-color: #d4af37'));
+  check('pestañas: botones verdes que caben sin scroll lateral', html.includes('.cal-tabs { display: flex; gap: 8px;') && html.includes('.cal-tab { flex: 1 1 0; min-width: 0;') && html.includes('.cal-tab.active { background: linear-gradient(180deg, #3ddc84, #1f9d57);') && !html.includes('.cal-tabs { display: flex; gap: 24px;'));
 
   // ================= 19. Contacto de emergencia =================
   section = '19-emergency-contact';
