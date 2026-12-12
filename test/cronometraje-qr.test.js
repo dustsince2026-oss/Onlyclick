@@ -87,6 +87,11 @@
 //     rama. WhatsApp: podio general varonil y femenil por
 //     separado y podios de categoría/rama sin generales. Pantalla
 //     y CSV marcan "General".
+// 20. Solicitud de cronometraje desde carreras (2026-12-11): el
+//     organizador marca la casilla al crear/editar, queda pendiente
+//     de presupuesto, al dueño le llega notificación, solo el dueño
+//     activa (crea el evento vinculado) o rechaza; el organizador
+//     no puede activar ni apagar uno ya activo.
 // 19. Consulta pública de tiempos (2026-12-11): interruptor por
 //     evento (solo el dueño, apagado por defecto); apagado el
 //     evento no aparece ni responde (404 sin filtrar); encendido,
@@ -414,7 +419,7 @@ async function callErr(route, body, userId, query) {
   check('el detalle muestra Finalizar / Reabrir carrera y Compartir por WhatsApp', appJs.includes('Finalizar carrera') && appJs.includes('Reabrir carrera') && appJs.includes('Compartir por WhatsApp') && appJs.includes('finishTimingEvent') && appJs.includes('reopenTimingEvent') && appJs.includes('shareTimingWhatsApp'));
   check('compartir abre wa.me con el texto del servidor', appJs.includes('/api/timing-share') && appJs.includes("window.open(r.waUrl, '_blank')"));
   check('con la carrera terminada el escaneo muestra aviso de cerrado', appJs.includes('El escaneo está cerrado') && appJs.includes('if (ev.finishedAt)'));
-  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261211h'));
+  check('index.html carga la versión nueva de app.js', indexHtml.includes('/app.js?v=20261211j'));
 
   // ---- 13) Iniciar carrera y hora de Tijuana ----
   section = 'iniciar carrera y hora de Tijuana';
@@ -1165,6 +1170,68 @@ async function callErr(route, body, userId, query) {
   check('frontend: vista pública de tiempos en index.html', pubIndexHtml.includes('id="view-tiempos"') && pubIndexHtml.includes('Consulta tu tiempo') && pubIndexHtml.includes('id="ptBib"'));
   const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   check('server.js: rutas públicas en el mapa explícito (si no, 404 en vivo)', serverJs.includes("'timing-public-events': 'timing-public-events'") && serverJs.includes("'timing-public-result': 'timing-public-result'"));
+
+
+  // ---- 20) Solicitud de cronometraje desde carreras (2026-12-11) ----
+  section = 'solicitud cronometraje carreras';
+  const reqDb = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  reqDb.users.push(
+    { id: 3, name: 'Organizadora Uno', email: 'org1@test.mx', role: 'organizer', isOwner: false, approved: true, displayName: '', whatsapp: '6461234567' },
+    { id: 4, name: 'Organizador Dos', email: 'org2@test.mx', role: 'organizer', isOwner: false, approved: true, displayName: '', whatsapp: '6467654321' },
+  );
+  seedDb(reqDb);
+  const raceBody = { name: 'Carrera Con Crono', eventDate: '2027-01-17', location: 'Mexicali, B.C.', distances: [{ label: '15K', priceMxn: 350 }, { label: '30K', priceMxn: 450 }], timingQr: true };
+  const raceReq = await callErr('race-create', raceBody, 3);
+  check('organizador crea carrera con casilla de cronometraje → pendiente de presupuesto', raceReq.ok && raceReq.result.data.race.timingStatus === 'pendiente' && raceReq.result.data.race.timingEventId === null, raceReq);
+  const reqRaceId = raceReq.ok ? raceReq.result.data.race.id : 0;
+  let annDb = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  check('al dueño le llega notificación de la solicitud (campanita)', annDb.announcements.some(a => Number(a.userId) === 1 && /Solicitud de cronometraje QR: Carrera Con Crono/.test(a.title) && /pendiente de presupuesto/.test(a.body)), annDb.announcements.slice(-3));
+  const reqList = await callErr('timing-requests', {}, 1);
+  const pendRow = reqList.ok ? (reqList.result.data.pending || []).find(r => r.raceId === reqRaceId) : null;
+  check('dueño ve la solicitud pendiente con organizador y su WhatsApp', !!pendRow && pendRow.organizerName === 'Organizadora' && pendRow.organizerWhatsapp === '6461234567' && pendRow.distances.join(',') === '15K,30K', reqList);
+  const reqListOrg = await callErr('timing-requests', {}, 3);
+  check('organizador no ve la lista de solicitudes → 403', !reqListOrg.ok && reqListOrg.status === 403, reqListOrg);
+  const orgActivate = await callErr('timing-request-activate', { raceId: reqRaceId }, 3);
+  check('organizador NO puede activar su cronometraje → 403', !orgActivate.ok && orgActivate.status === 403, orgActivate);
+  const orgReject = await callErr('timing-request-reject', { raceId: reqRaceId }, 3);
+  check('organizador NO puede rechazar → 403', !orgReject.ok && orgReject.status === 403, orgReject);
+  const activated = await callErr('timing-request-activate', { raceId: reqRaceId }, 1);
+  check('dueño activa: carrera queda activo con evento vinculado', activated.ok && activated.result.data.race.timingStatus === 'activo' && activated.result.data.race.timingEventId === activated.result.data.event.id, activated);
+  check('evento creado con nombre/fecha/lugar/distancias de la carrera', activated.ok && activated.result.data.event.name === 'Carrera Con Crono' && activated.result.data.event.eventDate === '2027-01-17' && activated.result.data.event.location === 'Mexicali, B.C.' && activated.result.data.event.distance === '15K / 30K' && activated.result.data.event.organizer === 'Organizadora', activated.ok && activated.result.data.event);
+  annDb = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  check('al organizador le llega aviso de activado', annDb.announcements.some(a => Number(a.userId) === 3 && /Cronometraje con QR activado/.test(a.title)), annDb.announcements.slice(-3));
+  const eventsBefore = annDb.timingEvents.length;
+  const activated2 = await callErr('timing-request-activate', { raceId: reqRaceId }, 1);
+  const afterDb = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  check('activar de nuevo es idempotente (mismo evento, sin duplicar)', activated2.ok && activated2.result.data.event.id === activated.result.data.event.id && afterDb.timingEvents.length === eventsBefore, activated2);
+  const orgRaces1 = await callErr('organizer-races', {}, 3);
+  const orgRaceRow = orgRaces1.ok ? orgRaces1.result.data.races.find(r => r.id === reqRaceId) : null;
+  check('organizador ve su carrera con cronometraje activado', !!orgRaceRow && orgRaceRow.timingStatus === 'activo' && orgRaceRow.timingEventId === activated.result.data.event.id, orgRaceRow);
+  const uncheckActive = await callErr('race-update', { raceId: reqRaceId, timingQr: false }, 3);
+  check('desmarcar la casilla NO apaga un cronometraje ya activo', uncheckActive.ok && uncheckActive.result.data.race.timingStatus === 'activo', uncheckActive);
+  // Segunda carrera: pedir desde Editar, cancelar, volver a pedir, rechazo del dueño.
+  const race2 = await callErr('race-create', { name: 'Carrera Sin Crono', eventDate: '2027-02-01', location: 'Ensenada, B.C.', distances: [{ label: '5K', priceMxn: 200 }] }, 3);
+  const race2Id = race2.ok ? race2.result.data.race.id : 0;
+  check('sin casilla nace sin solicitud (none)', race2.ok && race2.result.data.race.timingStatus === 'none', race2);
+  const askEdit = await callErr('race-update', { raceId: race2Id, timingQr: true }, 3);
+  check('marcar la casilla en Editar deja la solicitud pendiente', askEdit.ok && askEdit.result.data.race.timingStatus === 'pendiente', askEdit);
+  const cancelEdit = await callErr('race-update', { raceId: race2Id, timingQr: false }, 3);
+  check('desmarcar cancela la solicitud pendiente', cancelEdit.ok && cancelEdit.result.data.race.timingStatus === 'none', cancelEdit);
+  await callErr('race-update', { raceId: race2Id, timingQr: true }, 3);
+  const otherOrgEdit = await callErr('race-update', { raceId: race2Id, timingQr: false }, 4);
+  check('otro organizador no puede tocar la carrera ajena → 403', !otherOrgEdit.ok && otherOrgEdit.status === 403, otherOrgEdit);
+  const rejected = await callErr('timing-request-reject', { raceId: race2Id }, 1);
+  check('dueño rechaza la solicitud → none', rejected.ok && rejected.result.data.race.timingStatus === 'none', rejected);
+  const rejectAgain = await callErr('timing-request-reject', { raceId: race2Id }, 1);
+  check('rechazar sin solicitud pendiente → 400', !rejectAgain.ok && rejectAgain.status === 400, rejectAgain);
+  const activateNone = await callErr('timing-request-activate', { raceId: race2Id }, 1);
+  check('activar sin solicitud pendiente → 400', !activateNone.ok && activateNone.status === 400, activateNone);
+  // Frontend + rutas.
+  check('frontend: casilla Cronometraje con QR al crear y al editar', appJs.includes('id="rcTiming"') && appJs.includes('reTiming-') && appJs.includes('timingQr'));
+  check('frontend: texto pendiente de presupuesto con WhatsApp', appJs.includes('Cronometraje con QR: pendiente de presupuesto') && appJs.includes('Nos pondremos en contacto contigo por WhatsApp para cotizarlo'));
+  check('frontend: texto activado en la carrera del organizador', appJs.includes('Cronometraje con QR: activado'));
+  check('frontend: sección del dueño en carreras con Activar/Rechazar y wa.me', appJs.includes('timingRequestsHtml') && appJs.includes('data-timing-activate') && appJs.includes('data-timing-reject') && appJs.includes('https://wa.me/52') && appJs.includes('/api/timing-requests'));
+  check('server.js: rutas de solicitud en el mapa explícito', serverJs.includes("'timing-requests': 'timing-requests'") && serverJs.includes("'timing-request-activate': 'timing-request-activate'") && serverJs.includes("'timing-request-reject': 'timing-request-reject'"));
 
   cleanup();
   console.log('\nCronometraje QR: ' + pass + ' pasaron, ' + fail + ' fallaron.');
