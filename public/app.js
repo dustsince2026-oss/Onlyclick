@@ -959,7 +959,14 @@ function applyCarrerasIdentity() {
     const hero = document.createElement('div');
     hero.id = 'carrerasHero';
     hero.className = 'carreras-hero';
-    hero.innerHTML = '<h1>Inscríbete a tu próxima carrera</h1><p>Inscripciones en línea y tus tiempos.</p>';
+    hero.innerHTML = '<h1>Inscríbete a tu próxima carrera</h1>'
+      + '<ul class="carreras-hero-list">'
+      + '<li><span aria-hidden="true">📝</span>Inscripciones en línea</li>'
+      + '<li><span aria-hidden="true">🎟️</span>Boleto con QR para recoger tu kit</li>'
+      + '<li><span aria-hidden="true">🔔</span>Avisos del organizador al momento</li>'
+      + '<li><span aria-hidden="true">🏁</span>Resultados después del evento</li>'
+      + '<li><span aria-hidden="true">📸</span>Link para comprar tus fotos</li>'
+      + '</ul>';
     cal.insertBefore(hero, cal.firstChild);
   }
   // En carreras no se crean cuentas de fotógrafo: ese trabajo vive en
