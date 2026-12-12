@@ -322,13 +322,18 @@
   body.carreras-mode #cartTopBtn { display: none !important; }
   body.carreras-mode .nav-carreras-only { display: block !important; }
   @media (min-width: 720px) { body.carreras-mode #topNav .nav-carreras-only { display: block !important; } }
-  /* Etiqueta cruzada (2026-12-11, Orlan): arriba a la derecha, justo
-     debajo de la barra superior (logo/Mi cuenta), pegada a la orilla.
-     Va en su propio renglón en el flujo de la página: no tapa el
-     encabezado ni el contenido, y se va con el scroll para no
-     estorbar la lectura (antes era vertical fija en medio y estorbaba). */
-  .cross-tab-wrap { display: flex; justify-content: flex-end; }
-  .cross-tab { display: inline-block; font-weight: 900; font-size: 13.5px; letter-spacing: .3px; text-decoration: none; padding: 8px 16px 9px; border-radius: 0 0 0 14px; box-shadow: -2px 3px 10px rgba(0,0,0,.4); white-space: nowrap; }
+  /* Etiqueta cruzada (2026-12-12, Orlan): FLOTANTE arriba a la
+     derecha, justo debajo de la barra superior (logo/Mi cuenta),
+     pegada a la orilla, y NO se esconde al bajar la página.
+     El renglón es sticky con top = altura del header (que también es
+     sticky, z-index 40): al inicio ocupa su renglón bajo la barra y
+     al desplazar se queda pegado debajo de ella (z-index 39, bajo el
+     header y bajo los modales). --header-h lo mide app.js del header
+     real (difiere entre principal/carreras y móvil/escritorio).
+     pointer-events: none en el renglón para no bloquear clics del
+     contenido que pasa por debajo; la etiqueta sí recibe clics. */
+  .cross-tab-wrap { position: sticky; top: var(--header-h, 78px); z-index: 39; display: flex; justify-content: flex-end; pointer-events: none; }
+  .cross-tab { pointer-events: auto; display: inline-block; font-weight: 900; font-size: 13.5px; letter-spacing: .3px; text-decoration: none; padding: 8px 16px 9px; border: 1px solid rgba(0,0,0,.35); border-top: none; border-right: none; border-radius: 0 0 0 14px; box-shadow: -2px 4px 12px rgba(0,0,0,.5); white-space: nowrap; }
   .cross-tab-fotos { background: linear-gradient(180deg, #e3c15a, #c9a227); color: #141414 !important; }
   .cross-tab-carreras { background: linear-gradient(180deg, #3ddc84, #1f9d57); color: #06130b !important; }
   @media (max-width: 620px) { .cross-tab { font-size: 12.5px; padding: 7px 13px 8px; } }
@@ -810,6 +815,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211j"></script>
+<script src="/app.js?v=20261212b"></script>
 </body>
 </html>
