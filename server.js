@@ -195,7 +195,11 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify(result.data));
     }
 
-    // Archivos estáticos
+    // Archivos estáticos. Fallback SPA: cualquier ruta que no sea un
+    // archivo ni /api/* (ej. el enlace bonito de carrera /<slug> del
+    // subdominio carreras.onlyclick.com.mx, 2026-12-11) sirve
+    // public/index.html y la app abre la vista que toca; sin esto el
+    // enlace bonito daría 404 en producción.
     let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     file = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
