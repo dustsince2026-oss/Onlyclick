@@ -566,15 +566,24 @@ async function refreshAuth() {
   try {
     const s = await api('/api/auth-status', { timeoutMs: 10000 });
     me = s.user;
-    $('#photoTakenNote').textContent = 'Si te registras como fotógrafo, ONLYCLICK debe aprobar tu cuenta antes de que puedas crear eventos.';
+    if (!isCarrerasHost()) $('#photoTakenNote').textContent = 'Si te registras como fotógrafo, ONLYCLICK debe aprobar tu cuenta antes de que puedas crear eventos.';
     const sessionEl = $('#session');
     if (me && !forceResetView) {
       $('#auth').classList.add('hidden');
       $('#profileBlock').classList.remove('hidden');
       $('#profileTitle').textContent = 'Hola, ' + me.name;
-      $('#profileInfo').textContent = me.email + ' · ' + (me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista');
-      $('#view-photographer').style.display = me.role === 'photographer' ? '' : 'none';
-      $('#view-organizer').style.display = me.role === 'organizer' ? '' : 'none';
+      $('#profileInfo').textContent = me.email + ' · ' + roleLabel();
+      // En carreras NO hay panel de fotógrafo (Orlan 2026-12-11): el
+      // fotógrafo trabaja en la principal; aquí solo organizadores,
+      // atletas y el dueño con lo de carreras.
+      $('#view-photographer').style.display = (!isCarrerasHost() && me.role === 'photographer') ? '' : 'none';
+      $('#view-organizer').style.display = (me.role === 'organizer' || (isCarrerasHost() && me.isOwner)) ? '' : 'none';
+      const orgTitle = document.querySelector('#view-organizer h2');
+      if (orgTitle) orgTitle.textContent = (isCarrerasHost() && me.isOwner && me.role !== 'organizer') ? 'Mis carreras · Panel del dueño' : 'Mis carreras';
+      const rw = $('#rewardsBtn'); if (rw && isCarrerasHost()) rw.style.display = 'none';
+      // Etiqueta clara según rol: organizador/dueño = Mis carreras,
+      // atleta = Mis inscripciones.
+      document.querySelectorAll('.nav-myregs').forEach(b => { b.textContent = (me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'; });
       const initials = me.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'OC';
       sessionEl.innerHTML = `<button id="avatarBtn" class="avatar" aria-label="Mi cuenta">${esc(initials)}</button>`;
       renderUserMenu();
@@ -622,9 +631,11 @@ function doLogout() { saveToken(''); me = null; setActiveCart(); location.reload
 function renderUserMenu() {
   const m = $('#userMenu');
   if (!me) { m.innerHTML = ''; m.classList.add('hidden'); return; }
+  const carreras = isCarrerasHost();
   m.innerHTML = `<div class="um-name">Hola, ${esc(me.name)}</div>
-    <div class="um-sub">${esc(me.email)} · ${me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista'}</div>
-    ${me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
+    <div class="um-sub">${esc(me.email)} · ${roleLabel()}</div>
+    ${!carreras && me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
+    ${carreras ? `<button id="umPanel">${(me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'}</button>` : ''}
     <button id="umLogout">Cerrar sesión</button>`;
   const up = m.querySelector('#umPanel');
   if (up) up.onclick = () => { closeUserMenu(); showView('account'); };
@@ -844,6 +855,40 @@ function fotosUrl() {
   if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) return 'https://onlyclick.com.mx';
   return location.origin + '/';
 }
+// Puente a carreras desde la página principal (espejo de fotosUrl).
+function carrerasUrl() {
+  const host = String(location.hostname || '');
+  if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) return 'https://carreras.onlyclick.com.mx';
+  return location.origin + '/';
+}
+// Etiqueta en la orilla (2026-12-11, Orlan): pestaña fija pegada al
+// borde derecho que cruza a la otra página. En carreras es dorada
+// ("Busca tus fotos en OnlyClick"); en la principal es verde
+// ("Inscríbete a carreras"). El botón del encabezado se perdía entre
+// los colores; la etiqueta en la orilla se ve siempre sin estorbar.
+function applyCrossLinkTab() {
+  if (document.getElementById('crossLinkTab')) return;
+  const a = document.createElement('a');
+  a.id = 'crossLinkTab';
+  if (isCarrerasHost()) {
+    a.className = 'cross-tab cross-tab-fotos';
+    a.href = fotosUrl();
+    a.textContent = 'Busca tus fotos en OnlyClick';
+  } else {
+    a.className = 'cross-tab cross-tab-carreras';
+    a.href = carrerasUrl();
+    a.textContent = 'Inscríbete a carreras';
+  }
+  document.body.appendChild(a);
+}
+// Etiqueta de rol según la página: en carreras el fotógrafo trabaja
+// como deportista (su panel vive en la principal) y el dueño se dice
+// dueño, no fotógrafo.
+function roleLabel() {
+  if (!me) return '';
+  if (isCarrerasHost()) return me.isOwner ? 'Dueño' : me.role === 'organizer' ? 'Organizador' : 'Deportista';
+  return me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista';
+}
 // Identidad propia del subdominio (2026-12-11, Orlan): que parezca
 // OTRA página totalmente aparte, no la misma. Marca "OnlyClick
 // CARRERAS", acento verde (body.carreras-mode en index.html),
@@ -861,20 +906,32 @@ function applyCarrerasIdentity() {
   if (brandBtn) brandBtn.setAttribute('aria-label', 'OnlyClick Carreras — Inicio');
   // La pestaña del calendario se llama como la página: Carreras.
   document.querySelectorAll('button[data-view="calendar"]').forEach(b => { b.textContent = 'Carreras'; });
-  // Botón en la esquina superior derecha, antes de Entrar/avatar.
-  const right = document.querySelector('.header-right');
-  if (right && !document.getElementById('photosBtn')) {
-    const a = document.createElement('a');
-    a.id = 'photosBtn';
-    a.className = 'photos-btn';
-    a.href = fotosUrl();
-    a.textContent = 'Busca tus fotos en OnlyClick';
-    const session = document.getElementById('session');
-    if (session) right.insertBefore(a, session); else right.appendChild(a);
+  // Puente a fotos: etiqueta dorada en la orilla (applyCrossLinkTab),
+  // ya no botón en el encabezado (se perdía entre los colores).
+  applyCrossLinkTab();
+  // Hero de carreras con foto de corredores (estilo Carreras México):
+  // encabezado visual arriba del calendario, sin taparlo.
+  const cal = document.getElementById('view-calendar');
+  if (cal && !document.getElementById('carrerasHero')) {
+    const hero = document.createElement('div');
+    hero.id = 'carrerasHero';
+    hero.className = 'carreras-hero';
+    hero.innerHTML = '<h1>Inscríbete a tu próxima carrera</h1><p>Inscripciones en línea, tu dorsal y tu tiempo en un solo lugar.</p>';
+    cal.insertBefore(hero, cal.firstChild);
   }
+  // En carreras no se crean cuentas de fotógrafo: ese trabajo vive en
+  // la página principal. Solo deportista y organizador.
+  const roleSel = document.getElementById('authRole');
+  if (roleSel) { const opt = roleSel.querySelector('option[value="photographer"]'); if (opt) opt.remove(); }
+  const note = document.getElementById('photoTakenNote');
+  if (note) note.style.display = 'none';
   // "Mis inscripciones" abre la cuenta y baja hasta su tarjeta.
   document.querySelectorAll('.nav-myregs').forEach(b => b.addEventListener('click', () => {
-    setTimeout(() => { const c = document.getElementById('myRegsCard'); if (c) c.scrollIntoView({ block: 'start' }); }, 60);
+    setTimeout(() => {
+      const org = me && (me.role === 'organizer' || me.isOwner);
+      const c = document.getElementById(org ? 'view-organizer' : 'myRegsCard');
+      if (c) c.scrollIntoView({ block: 'start' });
+    }, 60);
   }));
 }
 function shareRace(raceId) {
@@ -917,7 +974,7 @@ async function uploadOrgPayoutReceipt(payoutId, input) {
     const small = await downscaleImage(dataUrl, 1600);
     await api('/api/organizer-payout-receipt-upload', { method: 'POST', body: JSON.stringify({ payoutId: Number(payoutId), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
     if (st) st.textContent = 'Comprobante guardado.';
-    loadPhotographer();
+    if (isCarrerasHost()) loadOwnerCarreras(); else loadPhotographer();
   } catch (e) { if (st) st.textContent = e.message; }
 }
 // Comparte por WhatsApp los datos de un pago a organizador. Si el pago
@@ -1665,8 +1722,8 @@ async function loadOrganizer(onlyRender) {
   }
   box.innerHTML = `
   <div class="sec-actions" style="margin-bottom:10px">
-    <button type="button" class="${orgTab === 'mis-eventos' ? 'primary' : ''}" onclick="setOrgTab('mis-eventos')">Mis eventos</button>
-    <button type="button" class="${orgTab === 'crear' ? 'primary' : ''}" onclick="setOrgTab('crear')">Crear evento</button>
+    <button type="button" class="${orgTab === 'mis-eventos' ? 'primary' : ''}" onclick="setOrgTab('mis-eventos')">Mis carreras</button>
+    <button type="button" class="${orgTab === 'crear' ? 'primary' : ''}" onclick="setOrgTab('crear')">Crear carrera</button>
   </div>
   ${orgTab === 'crear' ? `<div class="sec-card">
     <h3 class="sec-title">Crear carrera</h3>
@@ -4890,6 +4947,62 @@ function handlePlanReturn() {
   else if (plan === 'error') { planReturnNotice = 'El pago no se completó, inténtalo de nuevo.'; alert('El pago no se completó, inténtalo de nuevo.'); }
 }
 
+// Panel del dueño EN CARRERAS (2026-12-11, Orlan): solo lo de
+// carreras — aprobar organizadores, pagar inscripciones y cuotas de
+// venta en sitio. Nada del panel de fotógrafo, que vive en la
+// página principal.
+async function loadOwnerCarreras() {
+  const box = $('#orgPanel');
+  if (!box || !me || !me.isOwner) return;
+  box.innerHTML = '<p class="muted">Cargando…</p>';
+  const [organizers, orgPayouts, onsiteFees] = await Promise.all([
+    api('/api/list-organizers').catch(() => ({ organizers: [] })),
+    api('/api/organizer-payout-requests').catch(() => ({ requests: [] })),
+    api('/api/onsite-fee-payments').catch(() => ({ feePayments: [] })),
+  ]);
+  box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees);
+  bindOwnerOrganizerButtons(loadOwnerCarreras);
+}
+// Botones de organizadores del dueño (aprobar, WhatsApp, pagar,
+// cuota en sitio, copiar CLABE): los comparten el panel de fotógrafo
+// en la principal y el panel del dueño en carreras.
+function bindOwnerOrganizerButtons(reload) {
+  document.querySelectorAll('[data-org-approve]').forEach(b => b.onclick = async () => {
+    try { await api('/api/approve-organizer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.orgApprove), approve: true }) }); alert('Organizador aprobado. Ya puede crear carreras.'); reload(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-org-reject]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Quitarle la aprobación a este organizador? Ya no podrá crear carreras, pero sus carreras e inscripciones se quedan.')) return;
+    try { await api('/api/approve-organizer', { method: 'POST', body: JSON.stringify({ userId: Number(b.dataset.orgReject), approve: false }) }); alert('Aprobación quitada.'); reload(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-org-wa]').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.orgWa);
+    const input = document.getElementById('orgWa-' + id);
+    const st = document.getElementById('orgWaStatus-' + id);
+    const digits = String(input ? input.value : '').replace(/\D/g, '');
+    if (digits.length !== 10) { if (st) st.textContent = 'El WhatsApp debe tener 10 dígitos.'; return; }
+    try { await api('/api/set-organizer-whatsapp', { method: 'POST', body: JSON.stringify({ userId: id, whatsapp: digits }) }); if (st) st.textContent = 'WhatsApp guardado.'; reload(); }
+    catch (e) { if (st) st.textContent = e.message; }
+  });
+  document.querySelectorAll('[data-org-pay]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Ya le transferiste a su CLABE? Esto marca el pago como pagado y le avisa al organizador.')) return;
+    b.disabled = true;
+    try { await api('/api/organizer-payout-mark-paid', { method: 'POST', body: JSON.stringify({ payoutId: Number(b.dataset.orgPay) }) }); alert('Pago marcado como pagado.'); reload(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
+  document.querySelectorAll('[data-onsite-fee-markpaid]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Marcar esta cuota de venta en sitio como pagada? La venta en sitio se activa en esa carrera.')) return;
+    b.disabled = true;
+    try { await api('/api/onsite-fee-mark-paid', { method: 'POST', body: JSON.stringify({ feePaymentId: Number(b.dataset.onsiteFeeMarkpaid) }) }); alert('Cuota de venta en sitio registrada y venta activada.'); reload(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
+  document.querySelectorAll('[data-copyclabe]').forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copyclabe); b.textContent = 'Copiado ✓'; setTimeout(() => { b.textContent = 'Copiar CLABE'; }, 2000); }
+    catch (_) { alert('No se pudo copiar, cópiala a mano: ' + b.dataset.copyclabe); }
+  });
+}
+
 async function loadPhotographer() {
   const box = $('#photoPanel');
   if (!me || me.role !== 'photographer') { box.innerHTML = '<p>Solo la cuenta de fotógrafo ve este panel.</p>'; return; }
@@ -5988,8 +6101,9 @@ function showView(v) {
   if (v === 'cart') renderCartView();
   if (v === 'notifications') loadNotifications();
   if (v === 'rewards') loadRewards();
-  if (v === 'account' && me && me.role === 'photographer') loadPhotographer();
+  if (v === 'account' && me && me.role === 'photographer' && !isCarrerasHost()) loadPhotographer();
   if (v === 'account' && me && me.role === 'organizer') loadOrganizer();
+  if (v === 'account' && me && me.isOwner && isCarrerasHost() && me.role !== 'organizer') loadOwnerCarreras();
   if (v === 'account' && me) loadMyRegistrations();
   if (v === 'tiempos') loadPublicTiming();
 }
@@ -6816,6 +6930,7 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // los links profundos usan el carrito, y el carrito activo depende de
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
 applyCarrerasIdentity();
+if (!isCarrerasHost()) applyCrossLinkTab();
 refreshAuth().finally(async () => {
   loadHome();
   handlePayReturn();
