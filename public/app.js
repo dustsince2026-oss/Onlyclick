@@ -869,11 +869,12 @@ function carrerasUrl() {
   if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) return 'https://carreras.onlyclick.com.mx';
   return location.origin + '/';
 }
-// Etiqueta en la orilla (2026-12-11, Orlan): pestaña fija pegada al
-// borde derecho que cruza a la otra página. En carreras es dorada
-// ("Busca tus fotos en OnlyClick"); en la principal es verde
-// ("Inscríbete a carreras"). El botón del encabezado se perdía entre
-// los colores; la etiqueta en la orilla se ve siempre sin estorbar.
+// Etiqueta cruzada (2026-12-11, Orlan): arriba a la derecha, justo
+// debajo de la barra superior, pegada a la orilla, en su propio
+// renglón para no tapar nada y que se vaya con el scroll (la vertical
+// fija en medio estorbaba para leer). En carreras es dorada ("Busca
+// tus fotos en OnlyClick"); en la principal es verde ("Inscríbete a
+// carreras").
 function applyCrossLinkTab() {
   if (document.getElementById('crossLinkTab')) return;
   const a = document.createElement('a');
@@ -887,7 +888,12 @@ function applyCrossLinkTab() {
     a.href = carrerasUrl();
     a.textContent = 'Inscríbete a carreras';
   }
-  document.body.appendChild(a);
+  const wrap = document.createElement('div');
+  wrap.className = 'cross-tab-wrap';
+  wrap.appendChild(a);
+  const header = document.querySelector('header');
+  if (header && header.parentNode) header.parentNode.insertBefore(wrap, header.nextSibling);
+  else document.body.insertBefore(wrap, document.body.firstChild);
 }
 // Etiqueta de rol según la página: en carreras el fotógrafo trabaja
 // como deportista (su panel vive en la principal) y el dueño se dice
@@ -1698,6 +1704,15 @@ function downloadCertificate(registrationId, bib) {
   }, 'image/png');
 }
 
+// Cronometraje con QR en la carrera del organizador (2026-12-11):
+// casilla al crear/editar; queda pendiente de presupuesto y Orlan
+// cotiza por WhatsApp. Solo Orlan lo activa.
+function raceTimingBoxHtml(r) {
+  if (r.timingStatus === 'pendiente') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>⏳ Cronometraje con QR: pendiente de presupuesto.</strong></p><p class="muted">Nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.</p></div>';
+  if (r.timingStatus === 'activo') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>✅ Cronometraje con QR: activado.</strong></p><p class="muted">OnlyClick se encarga de los tiempos el día del evento.</p></div>';
+  return '';
+}
+
 // ---- Panel organizador ----
 // Crear carrera + lista de carreras con inscritos, totales, CSV y
 // "Solicitar pago" (a pedido: Orlan transfiere a tu CLABE y marca pagado).
@@ -1769,6 +1784,8 @@ async function loadOrganizer(onlyRender) {
         <label><input type="radio" name="rcFeeZone" value="city"> Dentro de la ciudad — $800 MXN</label><br>
         <label><input type="radio" name="rcFeeZone" value="out_of_city"> Fuera de la ciudad, dentro del estado — $1,500 MXN</label>
       </div>
+      <label><input id="rcTiming" type="checkbox"> Cronometraje con QR</label>
+      <p class="muted">Si lo marcas, tu solicitud queda pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas. Si aceptas el presupuesto, lo activamos en tu carrera.</p>
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
@@ -1787,6 +1804,7 @@ async function loadOrganizer(onlyRender) {
       <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
+      ${raceTimingBoxHtml(r)}
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
@@ -1820,6 +1838,8 @@ async function loadOrganizer(onlyRender) {
           <label><input type="radio" name="reFeeZone-${Number(r.id)}" value="city"${r.onsiteFeeZone === 'city' ? ' checked' : ''}> Dentro de la ciudad — $800 MXN</label><br>
           <label><input type="radio" name="reFeeZone-${Number(r.id)}" value="out_of_city"${r.onsiteFeeZone === 'out_of_city' ? ' checked' : ''}> Fuera de la ciudad, dentro del estado — $1,500 MXN</label>
         </div>
+        <label><input id="reTiming-${Number(r.id)}" type="checkbox"${(r.timingStatus === 'pendiente' || r.timingStatus === 'activo') ? ' checked' : ''}${r.timingStatus === 'activo' ? ' disabled' : ''}> Cronometraje con QR</label>
+        <p class="muted">${r.timingStatus === 'activo' ? 'Ya está activado en tu carrera.' : r.timingStatus === 'pendiente' ? 'Solicitud pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo. Desmarca la casilla si ya no lo quieres.' : 'Si lo marcas, tu solicitud queda pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.'}</p>
         <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
@@ -1897,6 +1917,7 @@ async function saveRaceEdit(raceId) {
     status: $('#reStatus-' + raceId).value,
     onsiteSale: !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked),
     onsiteFeeZone: (() => { const on = !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked); if (!on) return ''; const picked = document.querySelector('input[name="reFeeZone-' + raceId + '"]:checked'); return picked ? picked.value : ''; })(),
+    timingQr: !!($('#reTiming-' + raceId) && $('#reTiming-' + raceId).checked),
     distances,
   };
   // Con la cuota ya pagada no hace falta elegir zona de nuevo (el
@@ -1973,6 +1994,7 @@ async function submitRaceCreate(e) {
     registrationDeadline: $('#rcDeadline').value || '',
     onsiteSale: rcOnsiteOn,
     onsiteFeeZone: rcFeeZone,
+    timingQr: !!($('#rcTiming') && $('#rcTiming').checked),
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
@@ -1991,7 +2013,7 @@ async function submitRaceCreate(e) {
         return;
       }
     }
-    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.';
+    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '');
     orgTab = 'mis-eventos';
     loadOrganizer();
   } catch (err) { if (st) st.textContent = err.message; }
@@ -4954,17 +4976,58 @@ function handlePlanReturn() {
 // carreras — aprobar organizadores, pagar inscripciones y cuotas de
 // venta en sitio. Nada del panel de fotógrafo, que vive en la
 // página principal.
+// Sección Cronometraje QR del dueño en carreras (2026-12-11):
+// solicitudes pendientes de presupuesto (WhatsApp del organizador,
+// Activar/Rechazar) + la misma UI de tiempos de siempre para los
+// eventos de puro cronometraje (ej. CICE). Solo Orlan la ve.
+function timingRequestsHtml(data) {
+  const pending = (data && data.pending) || [];
+  const active = (data && data.active) || [];
+  const waLink = (r) => {
+    const digits = String(r.organizerWhatsapp || '').replace(/\D/g, '');
+    if (digits.length !== 10) return '<span class="error">sin WhatsApp</span>';
+    const text = 'Hola, soy Orlan de OnlyClick. Me pediste cronometraje con QR para tu carrera "' + r.raceName + '". Te mando el presupuesto:';
+    return '<a href="https://wa.me/52' + digits + '?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener"><strong>' + esc(r.organizerWhatsapp) + '</strong> (mandar presupuesto)</a>';
+  };
+  return `<div class="panel-sec">Cronometraje QR</div><div class="sec-card">
+    <p class="muted">Solicitudes de organizadores pendientes de presupuesto: mándale la cotización por WhatsApp y, si acepta, pica Activar. Al activarlo se crea el evento de tiempos vinculado a su carrera.</p>
+    ${pending.length ? pending.map(r => `<div class="sec-subcard">
+      <p><strong>${esc(r.raceName)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location || '')}</p>
+      <p class="muted">Organizador: ${esc(r.organizerName || '')} · WhatsApp: ${waLink(r)}<br>Distancias: ${esc((r.distances || []).join(', '))}${r.maxRunners ? ' · Cupo: ' + Number(r.maxRunners) : ''}</p>
+      <div class="sec-actions"><button type="button" class="primary" data-timing-activate="${Number(r.raceId)}">Activar cronometraje</button> <button type="button" data-timing-reject="${Number(r.raceId)}">Rechazar solicitud</button></div>
+    </div>`).join('') : '<p class="muted">No hay solicitudes pendientes.</p>'}
+    ${active.length ? '<div class="sec-subhead">Carreras con cronometraje activado</div>' + active.map(r => `<div class="sec-kv"><span><strong>${esc(r.raceName)}</strong><br><span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.organizerName || '')}</span></span><span><button type="button" onclick="openTimingEvent(${Number(r.timingEventId)})">Abrir cronometraje</button></span></div>`).join('') : ''}
+    <div class="sec-divider"></div>
+    <div id="timingBox"><p class="muted">Cargando…</p></div>
+    </div>`;
+}
 async function loadOwnerCarreras() {
   const box = $('#orgPanel');
   if (!box || !me || !me.isOwner) return;
   box.innerHTML = '<p class="muted">Cargando…</p>';
-  const [organizers, orgPayouts, onsiteFees] = await Promise.all([
+  const [organizers, orgPayouts, onsiteFees, timingReqs] = await Promise.all([
     api('/api/list-organizers').catch(() => ({ organizers: [] })),
     api('/api/organizer-payout-requests').catch(() => ({ requests: [] })),
     api('/api/onsite-fee-payments').catch(() => ({ feePayments: [] })),
+    api('/api/timing-requests').catch(() => ({ pending: [], active: [] })),
   ]);
-  box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees);
+  box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);
   bindOwnerOrganizerButtons(loadOwnerCarreras);
+  document.querySelectorAll('[data-timing-activate]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Activar el cronometraje con QR en esta carrera? Se crea su evento de tiempos.')) return;
+    try {
+      const r = await api('/api/timing-request-activate', { method: 'POST', body: JSON.stringify({ raceId: Number(b.dataset.timingActivate) }) });
+      timingCurrentId = r.event && r.event.id;
+      alert('Cronometraje activado. Ya puedes meter corredores y escanear en meta.');
+      loadOwnerCarreras();
+    } catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-timing-reject]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Rechazar esta solicitud de cronometraje? El organizador puede volver a pedirlo.')) return;
+    try { await api('/api/timing-request-reject', { method: 'POST', body: JSON.stringify({ raceId: Number(b.dataset.timingReject) }) }); loadOwnerCarreras(); }
+    catch (e) { alert(e.message); }
+  });
+  loadTiming();
 }
 // Botones de organizadores del dueño (aprobar, WhatsApp, pagar,
 // cuota en sitio, copiar CLABE): los comparten el panel de fotógrafo
