@@ -255,7 +255,7 @@ function nextBib(race, confirmedRegs) {
   return n + 1;
 }
 function raceIsOpen(race, confirmedCount) {
-  if (!race || race.status !== 'open') return false;
+  if (!race || race.infoOnly || race.status !== 'open') return false; // informativa: sin inscripción en línea (2026-12-12)
   if (race.registrationDeadline) {
     const dl = new Date(String(race.registrationDeadline) + 'T23:59:59');
     if (Number.isFinite(dl.getTime()) && Date.now() > dl.getTime()) return false;
@@ -4319,7 +4319,7 @@ function publicRegistration(r) {
     kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: r.couponCode || '', athleteEmail: r.athleteEmail || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finishTimeMs != null ? Number(r.finishTimeMs) : null } : null;
 }
 function publicRaceRow(race, confirmedCount) {
-  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, onsiteSale: !!race.onsiteSale, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, onsiteSale: !!race.onsiteSale, infoOnly: !!race.infoOnly, infoText: race.infoText || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
 // Campos de cronometraje QR que solo ven el organizador de la
 // carrera y el dueño (no van en la fila pública).
@@ -4614,13 +4614,20 @@ async function createRace(store, user, body) {
   if (!eventDate) throw err(400, 'La carrera necesita una fecha.');
   const location = String(body.location || '').trim();
   if (!location) throw err(400, 'La carrera necesita un lugar.');
+  // Carrera informativa (2026-12-12, Orlan): sale en el calendario
+  // pero la inscripción es presencial (ej. CICE: donativo Kilo, Lata
+  // o Litro). Sin pago en línea; el texto de dónde inscribirse es
+  // público y obligatorio, y las distancias pueden ir sin precio.
+  const infoOnly = body.infoOnly === true;
+  const infoText = String(body.infoText || '').trim().slice(0, 1000);
+  if (infoOnly && !infoText) throw err(400, 'Escribe dónde inscribirse / información para la carrera informativa (ej. oficinas, donativo, teléfono).');
   const rawDist = Array.isArray(body.distances) ? body.distances : [];
-  if (!rawDist.length || rawDist.length > 6) throw err(400, 'Agrega al menos una distancia con su precio (máximo 6).');
+  if (!rawDist.length || rawDist.length > 6) throw err(400, infoOnly ? 'Agrega al menos una distancia (máximo 6).' : 'Agrega al menos una distancia con su precio (máximo 6).');
   const distances = rawDist.map(d => {
     const label = String((d && d.label) || '').trim();
-    const price = Number(d && d.priceMxn);
+    const price = (d && d.priceMxn != null && d.priceMxn !== '') ? Number(d.priceMxn) : 0;
     if (!label || label.length > 20) throw err(400, 'Cada distancia necesita un nombre corto (ej. 5K).');
-    if (!Number.isFinite(price) || price < 1 || price > 5000) throw err(400, 'El precio de cada distancia debe ser entre $1 y $5,000 MXN.');
+    if (!Number.isFinite(price) || price > 5000 || (infoOnly ? price < 0 : price < 1)) throw err(400, infoOnly ? 'El precio de cada distancia debe ser entre $0 y $5,000 MXN.' : 'El precio de cada distancia debe ser entre $1 y $5,000 MXN.');
     const base = Math.round(price * 100) / 100;
     const early = normalizeEarly(d, base);
     const cats = normalizeCategories(d && d.categories);
@@ -4639,7 +4646,7 @@ async function createRace(store, user, body) {
   // Venta en sitio (2026-12-09) con cuota por Clip: si el interruptor
   // va prendido, la zona es obligatoria (la elige el organizador) y
   // se crea el cobro de la cuota con su link de Clip.
-  const onsiteOn = body.onsiteSale === true;
+  const onsiteOn = !infoOnly && body.onsiteSale === true; // informativa: sin venta en sitio
   let feeZone = null, feeAmount = null;
   if (onsiteOn) {
     feeZone = String(body.onsiteFeeZone || '').trim().toLowerCase();
@@ -4647,7 +4654,7 @@ async function createRace(store, user, body) {
     if (feeAmount == null) throw err(400, 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).');
   }
   const timingOn = body.timingQr === true;
-  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none' });
+  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none', infoOnly, infoText: infoOnly ? infoText : '' });
   let feePayment = null;
   if (onsiteOn) {
     // La carrera ya existe; si Clip falla, la cuota queda pendiente sin
@@ -4657,6 +4664,7 @@ async function createRace(store, user, body) {
     feePayment = await onsiteFeePaymentLinkOrFail(store, row);
     await notifyOwner(store, 'Organizador activó venta en sitio: ' + name, displayNameFor(user) + ' prendió la venta en sitio en "' + name + '" (' + (ONSITE_FEE_ZONE_LABELS[feeZone] || feeZone) + '). Cuota de $' + feeAmount + ' MXN pendiente de pago.');
   }
+  if (infoOnly && !race.infoOnly) throw err(500, 'La carrera se creó, pero no se pudo guardar como informativa. Avísale a OnlyClick.');
   if (timingOn && race.timingStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
   if (timingOn) {
     await notifyOwner(store, 'Solicitud de cronometraje QR: ' + name, displayNameFor(user) + ' pidió cronometraje con QR para "' + name + '" (' + eventDate + ', ' + location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
@@ -4758,6 +4766,21 @@ async function updateRace(store, user, body) {
   // dueño; desmarcarla cancela la solicitud pendiente. Si ya está
   // ACTIVO (Orlan lo activó tras el presupuesto) la casilla no lo
   // apaga: eso lo decide Orlan.
+  // Carrera informativa (2026-12-12): prender/apagar y su texto.
+  if (body.infoOnly !== undefined) {
+    patch.infoOnly = body.infoOnly === true;
+    if (patch.infoOnly) {
+      const txt = body.infoText !== undefined ? String(body.infoText || '').trim().slice(0, 1000) : String(race.infoText || '');
+      if (!txt) throw err(400, 'Escribe dónde inscribirse / información para la carrera informativa (ej. oficinas, donativo, teléfono).');
+      patch.infoText = txt;
+      patch.onsiteSale = false; // informativa: sin venta en sitio
+    } else if (body.infoText !== undefined) {
+      patch.infoText = String(body.infoText || '').trim().slice(0, 1000);
+    }
+  } else if (body.infoText !== undefined) {
+    patch.infoText = String(body.infoText || '').trim().slice(0, 1000);
+    if (race.infoOnly && !patch.infoText) throw err(400, 'Escribe dónde inscribirse / información para la carrera informativa (ej. oficinas, donativo, teléfono).');
+  }
   let timingRequested = false;
   if (body.timingQr !== undefined) {
     const cur = race.timingStatus || 'none';
@@ -4765,6 +4788,7 @@ async function updateRace(store, user, body) {
     else if (body.timingQr !== true && cur === 'pendiente') { patch.timingStatus = 'none'; }
   }
   const updated = await store.updateRace(race.id, patch);
+  if (patch.infoOnly === true && !updated.infoOnly) throw err(500, 'No se pudo guardar la carrera como informativa. Avísale a OnlyClick.');
   if (timingRequested) {
     if (updated.timingStatus !== 'pendiente') throw err(500, 'La solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
     await notifyOwner(store, 'Solicitud de cronometraje QR: ' + race.name, displayNameFor(user) + ' pidió cronometraje con QR para "' + race.name + '" (' + race.eventDate + ', ' + race.location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
@@ -4893,7 +4917,7 @@ async function createRegistrationCheckout(store, user, body) {
       : grossUpRegTotal(effectiveDistancePrice(dist).price);
     return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: mine.priceMxn != null && Number(mine.priceMxn) < Number(dist.priceMxn), couponCode: mine.couponCode || null } };
   }
-  if (!raceIsOpen(race, confirmed.length)) throw err(400, race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
+  if (!raceIsOpen(race, confirmed.length)) throw err(400, race.infoOnly ? 'Esta carrera es solo informativa: la inscripción es presencial. ' + (race.infoText || '') : race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
   // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
   // el link de Clip). Sin ese candado dos atletas podrían apartar el
   // último lugar a la vez.
