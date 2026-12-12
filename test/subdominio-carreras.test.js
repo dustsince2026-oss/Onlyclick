@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211g'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211h'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -304,4 +304,20 @@ test('showView carga solo lo de la sección abierta en carreras', () => {
 test('tarjeta de notificaciones compacta', () => {
   assert.ok(indexHtml.includes('class="card push-compact" id="pushAcctCard"'));
   assert.ok(indexHtml.includes('.push-compact { padding: 10px 12px;'));
+});
+
+test('pestañas del calendario: botones verdes en dos renglones, sin scroll lateral', () => {
+  // Markup: dos renglones en Próximas/Carreras finalizadas, Calendario en uno.
+  assert.ok(indexHtml.includes('data-cal-tab="list" onclick="setCalendarTab(\'list\')" aria-label="Próximas carreras"><span>Próximas</span><span>carreras</span>'));
+  assert.ok(indexHtml.includes('data-cal-tab="month" onclick="setCalendarTab(\'month\')"><span>Calendario</span>'));
+  assert.ok(indexHtml.includes('data-cal-tab="past" onclick="setCalendarTab(\'past\')" aria-label="Carreras finalizadas"><span>Carreras</span><span>finalizadas</span>'));
+  // CSS: tres botones repartidos en el ancho, sin overflow-x.
+  assert.ok(indexHtml.includes('.cal-tabs { display: flex; gap: 8px; margin: 12px 0 16px; }'));
+  assert.ok(indexHtml.includes('.cal-tab { flex: 1 1 0; min-width: 0;'));
+  assert.ok(indexHtml.includes('flex-direction: column; align-items: center; justify-content: center;'));
+  assert.ok(!indexHtml.includes('overflow-x: auto; }\n  .cal-tab'), 'sin scroll lateral en pestañas');
+  assert.ok(!indexHtml.includes('white-space: nowrap; }\n  .cal-tab.active'), 'texto ya no forzado en un renglón');
+  // Botón verde con vista: borde/fondo redondeado; activo verde sólido.
+  assert.ok(indexHtml.includes('background: rgba(47,191,113,.10); border: 1.5px solid rgba(47,191,113,.55); border-radius: 12px;'));
+  assert.ok(indexHtml.includes('.cal-tab.active { background: linear-gradient(180deg, #3ddc84, #1f9d57); border-color: #3ddc84; color: #06130b;'));
 });
