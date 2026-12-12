@@ -840,6 +840,22 @@ function reloadOrgPanel() { if (ownerRaceMode()) loadOwnerCarreras(); else loadO
 // para que el organizador sienta que tiene su página de su evento.
 // Mismo servidor, misma base de datos, mismas cuentas.
 function isCarrerasHost() { return String(location.hostname || '').startsWith('carreras.'); }
+// Vista inicial en carreras (2026-12-12, bug Facebook): SIEMPRE el
+// calendario, sin importar parámetros de rastreo que agregan las
+// redes al abrir el link (?fbclid= de Facebook, ?utm_*=, ?gclid=…)
+// ni la sesión guardada. Antes cualquier parámetro (salvo ?ref=) se
+// tomaba como "link profundo" y la página se quedaba en el inicio de
+// fotos con identidad verde: revuelta. Solo rutas reales de carreras
+// abren otra cosa: ?tiempos=1 (consulta pública), ?reset= (correo) y
+// la página de una carrera (/<slug> o ?race=<id>), que handleDeepLinks
+// resuelve encima del calendario; el slug no depende del query, así
+// que /<slug>?fbclid=… sigue abriendo su carrera.
+function carrerasInitialView(pathname, search) {
+  const q = new URLSearchParams(search || '');
+  if (q.get('reset')) return 'account';
+  if (q.get('tiempos')) return 'tiempos';
+  return 'calendar';
+}
 // Slug desde el nombre: minúsculas, sin acentos, guiones.
 function raceSlug(name) {
   return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -1076,7 +1092,7 @@ async function handleDeepLinks() {
   // carrito compartido o la foto.
   await checkReferral();
   const q = new URLSearchParams(location.search);
-  const carrito = q.get('carrito');
+  const carrito = isCarrerasHost() ? null : q.get('carrito');
   if (carrito) {
     const ids = carrito.split(',').map(s => Number(s)).filter(n => Number.isFinite(n) && n > 0);
     if (ids.length) { await handleSharedCart(ids); return; }
@@ -1091,7 +1107,7 @@ async function handleDeepLinks() {
     return;
   }
   const eventId = Number(q.get('event') || 0), photoId = Number(q.get('photo') || 0);
-  if (eventId && !payReturnHandled) {
+  if (eventId && !payReturnHandled && !isCarrerasHost()) {
     // Álbum \"Próximo evento\": el detalle no se abre (no hay fotos y el
     // servidor lo cierra para los demás), así que se muestra el inicio con
     // la tarjeta del álbum arriba, en \"Próximos eventos\".
@@ -6211,6 +6227,11 @@ function showView(v, section) {
   if (v === 'notifications' && !me) v = 'home';
   // Recompensas también necesita sesión.
   if (v === 'rewards' && !me) v = 'home';
+  // En carreras las vistas de fotos NO existen (2026-12-12): cualquier
+  // camino que pida inicio/eventos/mis fotos/carrito (historial viejo,
+  // link profundo de fotos, fallback) cae al calendario. El hero de
+  // fotos jamás se renderiza en el subdominio.
+  if (isCarrerasHost() && ['home', 'events', 'myphotos', 'cart'].includes(v)) v = 'calendar';
   ['home', 'events', 'calendar', 'myphotos', 'account', 'cart', 'notifications', 'rewards', 'race', 'tiempos'].forEach(x => {
     const el = $('#view-' + x);
     if (el) el.classList.toggle('hidden', x !== v);
@@ -6686,6 +6707,7 @@ $('#lbSave').onclick = () => {
 // se verifica y se prepara el registro como fotógrafo con ese token.
 // Si el link ya no vale, se avisa y el registro normal sigue funcionando.
 async function checkInvite() {
+  if (isCarrerasHost()) return; // invitación de fotógrafo: vive en la principal
   inviteToken = new URLSearchParams(location.search).get('invite') || '';
   if (!inviteToken) return;
   const banner = $('#inviteBanner');
@@ -6738,7 +6760,7 @@ async function checkReferral() {
       if (banner) banner.innerHTML = r.inviterRole === 'photographer'
         ? `<p class="ok">Te invitó ${esc(r.inviterName)} 🎉 Crea tu cuenta en OnlyClick.</p>`
         : `<p class="ok">Te invitó ${esc(r.inviterName)} 🎉 Crea tu cuenta y a ${esc(r.inviterName)} le llega una estrella.</p>`;
-      showView('account');
+      if (!isCarrerasHost()) showView('account');
     } else {
       referralCode = '';
       try { localStorage.removeItem('oc_ref'); } catch (_) {}
@@ -7043,7 +7065,7 @@ $('#resetSend').onclick = async () => {
 
 // Estado inicial en el historial para que la primera flecha de atrás no
 // saque de la app.
-try { history.replaceState({ view: 'home' }, ''); } catch (_) {}
+try { history.replaceState({ view: isCarrerasHost() ? 'calendar' : 'home' }, ''); } catch (_) {}
 
 // Si la URL trae ?reset=... (enlace del correo), mostrar el formulario
 // de nueva contraseña aunque haya sesión iniciada.
@@ -7068,32 +7090,30 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
 applyCarrerasIdentity();
 if (!isCarrerasHost()) applyCrossLinkTab();
+// En carreras la vista inicial se fija DE INMEDIATO, antes de resolver
+// la sesión: calendario siempre (ver carrerasInitialView). Así ni un
+// ?fbclid= de Facebook ni una sesión guardada dejan el hero de fotos
+// en pantalla mientras carga. /<slug> y ?race= se abren encima cuando
+// handleDeepLinks los resuelve.
+if (isCarrerasHost()) { suppressPush = true; try { showView(carrerasInitialView(location.pathname, location.search)); } finally { suppressPush = false; } }
 refreshAuth().finally(async () => {
-  loadHome();
+  if (!isCarrerasHost()) loadHome();
   handlePayReturn();
   handlePlanReturn();
   await handleDeepLinks();
-  // Modo carreras (2026-12-11): en carreras.onlyclick.com.mx la página
-  // abre directo en el Calendario de carreras, no en el inicio de
-  // fotos, y se ve como otra página (applyCarrerasIdentity). No pisa
-  // links profundos (?race=, ?event=,
-  // ?tiempos=1, /<slug>…): si algo ya abrió otra vista o la URL trae
-  // parámetros (salvo ?ref=), se respeta eso.
-  if (isCarrerasHost() && currentView === 'home' && !resetToken) {
-    const q = new URLSearchParams(location.search);
-    const deep = [...q.keys()].some(k => k !== 'ref');
-    if (!deep) showView('calendar');
-  }
+  // Red de seguridad: si algo dejó el inicio de fotos en carreras
+  // (no debería, showView lo mapea al calendario), volver al calendario.
+  if (isCarrerasHost() && currentView === 'home' && !resetToken) showView('calendar');
   updateCartBadge();
 });
 if (resetToken) showView('account');
 checkInvite();
 // Si la URL trae ?unirme=1 (link para mandar a un fotógrafo), abrir el
 // inicio con el formulario "Soy fotógrafo, quiero unirme" ya desplegado.
-if (new URLSearchParams(location.search).get('unirme')) goToPhotographerForm();
+if (!isCarrerasHost() && new URLSearchParams(location.search).get('unirme')) goToPhotographerForm();
 // Consulta pública de tiempos: ?tiempos=1 abre directo la página
 // para corredores (QR grande en la meta), sin cuenta.
-if (new URLSearchParams(location.search).get('tiempos')) showView('tiempos');
+if (new URLSearchParams(location.search).get('tiempos') && currentView !== 'tiempos') showView('tiempos');
 if (isInAppBrowser()) { const b = $('#inAppBanner'); if (b) b.style.display = ''; }
 
 // ---------- Botón flotante "volver arriba" ----------
