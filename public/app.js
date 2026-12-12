@@ -837,6 +837,46 @@ function raceShareUrl(race, all) {
   }
   return location.origin + '/' + slug;
 }
+// Puente de vuelta a las fotos: en producción al dominio principal;
+// en local/pruebas (carreras.localhost) se queda en el mismo origen.
+function fotosUrl() {
+  const host = String(location.hostname || '');
+  if (host === 'onlyclick.com.mx' || host.endsWith('.onlyclick.com.mx')) return 'https://onlyclick.com.mx';
+  return location.origin + '/';
+}
+// Identidad propia del subdominio (2026-12-11, Orlan): que parezca
+// OTRA página totalmente aparte, no la misma. Marca "OnlyClick
+// CARRERAS", acento verde (body.carreras-mode en index.html),
+// navegación solo de carreras (la de fotos se oculta por CSS) y en la
+// esquina de arriba el botón dorado "Busca tus fotos en OnlyClick"
+// que lleva a la página principal. En el dominio principal no hace
+// nada: la experiencia de fotos queda idéntica.
+function applyCarrerasIdentity() {
+  if (!isCarrerasHost()) return;
+  document.body.classList.add('carreras-mode');
+  document.title = 'OnlyClick Carreras — Inscripciones a carreras';
+  const brand = document.querySelector('.brand-name');
+  if (brand) brand.innerHTML = 'ONLY <b>CLICK</b> <span class="brand-carreras">CARRERAS</span>';
+  const brandBtn = document.getElementById('brandHome');
+  if (brandBtn) brandBtn.setAttribute('aria-label', 'OnlyClick Carreras — Inicio');
+  // La pestaña del calendario se llama como la página: Carreras.
+  document.querySelectorAll('button[data-view="calendar"]').forEach(b => { b.textContent = 'Carreras'; });
+  // Botón en la esquina superior derecha, antes de Entrar/avatar.
+  const right = document.querySelector('.header-right');
+  if (right && !document.getElementById('photosBtn')) {
+    const a = document.createElement('a');
+    a.id = 'photosBtn';
+    a.className = 'photos-btn';
+    a.href = fotosUrl();
+    a.textContent = 'Busca tus fotos en OnlyClick';
+    const session = document.getElementById('session');
+    if (session) right.insertBefore(a, session); else right.appendChild(a);
+  }
+  // "Mis inscripciones" abre la cuenta y baja hasta su tarjeta.
+  document.querySelectorAll('.nav-myregs').forEach(b => b.addEventListener('click', () => {
+    setTimeout(() => { const c = document.getElementById('myRegsCard'); if (c) c.scrollIntoView({ block: 'start' }); }, 60);
+  }));
+}
 function shareRace(raceId) {
   const r = orgRaces.find(x => Number(x.id) === Number(raceId));
   if (!r) return;
@@ -6325,7 +6365,7 @@ const legalModalEl = $('#legalModal');
 if (legalModalEl) legalModalEl.addEventListener('click', (e) => { if (e.target === legalModalEl) closeLegalDoc(); });
 const notifPublishBtn = $('#notifPublish');
 if (notifPublishBtn) notifPublishBtn.onclick = publishAnnouncement;
-$('#brandHome').onclick = () => showView('home');
+$('#brandHome').onclick = () => showView(isCarrerasHost() ? 'calendar' : 'home');
 $('#cartTopBtn').onclick = () => showView('cart');
 $('#lbCart').onclick = () => { if (lightboxPhoto) addToCart(lightboxPhoto); };
 $('#lbClose').onclick = () => closeLightbox();
@@ -6728,7 +6768,7 @@ $('#authSubmit').onclick = async () => {
     // El autocompletado de Chrome a veces deja el correo en el buscador
     // de dorsal al entrar: si parece correo, se limpia.
     const bibEl = $('#bibInput'); if (bibEl && bibEl.value.includes('@')) bibEl.value = '';
-    showView('home');
+    showView(isCarrerasHost() ? 'calendar' : 'home');
   } catch (e) { $('#authMsg').innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 };
 $('#authForgot').onclick = () => { const box = $('#forgotBox'); box.style.display = box.style.display === 'none' ? '' : 'none'; };
@@ -6775,6 +6815,7 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // La sesión se resuelve primero: el inicio, el regreso de un pago y
 // los links profundos usan el carrito, y el carrito activo depende de
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
+applyCarrerasIdentity();
 refreshAuth().finally(async () => {
   loadHome();
   handlePayReturn();
@@ -6782,8 +6823,8 @@ refreshAuth().finally(async () => {
   await handleDeepLinks();
   // Modo carreras (2026-12-11): en carreras.onlyclick.com.mx la página
   // abre directo en el Calendario de carreras, no en el inicio de
-  // fotos. Solo cambia la vista inicial: la navegación inferior sigue
-  // funcionando igual. No pisa links profundos (?race=, ?event=,
+  // fotos, y se ve como otra página (applyCarrerasIdentity). No pisa
+  // links profundos (?race=, ?event=,
   // ?tiempos=1, /<slug>…): si algo ya abrió otra vista o la URL trae
   // parámetros (salvo ?ref=), se respeta eso.
   if (isCarrerasHost() && currentView === 'home' && !resetToken) {
