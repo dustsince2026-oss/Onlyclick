@@ -142,7 +142,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261212e'));
+  assert.ok(indexHtml.includes('/app.js?v=20261212f'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
