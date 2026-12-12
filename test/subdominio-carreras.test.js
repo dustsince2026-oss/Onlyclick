@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211d'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211e'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -171,6 +171,8 @@ test('etiquetas cruzadas en la orilla, ambas páginas', () => {
 test('hero de carreras con foto de fondo', () => {
   assert.ok(appJs.includes("hero.className = 'carreras-hero';"), 'hero creado en identidad');
   assert.ok(appJs.includes('Inscríbete a tu próxima carrera'), 'título del hero');
+  assert.ok(appJs.includes('<p>Inscripciones en línea y tus tiempos.</p>'), 'subtítulo simple');
+  assert.ok(!appJs.includes('tu dorsal y tu tiempo'), 'hero sin mención de dorsal');
   assert.ok(indexHtml.includes("url('/fondo-carreras.jpg')"), 'fondo corredores');
   const fs2 = require('fs'); const path2 = require('path');
   assert.ok(fs2.existsSync(path2.join(ROOT, 'public/fondo-carreras.jpg')), 'imagen existe en public/');
@@ -192,4 +194,15 @@ test('sin panel de fotógrafo en carreras; roles claros', () => {
   assert.ok(appJs.includes('>Mis carreras</button>'), 'pestaña organizador renombrada');
   assert.ok(!appJs.includes('>Mis eventos</button>'), 'sin Mis eventos ambiguo en organizador');
   assert.ok(indexHtml.includes('<h2>Mis carreras</h2>'), 'título Mis carreras');
+});
+
+test('pestaña Calendario solo en carreras, no en la principal', () => {
+  const cal = indexHtml.match(/<button data-view="calendar"[^>]*>Calendario<\/button>/g) || [];
+  assert.strictEqual(cal.length, 2, 'botón calendario en nav superior e inferior');
+  assert.ok(cal.every(b => b.includes('class="nav-carreras-only"')),
+    'oculto en principal, visible en subdominio (CSS nav-carreras-only)');
+  assert.ok(!indexHtml.includes('<button data-view="calendar">Calendario</button>'),
+    'sin acceso de navegación al calendario en la principal');
+  assert.ok(indexHtml.includes('id="view-calendar"'), 'la vista calendario no se borra');
+  assert.ok(appJs.includes('b.textContent = \'Carreras\';'), 'en el subdominio se llama Carreras');
 });
