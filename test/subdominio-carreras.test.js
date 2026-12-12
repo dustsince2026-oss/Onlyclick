@@ -142,7 +142,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261212d'));
+  assert.ok(indexHtml.includes('/app.js?v=20261212e'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -220,7 +220,14 @@ test('etiquetas cruzadas flotantes arriba a la derecha, ambas páginas', () => {
 test('hero de carreras con foto de fondo', () => {
   assert.ok(appJs.includes("hero.className = 'carreras-hero';"), 'hero creado en identidad');
   assert.ok(appJs.includes('Inscríbete a tu próxima carrera'), 'título del hero');
-  assert.ok(appJs.includes('<p>Inscripciones en línea y tus tiempos.</p>'), 'subtítulo simple');
+  assert.ok(!appJs.includes('Inscripciones en línea y tus tiempos.'), 'subtítulo viejo fuera');
+  assert.ok(appJs.includes('class="carreras-hero-list"'), 'lista de beneficios en hero');
+  for (const punto of ['Inscripciones en línea', 'Boleto con QR para recoger tu kit',
+    'Avisos del organizador al momento', 'Resultados después del evento',
+    'Link para comprar tus fotos']) {
+    assert.ok(appJs.includes(punto), 'punto del hero: ' + punto);
+  }
+  assert.ok(indexHtml.includes('.carreras-hero-list li span'), 'íconos del hero con estilo');
   assert.ok(!appJs.includes('tu dorsal y tu tiempo'), 'hero sin mención de dorsal');
   assert.ok(indexHtml.includes("url('/fondo-carreras.jpg')"), 'fondo corredores');
   const fs2 = require('fs'); const path2 = require('path');
