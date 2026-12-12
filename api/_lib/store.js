@@ -622,7 +622,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.races) db.races = [];
     if (!db.seq.race) db.seq.race = 1;
-    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), resultsPublished: !!r.resultsPublished, onsiteSale: !!r.onsiteSale, onsiteFeeZone: r.onsiteFeeZone || null, onsiteFeeAmountMxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsiteFeeStatus: r.onsiteFeeStatus || 'none', timingStatus: r.timingStatus || 'none', timingEventId: r.timingEventId != null ? Number(r.timingEventId) : null, createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'race'), organizerId: Number(r.organizerId), name: String(r.name || ''), eventDate: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirtSizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], maxRunners: r.maxRunners != null ? Number(r.maxRunners) : null, startBib: r.startBib != null ? Number(r.startBib) : 1, registrationDeadline: String(r.registrationDeadline || ''), status: r.status || 'open', coverPath: String(r.coverPath || ''), resultsPublished: !!r.resultsPublished, onsiteSale: !!r.onsiteSale, onsiteFeeZone: r.onsiteFeeZone || null, onsiteFeeAmountMxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsiteFeeStatus: r.onsiteFeeStatus || 'none', timingStatus: r.timingStatus || 'none', timingEventId: r.timingEventId != null ? Number(r.timingEventId) : null, infoOnly: !!r.infoOnly, infoText: String(r.infoText || ''), createdAt: new Date().toISOString() };
     db.races.push(row); saveDb(db); return row;
   },
   async getRace(id) { return (loadDb().races || []).find(x => x.id === Number(id)) || null; },
@@ -785,7 +785,7 @@ function supabase() {
 }
 
 function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
-function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, onsiteSale: !!r.onsite_sale, onsiteFeeZone: r.onsite_fee_zone || null, onsiteFeeAmountMxn: r.onsite_fee_amount_mxn != null ? Number(r.onsite_fee_amount_mxn) : null, onsiteFeeStatus: r.onsite_fee_status || 'none', timingStatus: r.timing_status || 'none', timingEventId: r.timing_event_id != null ? Number(r.timing_event_id) : null, createdAt: r.created_at } : null; }
+function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, onsiteSale: !!r.onsite_sale, onsiteFeeZone: r.onsite_fee_zone || null, onsiteFeeAmountMxn: r.onsite_fee_amount_mxn != null ? Number(r.onsite_fee_amount_mxn) : null, onsiteFeeStatus: r.onsite_fee_status || 'none', timingStatus: r.timing_status || 'none', timingEventId: r.timing_event_id != null ? Number(r.timing_event_id) : null, infoOnly: !!r.info_only, infoText: r.info_text || '', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
     kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null } : null; }
@@ -1937,7 +1937,7 @@ const supabaseStore = {
   // Lecturas tolerantes (tabla sin crear → []/null, como plan_payments);
   // escrituras sí fallan y avisan.
   async createRace(r) {
-    const row = { organizer_id: Number(r.organizerId), name: String(r.name || ''), event_date: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirt_sizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], max_runners: r.maxRunners != null ? Number(r.maxRunners) : null, start_bib: r.startBib != null ? Number(r.startBib) : 1, registration_deadline: String(r.registrationDeadline || ''), status: r.status || 'open', onsite_sale: !!r.onsiteSale, onsite_fee_zone: r.onsiteFeeZone || null, onsite_fee_amount_mxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsite_fee_status: r.onsiteFeeStatus || 'none', timing_status: r.timingStatus || 'none', timing_event_id: r.timingEventId != null ? Number(r.timingEventId) : null };
+    const row = { organizer_id: Number(r.organizerId), name: String(r.name || ''), event_date: String(r.eventDate || ''), location: String(r.location || ''), description: String(r.description || ''), distances: Array.isArray(r.distances) ? r.distances : [], shirt_sizes: Array.isArray(r.shirtSizes) ? r.shirtSizes : ['CH', 'M', 'G', 'XG'], max_runners: r.maxRunners != null ? Number(r.maxRunners) : null, start_bib: r.startBib != null ? Number(r.startBib) : 1, registration_deadline: String(r.registrationDeadline || ''), status: r.status || 'open', onsite_sale: !!r.onsiteSale, onsite_fee_zone: r.onsiteFeeZone || null, onsite_fee_amount_mxn: r.onsiteFeeAmountMxn != null ? Number(r.onsiteFeeAmountMxn) : null, onsite_fee_status: r.onsiteFeeStatus || 'none', timing_status: r.timingStatus || 'none', timing_event_id: r.timingEventId != null ? Number(r.timingEventId) : null, info_only: !!r.infoOnly, info_text: String(r.infoText || '') };
     let data, error;
     ({ data, error } = await supabase().from('races').insert(row).select().single());
     if (error && /onsite_sale|onsite_fee/i.test(error.message || '')) {
@@ -1956,6 +1956,15 @@ const supabaseStore = {
       // handler avisa si el organizador la había pedido.
       console.error('createRace: columnas timing_status/timing_event_id no existen en vivo. Corre migration-cronometraje-solicitud-2026-12-11.sql');
       delete row.timing_status; delete row.timing_event_id;
+      ({ data, error } = await supabase().from('races').insert(row).select().single());
+    }
+    if (error && /info_only|info_text/i.test(error.message || '')) {
+      // Columnas de carrera informativa aún no existen en vivo: falta
+      // correr migration-carreras-informativas-2026-12-12.sql ANTES de
+      // desplegar. La carrera se crea normal y el handler avisa si el
+      // organizador la había marcado como informativa.
+      console.error('createRace: columnas info_only/info_text no existen en vivo. Corre migration-carreras-informativas-2026-12-12.sql');
+      delete row.info_only; delete row.info_text;
       ({ data, error } = await supabase().from('races').insert(row).select().single());
     }
     if (error) throw new Error(error.message);
@@ -1987,10 +1996,18 @@ const supabaseStore = {
     // Solicitud de cronometraje QR (2026-12-11).
     if (patch.timingStatus !== undefined) p.timing_status = patch.timingStatus || 'none';
     if (patch.timingEventId !== undefined) p.timing_event_id = patch.timingEventId != null ? Number(patch.timingEventId) : null;
+    // Carrera informativa sin inscripción en línea (2026-12-12).
+    if (patch.infoOnly !== undefined) p.info_only = !!patch.infoOnly;
+    if (patch.infoText !== undefined) p.info_text = String(patch.infoText || '');
     let { data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single();
     if (error && /timing_status|timing_event_id/i.test(error.message || '')) {
       console.error('updateRace: columnas timing_status/timing_event_id no existen en vivo. Corre migration-cronometraje-solicitud-2026-12-11.sql');
       delete p.timing_status; delete p.timing_event_id;
+      ({ data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single());
+    }
+    if (error && /info_only|info_text/i.test(error.message || '')) {
+      console.error('updateRace: columnas info_only/info_text no existen en vivo. Corre migration-carreras-informativas-2026-12-12.sql');
+      delete p.info_only; delete p.info_text;
       ({ data, error } = await supabase().from('races').update(p).eq('id', Number(id)).select().single());
     }
     if (error) throw new Error(error.message);
