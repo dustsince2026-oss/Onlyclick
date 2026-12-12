@@ -455,7 +455,7 @@ function cleanup() {
   check('frontend: al tope de subida hay botón "Ver mi plan"', appJs.includes('Ver mi plan'));
   check('frontend: pago pendiente trae botón "Verificar pago" (data-plan-verify, uno por pendiente)', appJs.includes('Verificar pago') && appJs.includes('data-plan-verify'));
   check('frontend: los precios de fotógrafo llevan "Mínimo $50 por foto" (no dueño)', appJs.includes('Mínimo $50 por foto'));
-  check('frontend: index.html usa /app.js?v=20261211b', html.includes('/app.js?v=20261211b'));
+  check('frontend: index.html usa /app.js?v=20261211c', html.includes('/app.js?v=20261211c'));
   check('frontend: el panel tiene botón Compartir por evento', appJs.includes('data-share') && appJs.includes('shareEvent'));
   check('frontend: el panel ya NO tiene botón Copiar mensaje (Orlan 2026-11-28: solo Compartir)', !appJs.includes('data-copyshare'));
   check('frontend: el link ?event= de un próximo evento muestra el inicio con su tarjeta', appJs.includes('Las fotos estarán disponibles después de la carrera.') && appJs.includes("e.isUpcoming")); 
