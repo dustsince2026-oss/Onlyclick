@@ -358,10 +358,10 @@
       <button data-view="home">Inicio</button>
       <button data-view="events">Eventos</button>
       <button data-view="calendar" class="nav-carreras-only">Calendario</button>
-      <button data-view="account" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
+      <button data-view="account" data-account-section="panel" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
       <button data-view="myphotos">Mis fotos</button>
       <button data-view="notifications" style="display:none"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> Notificaciones <span id="notifCountTop" class="cart-badge hidden">0</span></button>
-      <button data-view="account">Cuenta</button>
+      <button data-view="account" data-account-section="cuenta">Cuenta</button>
     </nav>
     <button id="cartTopBtn" class="cart-top-btn" aria-label="Ver carrito">
       <svg viewBox="0 0 48 48" fill="none" stroke="#d4af37" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16h7"/><path d="M1 23h7"/><path d="M3 30h7"/><path d="M13 6h6l4.2 16.5a3 3 0 0 0 3 2.5h13.6a3 3 0 0 0 3-2.5L45 12H19"/><g stroke-width="2"><path d="M27 12v13"/><path d="M33 12v13"/><path d="M39 12v13"/><path d="M22 18.5h21.5"/></g><circle cx="24" cy="38" r="3.2"/><circle cx="38" cy="38" r="3.2"/></svg>
@@ -656,7 +656,7 @@
     </div>
 
     <div id="profileBlock" class="hidden">
-      <div class="card">
+      <div class="card" id="profileCard">
         <h2 id="profileTitle">Mi cuenta</h2>
         <p id="profileInfo" class="muted"></p>
         <button id="profileLogout" class="secondary">Cerrar sesión</button>
@@ -683,8 +683,8 @@
       </section>
     </div>
 
-    <div class="panel-sec">LEGAL</div>
-    <div class="panel-list">
+    <div class="panel-sec" id="legalSec">LEGAL</div>
+    <div class="panel-list" id="legalList">
       <button type="button" class="panel-row" id="legalTermsRow"><span class="panel-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg></span><span class="panel-label">Términos y condiciones</span><span class="panel-chev">›</span></button>
       <button type="button" class="panel-row" id="legalPrivacyRow"><span class="panel-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><span class="panel-label">Aviso de privacidad</span><span class="panel-chev">›</span></button>
     </div>
@@ -720,10 +720,10 @@
   <button data-view="home">Inicio</button>
   <button data-view="events">Eventos</button>
   <button data-view="calendar" class="nav-carreras-only">Calendario</button>
-  <button data-view="account" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
+  <button data-view="account" data-account-section="panel" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
   <button data-view="myphotos">Mis fotos</button>
   <button data-view="notifications" style="display:none" aria-label="Notificaciones"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> <span id="notifCountBottom" class="cart-badge hidden">0</span></button>
-  <button data-view="account">Cuenta</button>
+  <button data-view="account" data-account-section="cuenta">Cuenta</button>
 </nav>
 
 <button id="toTopBtn" class="to-top-btn" aria-label="Volver arriba"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
@@ -802,6 +802,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211e"></script>
+<script src="/app.js?v=20261211f"></script>
 </body>
 </html>
