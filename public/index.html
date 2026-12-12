@@ -276,6 +276,56 @@
   .reward-gold p { margin: 8px 0; }
   .reward-gold .big { font-size: 17px; font-weight: 700; }
   .reward-note { font-size: 14px; color: #a7a7ad; }
+
+  /* ---------- OnlyClick Carreras (2026-12-11, Orlan): el subdominio
+     carreras.onlyclick.com.mx se ve como OTRA página: acento verde
+     deportivo (la principal es dorada), sin navegación de fotos y con
+     botón en la esquina para ir a buscar fotos a OnlyClick. Todo va
+     bajo body.carreras-mode, que solo pone app.js en ese subdominio;
+     el dominio principal no cambia ni un pixel. ---------- */
+  .nav-carreras-only { display: none !important; }
+  body.carreras-mode { background: #07120c; }
+  body.carreras-mode header { background: rgba(7,18,12,.97); border-bottom: 2px solid #2fbf71; }
+  body.carreras-mode a { color: #3ddc84; }
+  body.carreras-mode .brand-name b { color: #3ddc84; }
+  .brand-carreras { background: #2fbf71; color: #06130b; font-size: 12px; font-weight: 900; letter-spacing: 1.5px; border-radius: 999px; padding: 3px 9px; margin-left: 2px; vertical-align: 2px; }
+  body.carreras-mode #topNav button.active { color: #3ddc84; }
+  body.carreras-mode .nav-bell { color: #3ddc84; }
+  body.carreras-mode .avatar { background: #2fbf71; color: #06130b; }
+  body.carreras-mode button.primary { background: linear-gradient(180deg, #3ddc84, #1f9d57); color: #06130b; }
+  body.carreras-mode .cal-tab.active { border-bottom-color: #2fbf71; }
+  body.carreras-mode .race-circle, body.carreras-mode .month-cal-nav { background: #2fbf71; color: #06130b; }
+  body.carreras-mode .month-day.today { color: #3ddc84; }
+  body.carreras-mode .event-cta { color: #3ddc84; }
+  body.carreras-mode #bottomNav { background: rgba(7,18,12,.97); border-top: 2px solid #2fbf71; }
+  body.carreras-mode #bottomNav button + button { border-left-color: rgba(47,191,113,.4); }
+  body.carreras-mode #bottomNav button.active { color: #3ddc84; }
+  body.carreras-mode .help-btn, body.carreras-mode .to-top-btn { background: #2fbf71; color: #06130b; }
+  body.carreras-mode .cart-badge { color: #3ddc84; }
+  body.carreras-mode .sec-val.gold, body.carreras-mode .sec-pill { color: #3ddc84; border-color: #2fbf71; }
+  body.carreras-mode .panel-back { color: #3ddc84; }
+  /* Navegación de fotos fuera en el subdominio: ni inicio de fotos, ni
+     eventos de fotos, ni Mis fotos, ni carrito. Queda carreras. */
+  body.carreras-mode #topNav button[data-view="home"],
+  body.carreras-mode #topNav button[data-view="events"],
+  body.carreras-mode #topNav button[data-view="myphotos"],
+  body.carreras-mode #bottomNav button[data-view="home"],
+  body.carreras-mode #bottomNav button[data-view="events"],
+  body.carreras-mode #bottomNav button[data-view="myphotos"],
+  body.carreras-mode #cartTopBtn { display: none !important; }
+  body.carreras-mode .nav-carreras-only { display: block !important; }
+  @media (min-width: 720px) { body.carreras-mode #topNav .nav-carreras-only { display: block !important; } }
+  /* Botón de la esquina: el puente de vuelta a las fotos. Dorado como
+     la página principal, para que se note que lleva a la otra página. */
+  .photos-btn { display: inline-flex; align-items: center; gap: 6px; background: linear-gradient(180deg, #e3c15a, #c9a227); color: #141414; font-weight: 800; font-size: 13px; line-height: 1.15; text-decoration: none; border-radius: 999px; padding: 8px 13px; white-space: nowrap; }
+  @media (max-width: 620px) {
+    body.carreras-mode .brand-logo { height: 40px; }
+    body.carreras-mode .brand-name { font-size: 15px; }
+    body.carreras-mode .brand-carreras { font-size: 10px; padding: 2px 7px; }
+    body.carreras-mode header { padding: 8px 10px; gap: 8px; }
+    body.carreras-mode .header-right { gap: 8px; }
+    .photos-btn { font-size: 11.5px; padding: 7px 10px; white-space: normal; text-align: center; max-width: 118px; }
+  }
 </style>
 </head>
 <body>
@@ -294,6 +344,7 @@
       <button data-view="home">Inicio</button>
       <button data-view="events">Eventos</button>
       <button data-view="calendar">Calendario</button>
+      <button data-view="account" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
       <button data-view="myphotos">Mis fotos</button>
       <button data-view="notifications" style="display:none"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> Notificaciones <span id="notifCountTop" class="cart-badge hidden">0</span></button>
       <button data-view="account">Cuenta</button>
@@ -655,6 +706,7 @@
   <button data-view="home">Inicio</button>
   <button data-view="events">Eventos</button>
   <button data-view="calendar">Calendario</button>
+  <button data-view="account" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
   <button data-view="myphotos">Mis fotos</button>
   <button data-view="notifications" style="display:none" aria-label="Notificaciones"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> <span id="notifCountBottom" class="cart-badge hidden">0</span></button>
   <button data-view="account">Cuenta</button>
@@ -736,6 +788,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261211b"></script>
+<script src="/app.js?v=20261211c"></script>
 </body>
 </html>
