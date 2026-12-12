@@ -4321,6 +4321,11 @@ function publicRegistration(r) {
 function publicRaceRow(race, confirmedCount) {
   return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, onsiteSale: !!race.onsiteSale, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
+// Campos de cronometraje QR que solo ven el organizador de la
+// carrera y el dueño (no van en la fila pública).
+function raceTimingFields(race) {
+  return { timingStatus: (race && race.timingStatus) || 'none', timingEventId: race && race.timingEventId != null ? Number(race.timingEventId) : null };
+}
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   return {
@@ -4641,7 +4646,8 @@ async function createRace(store, user, body) {
     feeAmount = onsiteFeeAmountFor(feeZone);
     if (feeAmount == null) throw err(400, 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).');
   }
-  const race = await store.createRace({ organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none' });
+  const timingOn = body.timingQr === true;
+  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none' });
   let feePayment = null;
   if (onsiteOn) {
     // La carrera ya existe; si Clip falla, la cuota queda pendiente sin
@@ -4651,8 +4657,12 @@ async function createRace(store, user, body) {
     feePayment = await onsiteFeePaymentLinkOrFail(store, row);
     await notifyOwner(store, 'Organizador activó venta en sitio: ' + name, displayNameFor(user) + ' prendió la venta en sitio en "' + name + '" (' + (ONSITE_FEE_ZONE_LABELS[feeZone] || feeZone) + '). Cuota de $' + feeAmount + ' MXN pendiente de pago.');
   }
+  if (timingOn && race.timingStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
+  if (timingOn) {
+    await notifyOwner(store, 'Solicitud de cronometraje QR: ' + name, displayNameFor(user) + ' pidió cronometraje con QR para "' + name + '" (' + eventDate + ', ' + location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
+  }
   await notifyOwner(store, 'Organizador creó una carrera: ' + name, displayNameFor(user) + ' creó la carrera "' + name + '" (' + eventDate + ', ' + location + ') con inscripciones en OnlyClick.');
-  return { status: 201, data: { race: { ...publicRaceRow(race, 0), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: feePayment } } };
+  return { status: 201, data: { race: { ...publicRaceRow(race, 0), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: feePayment, ...raceTimingFields(race) } } };
 }
 
 // POST /api/race-update { raceId, description?, registrationDeadline?,
@@ -4743,9 +4753,24 @@ async function updateRace(store, user, body) {
       }
     }
   }
+  // Cronometraje con QR (2026-12-11): casilla del organizador.
+  // Marcarla deja la solicitud PENDIENTE de presupuesto y avisa al
+  // dueño; desmarcarla cancela la solicitud pendiente. Si ya está
+  // ACTIVO (Orlan lo activó tras el presupuesto) la casilla no lo
+  // apaga: eso lo decide Orlan.
+  let timingRequested = false;
+  if (body.timingQr !== undefined) {
+    const cur = race.timingStatus || 'none';
+    if (body.timingQr === true && cur === 'none') { patch.timingStatus = 'pendiente'; timingRequested = true; }
+    else if (body.timingQr !== true && cur === 'pendiente') { patch.timingStatus = 'none'; }
+  }
   const updated = await store.updateRace(race.id, patch);
+  if (timingRequested) {
+    if (updated.timingStatus !== 'pendiente') throw err(500, 'La solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
+    await notifyOwner(store, 'Solicitud de cronometraje QR: ' + race.name, displayNameFor(user) + ' pidió cronometraje con QR para "' + race.name + '" (' + race.eventDate + ', ' + race.location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
+  }
   const updatedFee = await latestOnsiteFeePayment(store, race.id);
-  return { status: 200, data: { race: { ...publicRaceRow(updated, 0), onsiteFeeZone: updated.onsiteFeeZone || null, onsiteFeeAmountMxn: updated.onsiteFeeAmountMxn != null ? Number(updated.onsiteFeeAmountMxn) : null, onsiteFeeStatus: updated.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(updatedFee) } } };
+  return { status: 200, data: { race: { ...publicRaceRow(updated, 0), onsiteFeeZone: updated.onsiteFeeZone || null, onsiteFeeAmountMxn: updated.onsiteFeeAmountMxn != null ? Number(updated.onsiteFeeAmountMxn) : null, onsiteFeeStatus: updated.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(updatedFee), ...raceTimingFields(updated) } } };
 }
 
 // POST /api/race-delete { raceId } — solo el organizador dueño de la
@@ -5078,7 +5103,7 @@ async function organizerRaces(store, user) {
     const regs = await store.listRegistrationsByRace(race.id);
     const confirmed = regs.filter(r => r.status === 'completed');
     const fee = await latestOnsiteFeePayment(store, race.id);
-    out.push({ ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
+    out.push({ ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), ...raceTimingFields(race), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
   }
   return { status: 200, data: { races: out } };
 }
@@ -5098,7 +5123,7 @@ async function raceRegistrations(store, user, query) {
   const pendingRegs = confirmed.filter(r => r.payoutId == null);
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   const fee = await latestOnsiteFeePayment(store, race.id);
-  return { status: 200, data: { race: { ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none' }, onsiteFeePayment: publicOnsiteFeePayment(fee), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
+  return { status: 200, data: { race: { ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', ...raceTimingFields(race) }, onsiteFeePayment: publicOnsiteFeePayment(fee), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
 }
 
 // GET /api/registration-ticket?registrationId= — boleto QR del corredor.
@@ -5731,6 +5756,56 @@ function parseTimingStartAt(startAtRaw) {
   const ms = Date.parse(raw);
   if (!Number.isFinite(ms)) return null;
   return new Date(ms).toISOString();
+}
+
+// ---- Solicitud de cronometraje QR desde carreras (2026-12-11) ----
+// El organizador marca la casilla al crear/editar su carrera y la
+// solicitud queda PENDIENTE de presupuesto; Orlan cotiza por
+// WhatsApp fuera del sistema y, si el organizador acepta, Orlan la
+// ACTIVA aquí: se crea el evento de tiempos vinculado a la carrera.
+// Rechazar regresa la carrera a 'none' (puede volver a pedirlo).
+async function timingRequestRow(store, race) {
+  const org = await store.findUserById(race.organizerId).catch(() => null);
+  return { raceId: race.id, raceName: race.name, eventDate: race.eventDate, location: race.location, distances: (race.distances || []).map(d => d.label), maxRunners: race.maxRunners != null ? Number(race.maxRunners) : null, timingStatus: race.timingStatus || 'none', timingEventId: race.timingEventId != null ? Number(race.timingEventId) : null, organizerId: race.organizerId, organizerName: org ? displayNameFor(org) : '', organizerWhatsapp: org ? (org.whatsapp || '') : '' };
+}
+// GET /api/timing-requests — solicitudes pendientes + activas (dueño).
+async function listTimingRequests(store, user) {
+  requireOwner(user);
+  const races = await store.listRaces();
+  const pending = [], active = [];
+  for (const race of races) {
+    if (race.timingStatus === 'pendiente') pending.push(await timingRequestRow(store, race));
+    else if (race.timingStatus === 'activo') active.push(await timingRequestRow(store, race));
+  }
+  return { status: 200, data: { pending, active } };
+}
+// POST /api/timing-request-activate { raceId } — solo el dueño.
+// Idempotente: si ya está activo con evento, regresa el mismo.
+async function activateTimingRequest(store, user, body) {
+  requireOwner(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (race.timingStatus === 'activo' && race.timingEventId != null) {
+    const existing = await store.getTimingEvent(Number(race.timingEventId)).catch(() => null);
+    if (existing) return { status: 200, data: { race: { id: race.id, ...raceTimingFields(race) }, event: publicTimingEvent(existing) } };
+  }
+  if (race.timingStatus !== 'pendiente' && race.timingStatus !== 'activo') throw err(400, 'Esa carrera no tiene una solicitud de cronometraje pendiente.');
+  const org = await store.findUserById(race.organizerId).catch(() => null);
+  const ev = await store.createTimingEvent({ ownerId: user.id, name: race.name, eventDate: race.eventDate || '', startAt: null, location: race.location || '', distance: (race.distances || []).map(d => d.label).join(' / ').slice(0, 40), organizer: org ? displayNameFor(org) : '', categories: DEFAULT_TIMING_CATEGORIES.slice(), publicLookup: false });
+  const updated = await store.updateRace(race.id, { timingStatus: 'activo', timingEventId: ev.id });
+  if (updated.timingStatus !== 'activo' || Number(updated.timingEventId) !== Number(ev.id)) throw err(500, 'El evento de cronometraje se creó pero no se pudo vincular a la carrera. Avísale a OnlyClick.');
+  try { await store.createAnnouncement({ title: 'Cronometraje con QR activado: ' + race.name, body: 'El cronometraje con QR ya quedó activado en tu carrera "' + race.name + '". OnlyClick se encarga de los tiempos el día del evento.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) }, event: publicTimingEvent(ev) } };
+}
+// POST /api/timing-request-reject { raceId } — solo el dueño.
+async function rejectTimingRequest(store, user, body) {
+  requireOwner(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (race.timingStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cronometraje pendiente.');
+  const updated = await store.updateRace(race.id, { timingStatus: 'none', timingEventId: null });
+  try { await store.createAnnouncement({ title: 'Cronometraje con QR: ' + race.name, body: 'Tu solicitud de cronometraje con QR para "' + race.name + '" quedó cancelada. Si lo necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
 }
 
 // GET /api/timing-events — lista de eventos privados (solo el dueño).
@@ -6399,6 +6474,9 @@ async function dispatch(route, req) {
     case 'race-results': return getRaceResults(store, user, req.query);
     case 'registration-certificate': return registrationCertificate(store, user, req.query);
     // Cronometraje QR privado (2026-12-10): evento de prueba, solo el dueño.
+    case 'timing-requests': return listTimingRequests(store, user);
+    case 'timing-request-activate': return activateTimingRequest(store, user, b);
+    case 'timing-request-reject': return rejectTimingRequest(store, user, b);
     case 'timing-events': return listTimingEvents(store, user);
     case 'timing-event-create': return createTimingEvent(store, user, b);
     case 'timing-event-update': return updateTimingEvent(store, user, b);
