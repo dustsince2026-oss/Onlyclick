@@ -827,6 +827,12 @@ let ownerOrgPayoutReqs = [];
 // muestra solo las carreras ya creadas (todas, activas y terminadas)
 // + CLABE + pagos; 'crear' muestra solo el formulario de crear carrera.
 let orgTab = 'mis-eventos';
+// Contenedor del panel de organizador: en carreras, el dueño lo ve
+// dentro de su panel (ownerRacePanel) para crear sus propias carreras
+// (2026-12-12); el organizador lo ve directo en orgPanel.
+let orgBoxSel = '#orgPanel';
+function ownerRaceMode() { return !!(me && me.isOwner && me.role !== 'organizer' && isCarrerasHost()); }
+function reloadOrgPanel() { if (ownerRaceMode()) loadOwnerCarreras(); else loadOrganizer(); }
 // ---- Subdominio de carreras + enlace bonito por evento (2026-12-11) ----
 // carreras.onlyclick.com.mx es la página exclusiva de inscripciones
 // (estilo OLIC): abre directo en el Calendario de carreras y cada
@@ -973,7 +979,7 @@ async function uploadRaceCoverFile(raceId, input) {
     const small = await downscaleImage(dataUrl, 1600);
     await api('/api/race-cover-upload', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
     if (st) st.textContent = 'Portada guardada.';
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (e) { if (st) st.textContent = e.message; }
 }
 // Sube la captura de la transferencia del dueño para un pago a
@@ -1719,7 +1725,7 @@ function downloadCertificate(registrationId, bib) {
 // casilla al crear/editar; queda pendiente de presupuesto y Orlan
 // cotiza por WhatsApp. Solo Orlan lo activa.
 function raceTimingBoxHtml(r) {
-  if (r.timingStatus === 'pendiente') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>⏳ Cronometraje con QR: pendiente de presupuesto.</strong></p><p class="muted">Nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.</p></div>';
+  if (r.timingStatus === 'pendiente') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>⏳ Cronometraje con QR: pendiente de presupuesto.</strong></p><p class="muted">' + (ownerRaceMode() ? 'Es tu carrera: actívalo abajo, en la sección Cronometraje QR de tu panel.' : 'Nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.') + '</p></div>';
   if (r.timingStatus === 'activo') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>✅ Cronometraje con QR: activado.</strong></p><p class="muted">OnlyClick se encarga de los tiempos el día del evento.</p></div>';
   return '';
 }
@@ -1727,11 +1733,13 @@ function raceTimingBoxHtml(r) {
 // ---- Panel organizador ----
 // Crear carrera + lista de carreras con inscritos, totales, CSV y
 // "Solicitar pago" (a pedido: Orlan transfiere a tu CLABE y marca pagado).
-async function loadOrganizer(onlyRender) {
-  const box = $('#orgPanel');
+async function loadOrganizer(onlyRender, boxSel) {
+  if (boxSel) orgBoxSel = boxSel;
+  const box = $(orgBoxSel);
   if (!box) return;
-  if (!me || me.role !== 'organizer') return;
-  if (me.approved === false) {
+  // El dueño también crea/gestiona sus carreras (2026-12-12).
+  if (!me || (me.role !== 'organizer' && !me.isOwner)) return;
+  if (me.role === 'organizer' && !me.isOwner && me.approved === false) {
     box.innerHTML = '<p class="error">Tu cuenta de organizador está pendiente de aprobación por OnlyClick. Cuando Orlan la apruebe podrás crear carreras.</p>';
     return;
   }
@@ -1807,13 +1815,13 @@ async function loadOrganizer(onlyRender) {
       <p class="muted" id="rcStatus"></p>
     </form>
   </div>` : ''}
-  ${orgTab === 'mis-eventos' ? `<div class="sec-card">
+  ${orgTab === 'mis-eventos' ? `${ownerRaceMode() ? '' : `<div class="sec-card">
     <h3 class="sec-title">Tu CLABE (para que OnlyClick te pague)</h3>
     <p class="muted">Orlan te transfiere ahí cuando pidas tu pago. Solo tú y Orlan la ven.</p>
     <input id="orgClabe" placeholder="CLABE de 18 dígitos" value="${esc(me.payoutClabe || '')}" maxlength="18">
     <button class="secondary" onclick="saveOrgClabe()">Guardar CLABE</button>
     <p class="muted" id="orgClabeStatus"></p>
-  </div>
+  </div>`}
   <div class="sec-card">
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
@@ -1829,7 +1837,7 @@ async function loadOrganizer(onlyRender) {
         <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Editar</button>
         <button type="button" onclick="document.getElementById('rcCoverFile-${Number(r.id)}').click()">Cambiar portada</button>
         ${Number(r.confirmed || 0) > 0 ? `<button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button>` : `<button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmed || 0)})">Eliminar carrera</button>`}
-        ${r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
+        ${!ownerRaceMode() && r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
       </div>
       ${Number(r.confirmed || 0) > 0 ? '<p class="muted">Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.</p>' : ''}
       <input type="file" id="rcCoverFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadRaceCoverFile(${Number(r.id)}, this)">
@@ -1877,10 +1885,10 @@ async function loadOrganizer(onlyRender) {
       <div id="raceRegs-${Number(r.id)}"></div>
     </div>`).join('') : '<p class="muted">Todavía no tienes carreras. Crea la primera arriba.</p>'}
   </div>
-  <div class="sec-card">
+  ${ownerRaceMode() ? '' : `<div class="sec-card">
     <h3 class="sec-title">Mis pagos</h3>
     ${payouts.length ? payouts.map(p => `<div class="sec-kv"><span>${esc(p.raceName || '')} · ${Number(p.registrationsCount || 0)} inscripción(es) · ${esc(p.status)} · ${String(p.createdAt || '').slice(0, 10)}</span><span class="sec-val">${fmtMxn(p.amountMxn)}</span></div>${p.receiptPath ? `<div class="sec-subcard">📎 Comprobante.jpg · <a href="${payoutReceiptUrl(p.id)}" target="_blank" rel="noopener">Abrir</a> · <a href="${payoutReceiptUrl(p.id)}" download="comprobante-pago-${Number(p.id)}.jpg">Descargar</a> <button type="button" onclick="shareOrgPayoutReceipt(${Number(p.id)}, 'organizer')">Compartir por WhatsApp</button></div>` : ''}`).join('') : '<p class="muted">Todavía no has pedido ningún pago.</p>'}
-  </div>` : ''}`;
+  </div>`}` : ''}`;
 }
 // Pestañas del panel del organizador: el cambio de pestaña re-renderiza
 // con los datos ya cargados, sin volver a pedirlos al servidor.
@@ -1950,7 +1958,7 @@ async function saveRaceEdit(raceId) {
   if (body.onsiteSale && !body.onsiteFeeZone && race.onsiteFeeStatus !== 'paid') { if (st) st.textContent = 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).'; return; }
   try {
     await api('/api/race-update', { method: 'POST', body: JSON.stringify(body) });
-    loadOrganizer();
+    reloadOrgPanel();
     showToast('Cambios guardados.');
   } catch (e) { if (st) st.textContent = e.message; }
 }
@@ -2039,13 +2047,13 @@ async function submitRaceCreate(e) {
         await api('/api/race-cover-upload', { method: 'POST', body: JSON.stringify({ raceId: Number(r.race.id), dataBase64: small.split(',')[1], mimeType: 'image/jpeg' }) });
       } catch (coverErr) {
         if (st) st.textContent = 'Carrera creada, pero la portada no se pudo subir: ' + (coverErr.message || '');
-        loadOrganizer();
+        reloadOrgPanel();
         return;
       }
     }
     if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '');
     orgTab = 'mis-eventos';
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (err) { if (st) st.textContent = err.message; }
 }
 // Cuota de venta en sitio (2026-12-09): caja que ve el organizador.
@@ -2066,7 +2074,7 @@ async function verifyOnsiteFee(raceId) {
   const st = $('#osFeeStatus-' + raceId);
   try {
     const r = await api('/api/onsite-fee-status', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId) }) });
-    if (r.feePayment && r.feePayment.status === 'completed') { if (st) st.textContent = 'Cuota pagada. La venta en sitio ya funciona.'; loadOrganizer(); }
+    if (r.feePayment && r.feePayment.status === 'completed') { if (st) st.textContent = 'Cuota pagada. La venta en sitio ya funciona.'; reloadOrgPanel(); }
     else if (st) st.textContent = 'Todavía no se refleja el pago. Si ya pagaste, espera un momento y vuelve a picar.';
   } catch (e) { if (st) st.textContent = e.message; }
 }
@@ -2074,7 +2082,7 @@ async function regenOnsiteFeeLink(raceId) {
   const st = $('#osFeeStatus-' + raceId);
   try {
     await api('/api/onsite-fee-create', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId) }) });
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (e) { if (st) st.textContent = e.message; }
 }
 async function loadRaceRegs(raceId) {
@@ -3249,7 +3257,7 @@ async function submitManualReg(raceId) {
     const r = await api('/api/registration-manual', { method: 'POST', body: JSON.stringify(body) });
     if (st) st.textContent = 'Corredor agregado: ' + r.registration.fullName + ' · dorsal ' + r.registration.bib + '.';
     loadRaceRegs(raceId);
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (e) { if (st) st.textContent = e.message; }
 }
 
@@ -3288,7 +3296,7 @@ async function submitOnsiteSale(raceId) {
       if (resBox) resBox.innerHTML = '<p><a href="' + esc(r.checkoutUrl) + '" target="_blank" rel="noopener">Abrir link de pago de Clip ($' + r.total + ' MXN)</a></p><p class="muted">Pendiente hasta que se pague: el dorsal se asigna al confirmarse. Puedes revisar su estado en la tabla de inscritos.</p>';
     }
     loadRaceRegs(raceId);
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (e) { if (st) st.textContent = e.message; }
 }
 
@@ -3346,7 +3354,7 @@ async function requestOrgPayout(raceId, btn) {
   try {
     const r = await api('/api/organizer-payout-request', { method: 'POST', body: JSON.stringify({ raceId }) });
     alert('Solicitud enviada: $' + Number(r.payout.amountMxn).toFixed(2) + ' MXN por ' + Number(r.payout.registrationsCount) + ' inscripción(es). Orlan te avisará cuando te pague.');
-    loadOrganizer();
+    reloadOrgPanel();
   } catch (e) { alert(e.message); if (btn) btn.disabled = false; }
 }
 
@@ -5041,7 +5049,10 @@ async function loadOwnerCarreras() {
     api('/api/onsite-fee-payments').catch(() => ({ feePayments: [] })),
     api('/api/timing-requests').catch(() => ({ pending: [], active: [] })),
   ]);
-  box.innerHTML = organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);
+  // Arriba: Crear carrera + Mis carreras del dueño (mismo panel de
+  // organizador, 2026-12-12); abajo organizadores y cronometraje.
+  box.innerHTML = '<div id="ownerRacePanel"></div>' + organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);
+  await loadOrganizer(false, '#ownerRacePanel');
   bindOwnerOrganizerButtons(loadOwnerCarreras);
   document.querySelectorAll('[data-timing-activate]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Activar el cronometraje con QR en esta carrera? Se crea su evento de tiempos.')) return;
@@ -6228,7 +6239,7 @@ function showView(v, section) {
   // principal todo como antes.
   const panel = !isCarrerasHost() || accountSection === 'panel';
   if (v === 'account' && me && me.role === 'photographer' && !isCarrerasHost()) loadPhotographer();
-  if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer();
+  if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer(false, '#orgPanel');
   if (v === 'account' && me && me.isOwner && isCarrerasHost() && me.role !== 'organizer' && panel) loadOwnerCarreras();
   if (v === 'account' && me && (!isCarrerasHost() || (panel && me.role !== 'organizer' && !me.isOwner))) loadMyRegistrations();
   if (v === 'tiempos') loadPublicTiming();
