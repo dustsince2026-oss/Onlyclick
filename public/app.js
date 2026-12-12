@@ -916,7 +916,7 @@ function applyCarrerasIdentity() {
     const hero = document.createElement('div');
     hero.id = 'carrerasHero';
     hero.className = 'carreras-hero';
-    hero.innerHTML = '<h1>Inscríbete a tu próxima carrera</h1><p>Inscripciones en línea, tu dorsal y tu tiempo en un solo lugar.</p>';
+    hero.innerHTML = '<h1>Inscríbete a tu próxima carrera</h1><p>Inscripciones en línea y tus tiempos.</p>';
     cal.insertBefore(hero, cal.firstChild);
   }
   // En carreras no se crean cuentas de fotógrafo: ese trabajo vive en
