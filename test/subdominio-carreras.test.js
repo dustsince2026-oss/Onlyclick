@@ -103,7 +103,7 @@ test('server.js: fallback SPA sirve index.html en /<slug> (no 404)', () => {
 });
 
 test('index.html carga la versión nueva de app.js', () => {
-  assert.ok(indexHtml.includes('/app.js?v=20261211f'));
+  assert.ok(indexHtml.includes('/app.js?v=20261211g'));
 });
 
 test('fotosUrl: el botón de fotos lleva al dominio principal', () => {
@@ -250,11 +250,13 @@ test('applyAccountSection: atleta, organizador y dueño ven solo su sección', (
   // Atleta en Mis inscripciones: SOLO inscripciones.
   let d = run({ host: 'carreras', me: atleta, section: 'panel' });
   assert.strictEqual(d.myRegsCard, '');
+  assert.strictEqual(d.pushAcctCard, 'none', 'notificaciones NO en Mis inscripciones');
   assert.strictEqual(d.profileCard, 'none');
   assert.strictEqual(d.legalSec, 'none'); assert.strictEqual(d.legalList, 'none');
   assert.strictEqual(d['view-organizer'], 'none');
   // Atleta en Mi cuenta: nombre/cerrar sesión + legal, sin inscripciones.
   d = run({ host: 'carreras', me: atleta, section: 'cuenta' });
+  assert.strictEqual(d.pushAcctCard, '', 'notificaciones SOLO en Mi cuenta');
   assert.strictEqual(d.profileCard, '');
   assert.strictEqual(d.legalSec, ''); assert.strictEqual(d.legalList, '');
   assert.strictEqual(d.myRegsCard, 'none');
@@ -262,6 +264,7 @@ test('applyAccountSection: atleta, organizador y dueño ven solo su sección', (
   // Organizador en Mis carreras: SOLO su panel.
   d = run({ host: 'carreras', me: org, section: 'panel' });
   assert.strictEqual(d['view-organizer'], '');
+  assert.strictEqual(d.pushAcctCard, 'none', 'notificaciones NO en Mis carreras');
   assert.strictEqual(d.myRegsCard, 'none');
   assert.strictEqual(d.profileCard, 'none');
   assert.strictEqual(d.legalList, 'none');
@@ -295,4 +298,10 @@ test('showView carga solo lo de la sección abierta en carreras', () => {
     'menú del avatar abre la sección panel en carreras');
   assert.ok(appJs.includes('<button id="umAccount">Mi cuenta</button>'),
     'menú del avatar también lleva a Mi cuenta');
+});
+
+
+test('tarjeta de notificaciones compacta', () => {
+  assert.ok(indexHtml.includes('class="card push-compact" id="pushAcctCard"'));
+  assert.ok(indexHtml.includes('.push-compact { padding: 10px 12px;'));
 });
