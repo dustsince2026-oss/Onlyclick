@@ -319,6 +319,7 @@ function cleanup() {
   check('pago: plan-select lite crea pendiente $299 CON link Clip', e.ok && pp1 && pp1.plan === 'lite' && pp1.amountMxn === 299 && pp1.status === 'pending' && pp1.id != null && pp1.paymentUrl === 'https://clip.test/pay', e.result && e.result.data);
   const clipCall = clipCalls[0] || {};
   check('pago: plan-select llama a Clip 1 vez: $299, "Plan Lite OnlyClick (1 mes)"', clipCalls.length === 1 && clipCall.amount === 299 && clipCall.purchase_description === 'Plan Lite OnlyClick (1 mes)', clipCall);
+  check('pago: link Clip acepta tarjetas internacionales (international_enabled true, credit/debit/cash)', clipCall.custom_payment_options && clipCall.custom_payment_options.international_enabled === true && clipCall.custom_payment_options.payment_method_types.join(',') === 'credit,debit,cash', clipCall.custom_payment_options);
   const extRef = clipCall.metadata && clipCall.metadata.external_reference;
   check('pago: external_reference OC-PLAN-<id>-<azar>, máx 36 chars', typeof extRef === 'string' && /^OC-PLAN-\d+-[A-Za-z0-9]+$/.test(extRef) && extRef.length <= 36, extRef);
   check('pago: redirection success → /?plan=pagado, error → /?plan=error', clipCall.redirection_url && String(clipCall.redirection_url.success).endsWith('/?plan=pagado') && String(clipCall.redirection_url.error).endsWith('/?plan=error'), clipCall.redirection_url);
