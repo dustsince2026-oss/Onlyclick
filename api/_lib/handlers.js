@@ -2897,15 +2897,23 @@ function clipExpiresAt() { return new Date(Date.now() + 7 * 24 * 3600 * 1000).to
 // 500 o fallo de red se lanza tal cual).
 function isClip400(e) { return !!e && (e.clipStatus === 400 || /Clip \(400\)/.test(String(e.message || ''))); }
 // Crea el link de Clip con cadena de reintentos: (1) completo (tarjeta +
-// efectivo + expires_at en formato de la doc); (2) sin expires_at;
-// (3) mismos tipos, sin expires_at. Así el cobro nunca se rompe por un
-// campo opcional. Cada reintento se registra en el log del servidor.
+// efectivo + tarjetas internacionales + expires_at en formato de la doc);
+// (2) sin expires_at; (3) sin international_enabled (payload anterior a
+// 2026-12-13). Así el cobro nunca se rompe por un campo opcional. Cada
+// reintento se registra en el log del servidor.
+// international_enabled: true (2026-12-13, pedido de Orlan): acepta
+// tarjetas extranjeras Visa/Mastercard/Amex (ej. corredor de San Diego
+// pagando fotos de un evento allá); el cobro sigue en MXN y el banco del
+// comprador convierte a su moneda. Clip exige identidad verificada en la
+// cuenta para internacionales; si Clip lo rechazara con 400, el intento 3
+// crea el link sin ese campo y el cobro sale igual que antes.
 async function createClipLink(opts) {
-  const payMethods = { payment_method_types: ['credit', 'debit', 'cash'] };
+  const payMethods = { payment_method_types: ['credit', 'debit', 'cash'], international_enabled: true };
+  const payMethodsLegacy = { payment_method_types: ['credit', 'debit', 'cash'] };
   const attempts = [
     { ...opts, custom_payment_options: payMethods, expires_at: clipExpiresAt() },
     { ...opts, custom_payment_options: payMethods },
-    { ...opts, custom_payment_options: payMethods },
+    { ...opts, custom_payment_options: payMethodsLegacy },
   ];
   let lastErr = null;
   for (let i = 0; i < attempts.length; i++) {
