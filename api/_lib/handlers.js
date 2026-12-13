@@ -292,6 +292,13 @@ const MIN_PHOTO_PRICE_MXN = 50;
 const PLAN_GRACE_DAYS = 3;          // días de gracia tras vencer un plan pagado
 const PLAN_MONTH_DAYS = 30;         // un "mes" de plan = 30 días naturales
 const PLAN_PENDING_EXPIRY_DAYS = 3; // un pendiente de plan sin pagar vence a los 3 días
+// Bloque extra de fotos (Orlan, 2026-12-13): $99 MXN por +1,000 fotos
+// SOLO ese mes calendario, comprable por cualquier fotógrafo (también
+// Gratis), varios bloques. Se guarda como fila plan_payments con
+// plan='extra'; cuenta si paid_at cae en el mes actual (UTC, igual que
+// el conteo de subidas). Al mes siguiente no se acumula.
+const EXTRA_BLOCK_PHOTOS = 1000;
+const EXTRA_BLOCK_PRICE_MXN = 99;
 
 // Plan efectivo de un usuario en un instante (función pura, no escribe
 // en BD). Plan desconocido o ausente → gratis. Dueño → fuera del
@@ -320,6 +327,21 @@ function effectivePlan(user, nowMs) {
   if (now < expiresAt) return { ...base(planId), status: 'active', expiresAt: expiresIso, graceUntil };
   if (now < graceUntilMs) return { ...base(planId), status: 'grace', expiresAt: expiresIso, graceUntil };
   return { ...base('gratis'), status: 'expired', expiresAt: expiresIso, graceUntil };
+}
+
+// Fotos extra compradas este mes calendario (UTC): bloques 'extra'
+// completados con paid_at en el mes. Sin método en el store → 0.
+async function extraPhotosThisMonth(store, photographerId, nowMs) {
+  const rows = (await tryStore(store, 'listPlanPaymentsByPhotographer', photographerId)) || [];
+  const d = new Date(Number(nowMs) || Date.now());
+  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  let blocks = 0;
+  for (const r of rows) {
+    if (r.plan !== 'extra' || r.status !== 'completed' || !r.paidAt) continue;
+    const pd = new Date(r.paidAt);
+    if (pd.getUTCFullYear() === y && pd.getUTCMonth() === m) blocks++;
+  }
+  return blocks * EXTRA_BLOCK_PHOTOS;
 }
 
 // Precio mínimo por foto ($50): el dueño pasa siempre; los demás
@@ -1159,7 +1181,8 @@ async function uploadPhoto(store, user, body) {
     const ep = effectivePlan(user);
     const nowD = new Date();
     const used = (await tryStore(store, 'countPhotosByPhotographerInMonth', user.id, nowD.getUTCFullYear(), nowD.getUTCMonth() + 1)) || 0;
-    if (used >= ep.uploadCap) throw err(403, 'Llegaste a tu tope de ' + ep.uploadCap + ' fotos este mes (plan ' + ep.label + '). Sube de plan para seguir subiendo o espera al próximo mes.');
+    const capTotal = ep.uploadCap + await extraPhotosThisMonth(store, user.id);
+    if (used >= capTotal) throw err(403, 'Llegaste a tu tope de ' + capTotal + ' fotos este mes (plan ' + ep.label + '). Sube de plan, compra un bloque extra de 1,000 fotos por $99 en Mi plan, o espera al próximo mes.');
   }
   // ¿Es la PRIMERA foto del evento? Si sí, hay atletas esperando el
   // aviso "Avísame cuando haya fotos": se les avisa una sola vez.
@@ -3415,7 +3438,7 @@ async function livePlanPayments(store, photographerId) {
 async function cancelOtherPlanPayments(store, photographerId, keepId) {
   const list = (await tryStore(store, 'listPlanPaymentsByPhotographer', photographerId)) || [];
   for (const r of list) {
-    if (r.status === 'pending' && Number(r.id) !== Number(keepId)) {
+    if (r.status === 'pending' && r.plan !== 'extra' && Number(r.id) !== Number(keepId)) {
       await tryStore(store, 'updatePlanPayment', r.id, { status: 'cancelled' });
     }
   }
@@ -3449,7 +3472,8 @@ async function planStatus(store, user) {
   }
   const nowD = new Date();
   const uploadsUsed = user.isOwner ? 0 : ((await tryStore(store, 'countPhotosByPhotographerInMonth', user.id, nowD.getUTCFullYear(), nowD.getUTCMonth() + 1)) || 0);
-  const cap = ep.uploadCap;
+  const extraPhotos = user.isOwner ? 0 : await extraPhotosThisMonth(store, user.id);
+  const cap = Number.isFinite(ep.uploadCap) ? ep.uploadCap + extraPhotos : ep.uploadCap;
   const pendingList = await livePlanPayments(store, user.id);
   // Solo los pendientes vivos, del más nuevo al más viejo (el store ya
   // los ordena por id desc). Los viejos se cancelan al elegir otro plan
@@ -3462,6 +3486,8 @@ async function planStatus(store, user) {
     uploadCap: Number.isFinite(cap) ? cap : null,
     uploadsUsed, uploadsLeft: Number.isFinite(cap) ? Math.max(0, cap - uploadsUsed) : null,
     expiresAt: ep.expiresAt, graceUntil: ep.graceUntil, status: ep.status,
+    baseUploadCap: Number.isFinite(ep.uploadCap) ? ep.uploadCap : null,
+    extraPhotos, extraBlock: { photos: EXTRA_BLOCK_PHOTOS, priceMxn: EXTRA_BLOCK_PRICE_MXN },
     pendingPayment: publicPlanPayment(pending),
     pendingPayments: pendings.map(publicPlanPayment),
     plans: ['gratis', 'lite', 'pro'].map(id => { const p = PLANS[id]; return { id: p.id, label: p.label, commissionRate: p.commissionRate, monthlyFee: p.monthlyFee, uploadCap: p.uploadCap }; }),
@@ -3476,11 +3502,11 @@ async function ensurePlanPaymentLink(store, row) {
   if (row.paymentUrl) return publicPlanPayment(row);
   const base = publicBase();
   const ref = ('OC-PLAN-' + row.id + '-' + crypto.randomBytes(4).toString('hex')).slice(0, 36);
-  const label = row.plan === 'pro' ? 'Pro' : 'Lite';
+  const label = row.plan === 'pro' ? 'Pro' : row.plan === 'extra' ? 'Bloque extra' : 'Lite';
   const created = await createClipLink({
     amount: Number(row.amountMxn || 0),
     currency: 'MXN',
-    purchase_description: ('Plan ' + label + ' OnlyClick (1 mes)').slice(0, 255),
+    purchase_description: (row.plan === 'extra' ? 'Bloque extra de 1,000 fotos OnlyClick (este mes)' : 'Plan ' + label + ' OnlyClick (1 mes)').slice(0, 255),
     redirection_url: { success: base + '/?plan=pagado', error: base + '/?plan=error', default: base + '/?plan=error' },
     metadata: { external_reference: ref },
     webhook_url: webhookUrl(),
@@ -3556,6 +3582,22 @@ async function planSelect(store, user, body) {
   return { status: 200, data: { ok: true, plan, planPayment: out } };
 }
 
+// POST /api/extra-block-buy — cualquier fotógrafo (también Gratis)
+// compra un bloque extra: crea fila plan_payments plan='extra' $99 con
+// link de Clip. Cada compra es una fila nueva (varios bloques); NO
+// cancela pendientes de plan ni otros bloques. Al confirmarse el pago
+// (webhook / Verificar pago / Marcar pagado) suma +1,000 al tope del
+// mes en que se pagó.
+async function extraBlockBuy(store, user) {
+  requirePhotographer(user);
+  if (user.isOwner) throw err(400, 'Eres el dueño: no tienes tope, no necesitas bloques extra.');
+  if (typeof store.createPlanPayment !== 'function') throw err(503, 'Los pagos aún no están activados.');
+  const row = await store.createPlanPayment({ photographerId: user.id, plan: 'extra', amountMxn: EXTRA_BLOCK_PRICE_MXN, status: 'pending' });
+  const out = await planPaymentLinkOrFail(store, row);
+  await notifyOwner(store, displayNameFor(user) + ' quiere un bloque extra de 1,000 fotos', 'Pago de $99 MXN pendiente por Clip; al confirmarse, su tope de este mes sube +1,000.');
+  return { status: 200, data: { ok: true, planPayment: out, extraBlock: { photos: EXTRA_BLOCK_PHOTOS, priceMxn: EXTRA_BLOCK_PRICE_MXN } } };
+}
+
 // POST /api/plan-payment-create { planPaymentId } — SOLO dueño. Genera
 // el link de Clip para cobrar la mensualidad. Si la fila ya tiene link,
 // lo devuelve sin crear otro. Respaldo para transferencias o si el link
@@ -3587,8 +3629,14 @@ async function completePlanPayment(store, row) {
     const u = await store.findUserById(cur.photographerId).catch(() => null);
     return { planPayment: publicPlanPayment(cur), expiresAt: u ? (u.planExpiresAt || null) : null, already: true };
   }
-  const updatedUser = await activatePlan(store, cur.photographerId, cur.plan);
   const paidAt = new Date().toISOString();
+  if (cur.plan === 'extra') {
+    const updated = await store.updatePlanPayment(cur.id, { status: 'completed', paidAt });
+    const ph = await store.findUserById(cur.photographerId).catch(() => null);
+    await notifyOwner(store, displayNameFor(ph) + ' compró un bloque extra de 1,000 fotos', 'Su tope de este mes subió +1,000 fotos ($99 MXN).');
+    return { planPayment: publicPlanPayment(updated || cur), expiresAt: null, already: false };
+  }
+  const updatedUser = await activatePlan(store, cur.photographerId, cur.plan);
   const updated = await store.updatePlanPayment(cur.id, { status: 'completed', paidAt });
   const done = { planPayment: publicPlanPayment(updated || cur), expiresAt: updatedUser ? (updatedUser.planExpiresAt || null) : null, already: false };
   const ph = await store.findUserById(cur.photographerId).catch(() => null);
@@ -6477,6 +6525,7 @@ async function dispatch(route, req) {
     case 'set-my-event-price': return setMyEventPrice(store, user, b);
     case 'plan-status': return planStatus(store, user);
     case 'plan-select': return planSelect(store, user, b);
+    case 'extra-block-buy': return extraBlockBuy(store, user);
     case 'plan-payment-create': return planPaymentCreate(store, user, b);
     case 'plan-payment-status': return planPaymentStatus(store, user, b);
     case 'plan-payment-mark-paid': return planPaymentMarkPaid(store, user, b);
