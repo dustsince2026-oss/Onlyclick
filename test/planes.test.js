@@ -217,7 +217,7 @@ function cleanup() {
   seedDb(baseDb({ photos: photos2000, seq: { user: 100, event: 8, photo: 3000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1 } }));
   check('tope: el store cuenta 2,000 fotos del mes (si existe el método)', typeof realFileStore.countPhotosByPhotographerInMonth !== 'function' || (await realFileStore.countPhotosByPhotographerInMonth(4, new Date().getUTCFullYear(), new Date().getUTCMonth() + 1)) === 2000, typeof realFileStore.countPhotosByPhotographerInMonth);
   e = await callErr('upload-photo', photoBody(6), 4);
-  check('tope: upload 2,001 de Gratis → 403 con mensaje de tope', !e.ok && e.status === 403 && /Llegaste a tu tope de 2,?000 fotos este mes \(plan Gratis\)/.test(e.message || '') && /Sube de plan para seguir subiendo/.test(e.message || ''), e);
+  check('tope: upload 2,001 de Gratis → 403 con mensaje de tope', !e.ok && e.status === 403 && /Llegaste a tu tope de 2,?000 fotos este mes \(plan Gratis\)/.test(e.message || '') && /bloque extra de 1,000 fotos por \$99/.test(e.message || ''), e);
   e = await callErr('plan-status', {}, 4);
   check('tope: plan-status muestra uploadsUsed 2,000 y uploadsLeft 0', e.ok && e.result.data.uploadsUsed === 2000 && e.result.data.uploadsLeft === 0, e.result && e.result.data);
   e = await callErr('upload-photo', photoBody(5), 1);
@@ -456,7 +456,7 @@ function cleanup() {
   check('frontend: al tope de subida hay botón "Ver mi plan"', appJs.includes('Ver mi plan'));
   check('frontend: pago pendiente trae botón "Verificar pago" (data-plan-verify, uno por pendiente)', appJs.includes('Verificar pago') && appJs.includes('data-plan-verify'));
   check('frontend: los precios de fotógrafo llevan "Mínimo $50 por foto" (no dueño)', appJs.includes('Mínimo $50 por foto'));
-  check('frontend: index.html usa /app.js?v=20261212f', html.includes('/app.js?v=20261212f'));
+  check('frontend: index.html usa /app.js?v=20261213a', html.includes('/app.js?v=20261213a'));
   check('frontend: el panel tiene botón Compartir por evento', appJs.includes('data-share') && appJs.includes('shareEvent'));
   check('frontend: el panel ya NO tiene botón Copiar mensaje (Orlan 2026-11-28: solo Compartir)', !appJs.includes('data-copyshare'));
   check('frontend: el link ?event= de un próximo evento muestra el inicio con su tarjeta', appJs.includes('Las fotos estarán disponibles después de la carrera.') && appJs.includes("e.isUpcoming")); 
@@ -823,6 +823,42 @@ function cleanup() {
   check('supersede: reintento con Clip arriba genera el link del Pro y cancela el Lite', e.ok && ppProRetry && ppProRetry.plan === 'pro' && ppProRetry.paymentUrl === 'https://clip.test/pay' && db.planPayments.find(p => p.id === 1).status === 'cancelled', { ppProRetry, rows: db.planPayments });
   e = await callErr('plan-status', {}, 4);
   check('supersede: tras el reintento plan-status lista SOLO el Pro', e.ok && e.result.data.pendingPayments.length === 1 && e.result.data.pendingPayments[0].plan === 'pro', e.result && e.result.data);
+
+  // ---- 12. Bloque extra de fotos (Orlan, 2026-12-13) ----
+  // $99 por +1,000 fotos solo el mes pagado; cualquier plan, varios.
+  seedDb(baseDb({ users: [OWNER, BUYER, SANDY, PHOTOG, RICARDO], planPayments: [], seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 1 } }));
+  clipCalls = []; clipStatus = 'CHECKOUT_COMPLETED';
+  e = await callErr('extra-block-buy', {}, 4);
+  check('extra: fotógrafo Gratis compra bloque, fila extra $99 con link Clip', e.ok && e.result.data.planPayment.plan === 'extra' && e.result.data.planPayment.amountMxn === 99 && e.result.data.planPayment.paymentUrl === 'https://clip.test/pay', e.result && e.result.data);
+  check('extra: descripción Clip del bloque', clipCalls.length === 1 && /Bloque extra de 1,000 fotos/.test(clipCalls[0].purchase_description || ''), clipCalls);
+  e = await callErr('plan-status', {}, 4);
+  check('extra: pendiente aún NO suma al tope (2,000)', e.ok && e.result.data.uploadCap === 2000 && e.result.data.extraPhotos === 0, e.result && e.result.data);
+  const whExtra = await callErr('clip-webhook', { id: 'clip-test-1' }, null);
+  check('extra: webhook completa el bloque sin cambiar el plan', whExtra.ok && whExtra.result.data.paid === true && readDb().users.find(u => u.id === 4).plan === 'gratis', whExtra.result && whExtra.result.data);
+  e = await callErr('plan-status', {}, 4);
+  check('extra: pagado suma +1,000 al tope del mes (3,000)', e.ok && e.result.data.uploadCap === 3000 && e.result.data.baseUploadCap === 2000 && e.result.data.extraPhotos === 1000, e.result && e.result.data);
+  // Segundo bloque el mismo mes: se acumulan dentro del mes.
+  e = await callErr('extra-block-buy', {}, 4);
+  const extra2Id = e.ok && e.result.data.planPayment.id;
+  e = await callErr('plan-payment-mark-paid', { planPaymentId: extra2Id }, 1);
+  e = await callErr('plan-status', {}, 4);
+  check('extra: dos bloques = tope 4,000', e.ok && e.result.data.uploadCap === 4000 && e.result.data.extraPhotos === 2000, e.result && e.result.data);
+  // Bloque pagado el mes pasado NO cuenta este mes.
+  const lastMonth = new Date(); lastMonth.setUTCDate(1); lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
+  const OLD_EXTRA = { id: 9, photographerId: 4, plan: 'extra', amountMxn: 99, clipPaymentRequestId: 'clip-old', paymentUrl: 'https://clip.test/pay', status: 'completed', createdAt: lastMonth.toISOString(), paidAt: lastMonth.toISOString() };
+  seedDb(baseDb({ users: [OWNER, BUYER, SANDY, PHOTOG, RICARDO], planPayments: [OLD_EXTRA], seq: { user: 100, event: 8, photo: 1000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 10 } }));
+  e = await callErr('plan-status', {}, 4);
+  check('extra: bloque del mes pasado no se acumula (tope 2,000)', e.ok && e.result.data.uploadCap === 2000 && e.result.data.extraPhotos === 0, e.result && e.result.data);
+  // Elegir un plan NO cancela un bloque extra pendiente.
+  e = await callErr('extra-block-buy', {}, 4);
+  const extraPendId = e.ok && e.result.data.planPayment.id;
+  e = await callErr('plan-select', { plan: 'lite' }, 4);
+  db = readDb();
+  check('extra: plan-select Lite no cancela el bloque pendiente', e.ok && db.planPayments.find(p => p.id === extraPendId).status === 'pending', db.planPayments);
+  // El dueño no necesita bloques.
+  e = await callErr('extra-block-buy', {}, 1);
+  check('extra: dueño rechazado (sin tope)', !e.ok && e.status === 400, e);
+
 
   cleanup();
   console.log('\nPor sección:');
