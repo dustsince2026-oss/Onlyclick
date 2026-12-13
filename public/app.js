@@ -4961,6 +4961,7 @@ const PLAN_FALLBACK = [
 function planLabelOf(id) {
   const found = PLAN_FALLBACK.find(p => p.id === id);
   if (found) return found.label;
+  if (id === 'extra') return 'Bloque extra (+1,000 fotos)';
   return id === 'legado' ? 'Legado (10%)' : 'Gratis';
 }
 // Pestaña "Mi plan": resumen del plan actual + tarjetas para cambiar.
@@ -4986,8 +4987,8 @@ function planSectionHtml(s, isOwner) {
   // "Verificar pago" (data-plan-verify), nunca ids duplicados.
   const pps = (Array.isArray(s.pendingPayments) && s.pendingPayments.length ? s.pendingPayments : (s.pendingPayment ? [s.pendingPayment] : []));
   const pendingHtml = pps.length ? `<div class="panel-sec">Pago${pps.length > 1 ? 's' : ''} pendiente${pps.length > 1 ? 's' : ''}</div>` + pps.map(pp => `<div class="sec-card">
-    <p><strong>Pago pendiente: Plan ${esc(planLabelOf(pp.plan))} — $${Number(pp.amountMxn || 0)} MXN</strong></p>
-    ${pp.paymentUrl ? `<p><button type="button" class="primary sec-btn-gold" data-plan-payurl="${esc(pp.paymentUrl)}">Pagar $${Number(pp.amountMxn || 0)} MXN con Clip</button></p><p class="muted">Paga aquí con Clip y tu plan se activa solo. Después de pagar, pica "Verificar pago".</p>` : '<p class="muted">Orlan te manda el link de pago de Clip.</p>'}
+    <p><strong>Pago pendiente: ${pp.plan === 'extra' ? 'Bloque extra de 1,000 fotos' : 'Plan ' + esc(planLabelOf(pp.plan))} — $${Number(pp.amountMxn || 0)} MXN</strong></p>
+    ${pp.paymentUrl ? `<p><button type="button" class="primary sec-btn-gold" data-plan-payurl="${esc(pp.paymentUrl)}">Pagar $${Number(pp.amountMxn || 0)} MXN con Clip</button></p><p class="muted">${pp.plan === 'extra' ? 'Paga aquí con Clip y tu tope de este mes sube +1,000 fotos solo.' : 'Paga aquí con Clip y tu plan se activa solo.'} Después de pagar, pica "Verificar pago".</p>` : '<p class="muted">Orlan te manda el link de pago de Clip.</p>'}
     <button type="button" class="primary sec-btn-gold" data-plan-verify="${Number(pp.id)}">Verificar pago</button>
     <p class="muted plan-verify-status"></p>
     </div>`).join('') : '';
@@ -5009,6 +5010,13 @@ function planSectionHtml(s, isOwner) {
     <p><strong>${used.toLocaleString('es-MX')} de ${cap.toLocaleString('es-MX')} fotos subidas este mes</strong> · te quedan ${left.toLocaleString('es-MX')}</p>
     <div style="background:#222;border-radius:8px;height:10px;overflow:hidden"><div style="width:${pct}%;height:10px;background:#d4af37"></div></div>
     ${expiryHtml}
+    ${Number(s.extraPhotos || 0) ? `<p class="ok">Incluye +${Number(s.extraPhotos).toLocaleString('es-MX')} fotos de bloques extra comprados este mes.</p>` : ''}
+    </div>
+    <div class="panel-sec">¿Necesitas subir más fotos este mes?</div>
+    <div class="sec-card">
+    <p><strong>Bloque extra: +1,000 fotos por $99 MXN</strong></p>
+    <p class="muted">Se suma a tu tope de este mes en cuanto se confirma el pago. Puedes comprar varios bloques. El próximo mes tu tope vuelve al de tu plan (no se acumula).</p>
+    <button type="button" id="extraBlockBuy" class="primary sec-btn-gold">Comprar bloque extra — $99 MXN</button>
     </div>
     ${pendingHtml}
     <div class="panel-sec">Cambiar de plan</div>
@@ -5026,7 +5034,7 @@ function planPaymentsHtml(planPayments) {
   return `<div class="panel-sec">Pagos de planes</div><div class="sec-card">
     <p class="muted">Mensualidades Lite ($299) y Pro ($499) por link de Clip. "Generar link" crea el link de pago; "Marcar pagado" activa el plan por 30 días (para transferencias o efectivo).</p>
     ${rows.map(pp => `<div class="sec-subcard">
-      <p><strong>${esc(pp.photographerName || ('Fotógrafo ' + pp.photographerId))}</strong> · Plan ${esc(planLabelOf(pp.plan))} · $${Number(pp.amountMxn || 0)} MXN · ${esc(pp.status || '')} · ${String(pp.createdAt || '').slice(0, 10)}</p>
+      <p><strong>${esc(pp.photographerName || ('Fotógrafo ' + pp.photographerId))}</strong> · ${pp.plan === 'extra' ? esc(planLabelOf(pp.plan)) : 'Plan ' + esc(planLabelOf(pp.plan))} · $${Number(pp.amountMxn || 0)} MXN · ${esc(pp.status || '')} · ${String(pp.createdAt || '').slice(0, 10)}</p>
       ${pp.paidAt ? `<p class="muted">Pagado el ${String(pp.paidAt).slice(0, 10)}</p>` : ''}
       ${pp.paymentUrl ? `<p style="word-break:break-all"><a href="${esc(pp.paymentUrl)}" target="_blank" rel="noopener">Abrir link de pago</a></p>` : ''}
       ${pp.status === 'pending' ? `<div class="sec-actions"><button type="button" data-plan-genlink="${Number(pp.id)}" class="primary">Generar link de pago</button> <button type="button" data-plan-markpaid="${Number(pp.id)}">Marcar pagado</button></div>` : ''}
@@ -5700,6 +5708,19 @@ async function loadPhotographer() {
       loadPhotographer();
     } catch (e) { alert(e.message); b.disabled = false; }
   });
+  // Comprar bloque extra (+1,000 fotos este mes, $99): crea el pago con
+  // link de Clip; el botón de pago aparece en Pagos pendientes.
+  const extraBtn = $('#extraBlockBuy');
+  if (extraBtn) extraBtn.onclick = async () => {
+    extraBtn.disabled = true;
+    try {
+      const r = await api('/api/extra-block-buy', { method: 'POST', body: '{}' });
+      const pp = r && r.planPayment;
+      if (pp && pp.paymentUrl) alert('Tu pago del bloque extra está listo: pica "Pagar" en Pagos pendientes y paga con Clip; tu tope sube +1,000 fotos al confirmarse.');
+      else alert('No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
+      loadPhotographer();
+    } catch (e) { alert(e.message); extraBtn.disabled = false; }
+  };
   // Pagar la mensualidad: abre el link de Clip en otra pestaña (el
   // link lo genera plan-select al elegir el plan, sin Orlan). Uno por
   // cada pago pendiente.
@@ -5713,7 +5734,7 @@ async function loadPhotographer() {
     if (st) st.textContent = 'Verificando tu pago con Clip…';
     try {
       const r = await api('/api/plan-payment-status', { method: 'POST', body: JSON.stringify({ planPaymentId: id }) });
-      if (r.status === 'completed') { alert('Pago confirmado: tu plan se activó.'); loadPhotographer(); }
+      if (r.status === 'completed') { alert(r.plan === 'extra' ? 'Pago confirmado: tu tope de este mes subió +1,000 fotos.' : 'Pago confirmado: tu plan se activó.'); loadPhotographer(); }
       else { if (st) st.textContent = 'Tu pago todavía no está confirmado. Si ya pagaste, espera unos minutos y vuelve a intentarlo.'; btn.disabled = false; }
     } catch (e) { if (st) st.textContent = e.message; btn.disabled = false; }
   }; });
