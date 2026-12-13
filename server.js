@@ -43,7 +43,7 @@ const ROUTES = {
   'event-participants': 'event-participants',
   'set-display-name': 'set-display-name', 'set-my-event-price': 'set-my-event-price',
   // Planes de fotógrafo (2026-11-24).
-  'plan-status': 'plan-status', 'plan-select': 'plan-select',
+  'plan-status': 'plan-status', 'plan-select': 'plan-select', 'extra-block-buy': 'extra-block-buy',
   'plan-payment-create': 'plan-payment-create', 'plan-payment-status': 'plan-payment-status',
   'plan-payment-mark-paid': 'plan-payment-mark-paid', 'plan-payments': 'plan-payments',
   // Inscripciones a carreras (v1, 2026-11-29)
