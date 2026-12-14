@@ -4995,11 +4995,13 @@ function planSectionHtml(s, isOwner) {
   const plans = (Array.isArray(s.plans) && s.plans.length ? s.plans : PLAN_FALLBACK);
   const cardsHtml = plans.map(p => {
     const isCurrent = p.id === s.plan;
+    const canRenew = isCurrent && s.canRenewEarly;
     return `<div class="sec-subcard">
       <p><strong>Plan ${esc(p.label)}</strong>${isCurrent ? ' · <span class="ok">Tu plan actual</span>' : ''}</p>
       <p class="muted">Comisión OnlyClick: ${Math.round(Number(p.commissionRate || 0) * 100)}% · ${Number(p.monthlyFee || 0) ? '$' + Number(p.monthlyFee) + ' MXN/mes' : 'Sin mensualidad'}</p>
       <p class="muted">Tope: ${Number(p.uploadCap || 0).toLocaleString('es-MX')} fotos subidas por mes</p>
-      <button type="button" data-plan-select="${esc(p.id)}" class="primary" ${isCurrent ? 'disabled' : ''}>${isCurrent ? 'Tu plan actual' : 'Elegir ' + esc(p.label)}</button>
+      ${canRenew ? '<p class="muted">¿Ya llegaste a tu tope? Renueva hoy y tu conteo de fotos se reinicia; tu plan corre 30 días desde el pago.</p>' : ''}
+      <button type="button" data-plan-select="${esc(p.id)}" class="primary" ${isCurrent && !canRenew ? 'disabled' : ''}>${canRenew ? 'Renovar ahora — $' + Number(p.monthlyFee) + ' MXN' : isCurrent ? 'Tu plan actual' : 'Elegir ' + esc(p.label)}</button>
     </div>`;
   }).join('');
   return `${noticeHtml}
