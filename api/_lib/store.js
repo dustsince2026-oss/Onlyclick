@@ -563,6 +563,11 @@ const fileStore = {
     const prefix = String(year) + '-' + String(month).padStart(2, '0');
     return loadDb().photos.filter(p => Number(p.photographerId) === Number(photographerId) && String(p.createdAt || '').slice(0, 7) === prefix).length;
   },
+  // Renovación anticipada: fotos desde el inicio del ciclo.
+  async countPhotosByPhotographerSince(photographerId, sinceIso) {
+    const since = String(sinceIso || '');
+    return loadDb().photos.filter(p => Number(p.photographerId) === Number(photographerId) && String(p.createdAt || '') >= since).length;
+  },
   // Pagos de mensualidad de plan (tabla plan_payments). Las filas ya
   // guardan camelCase, igual que el resto de este adaptador.
   async createPlanPayment(p) {
@@ -784,7 +789,7 @@ function supabase() {
   return supabaseClient;
 }
 
-function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, createdAt: r.created_at } : null; }
+function mapUser(r) { return r ? { id: r.id, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, tipClabe: r.tip_clabe || '', isOwner: !!r.is_owner, approved: r.approved !== false, payoutClabe: r.payout_clabe || '', whatsapp: r.whatsapp || '', displayName: r.display_name || '', referralCode: r.referral_code || null, referredBy: r.referred_by != null ? Number(r.referred_by) : null, lastAnnouncementsSeenAt: r.last_announcements_seen_at || null, freeSalesBank: Number(r.free_sales_bank || 0), freeSalesReferralBlocks: Number(r.free_sales_referral_blocks || 0), freeSalesMilestoneBlocks: Number(r.free_sales_milestone_blocks || 0), plan: r.plan || 'gratis', planExpiresAt: r.plan_expires_at || null, planCycleStartedAt: r.plan_cycle_started_at || null, createdAt: r.created_at } : null; }
 function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: r.name, eventDate: r.event_date, location: r.location, description: r.description || '', distances: r.distances || [], shirtSizes: r.shirt_sizes || ['CH', 'M', 'G', 'XG'], maxRunners: r.max_runners != null ? Number(r.max_runners) : null, startBib: r.start_bib != null ? Number(r.start_bib) : 1, registrationDeadline: r.registration_deadline || '', status: r.status || 'open', coverPath: r.cover_path || '', resultsPublished: !!r.results_published, onsiteSale: !!r.onsite_sale, onsiteFeeZone: r.onsite_fee_zone || null, onsiteFeeAmountMxn: r.onsite_fee_amount_mxn != null ? Number(r.onsite_fee_amount_mxn) : null, onsiteFeeStatus: r.onsite_fee_status || 'none', timingStatus: r.timing_status || 'none', timingEventId: r.timing_event_id != null ? Number(r.timing_event_id) : null, infoOnly: !!r.info_only, infoText: r.info_text || '', createdAt: r.created_at } : null; }
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
@@ -952,9 +957,10 @@ const supabaseStore = {
     // reintenta sin ellas para no romper el resto del update.
     if (patch.plan !== undefined) p.plan = String(patch.plan || 'gratis');
     if (patch.planExpiresAt !== undefined) p.plan_expires_at = patch.planExpiresAt || null;
+    if (patch.planCycleStartedAt !== undefined) p.plan_cycle_started_at = patch.planCycleStartedAt || null;
     let { data, error } = await supabase().from('users').update(p).eq('id', id).select().single();
     if (error && (p.plan !== undefined || p.plan_expires_at !== undefined || p.whatsapp !== undefined) && /plan|whatsapp|42703/i.test(error.message || '')) {
-      delete p.plan; delete p.plan_expires_at; delete p.whatsapp;
+      delete p.plan; delete p.plan_expires_at; delete p.plan_cycle_started_at; delete p.whatsapp;
       ({ data, error } = await supabase().from('users').update(p).eq('id', id).select().single());
     }
     if (error) throw new Error(error.message);
@@ -1832,6 +1838,13 @@ const supabaseStore = {
       const start = new Date(Date.UTC(y, m - 1, 1)).toISOString();
       const end = new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 0 : m, 1)).toISOString();
       const { count, error } = await supabase().from('photos').select('id', { count: 'exact', head: true }).eq('photographer_id', Number(photographerId)).gte('created_at', start).lt('created_at', end);
+      if (error) return 0;
+      return count || 0;
+    } catch (_) { return 0; }
+  },
+  async countPhotosByPhotographerSince(photographerId, sinceIso) {
+    try {
+      const { count, error } = await supabase().from('photos').select('id', { count: 'exact', head: true }).eq('photographer_id', Number(photographerId)).gte('created_at', String(sinceIso || ''));
       if (error) return 0;
       return count || 0;
     } catch (_) { return 0; }

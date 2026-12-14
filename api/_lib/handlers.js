@@ -329,17 +329,47 @@ function effectivePlan(user, nowMs) {
   return { ...base('gratis'), status: 'expired', expiresAt: expiresIso, graceUntil };
 }
 
-// Fotos extra compradas este mes calendario (UTC): bloques 'extra'
-// completados con paid_at en el mes. Sin método en el store → 0.
-async function extraPhotosThisMonth(store, photographerId, nowMs) {
+// Renovación anticipada (Orlan, 2026-12-13): si un fotógrafo con
+// Lite/Pro activo paga otro mes del mismo o mayor plan, el conteo de
+// fotos se REINICIA ese día (mes nuevo) y el plan corre 30 días desde
+// el pago. El inicio del ciclo vive en users.plan_cycle_started_at.
+// Sin ciclo (Gratis, legado, primer pago, mes regalado) el conteo
+// sigue por mes calendario como siempre.
+const PLAN_RANK = { gratis: 0, legado: 0, lite: 1, pro: 2 };
+function planCycleStartMs(user, ep, nowMs) {
+  if (!user || !ep || (ep.plan !== 'lite' && ep.plan !== 'pro')) return null;
+  if (ep.status !== 'active' && ep.status !== 'grace') return null;
+  const t = user.planCycleStartedAt ? new Date(user.planCycleStartedAt).getTime() : NaN;
+  const now = Number(nowMs) || Date.now();
+  if (!Number.isFinite(t) || t > now) return null;
+  // Ciclo viejo (más de 30 días + gracia): ya no manda, mes calendario.
+  if (now - t > (PLAN_MONTH_DAYS + PLAN_GRACE_DAYS) * 24 * 3600 * 1000) return null;
+  return t;
+}
+// Fotos subidas en el periodo que manda: desde el inicio del ciclo si
+// renovó anticipado; si no, el mes calendario (UTC).
+async function uploadsUsedInPeriod(store, user, ep, nowMs) {
+  const cycleStart = planCycleStartMs(user, ep, nowMs);
+  if (cycleStart !== null && typeof store.countPhotosByPhotographerSince === 'function') {
+    return (await tryStore(store, 'countPhotosByPhotographerSince', user.id, new Date(cycleStart).toISOString())) || 0;
+  }
+  const d = new Date(Number(nowMs) || Date.now());
+  return (await tryStore(store, 'countPhotosByPhotographerInMonth', user.id, d.getUTCFullYear(), d.getUTCMonth() + 1)) || 0;
+}
+// Fotos extra de bloques: con ciclo de renovación cuentan los bloques
+// pagados DESDE el inicio del ciclo (los del ciclo anterior no se
+// arrastran); sin ciclo, los del mes calendario como siempre.
+async function extraPhotosThisMonth(store, photographerId, nowMs, user, ep) {
   const rows = (await tryStore(store, 'listPlanPaymentsByPhotographer', photographerId)) || [];
+  const cycleStart = user && ep ? planCycleStartMs(user, ep, nowMs) : null;
   const d = new Date(Number(nowMs) || Date.now());
   const y = d.getUTCFullYear(), m = d.getUTCMonth();
   let blocks = 0;
   for (const r of rows) {
     if (r.plan !== 'extra' || r.status !== 'completed' || !r.paidAt) continue;
     const pd = new Date(r.paidAt);
-    if (pd.getUTCFullYear() === y && pd.getUTCMonth() === m) blocks++;
+    if (cycleStart !== null) { if (pd.getTime() >= cycleStart) blocks++; }
+    else if (pd.getUTCFullYear() === y && pd.getUTCMonth() === m) blocks++;
   }
   return blocks * EXTRA_BLOCK_PHOTOS;
 }
@@ -1179,10 +1209,9 @@ async function uploadPhoto(store, user, body) {
   // no se bloquea (patrón tryStore).
   if (!user.isOwner) {
     const ep = effectivePlan(user);
-    const nowD = new Date();
-    const used = (await tryStore(store, 'countPhotosByPhotographerInMonth', user.id, nowD.getUTCFullYear(), nowD.getUTCMonth() + 1)) || 0;
-    const capTotal = ep.uploadCap + await extraPhotosThisMonth(store, user.id);
-    if (used >= capTotal) throw err(403, 'Llegaste a tu tope de ' + capTotal + ' fotos este mes (plan ' + ep.label + '). Sube de plan, compra un bloque extra de 1,000 fotos por $99 en Mi plan, o espera al próximo mes.');
+    const used = await uploadsUsedInPeriod(store, user, ep);
+    const capTotal = ep.uploadCap + await extraPhotosThisMonth(store, user.id, null, user, ep);
+    if (used >= capTotal) throw err(403, 'Llegaste a tu tope de ' + capTotal + ' fotos este mes (plan ' + ep.label + '). Sube de plan, renueva tu plan para reiniciar tu conteo, compra un bloque extra de 1,000 fotos por $99 en Mi plan, o espera al próximo mes.');
   }
   // ¿Es la PRIMERA foto del evento? Si sí, hay atletas esperando el
   // aviso "Avísame cuando haya fotos": se les avisa una sola vez.
@@ -3451,8 +3480,19 @@ async function cancelOtherPlanPayments(store, photographerId, keepId) {
 // updateUser falla, no se marca nada como pagado.
 async function activatePlan(store, photographerId, plan) {
   if (plan !== 'lite' && plan !== 'pro') throw err(400, 'Plan no válido.');
-  const expiresAt = new Date(Date.now() + PLAN_MONTH_DAYS * 24 * 3600 * 1000).toISOString();
-  const updated = await store.updateUser(photographerId, { plan, planExpiresAt: expiresAt });
+  const now = Date.now();
+  const expiresAt = new Date(now + PLAN_MONTH_DAYS * 24 * 3600 * 1000).toISOString();
+  // Renovación anticipada: si ya traía Lite/Pro activo (o en gracia) y
+  // paga el mismo o mayor plan, el conteo se reinicia hoy. Primer
+  // pago, mes regalado o baja de plan: sin reinicio (mes calendario).
+  const before = await store.findUserById(photographerId).catch(() => null);
+  const epBefore = before ? effectivePlan(before, now) : null;
+  const isEarlyRenewal = !!(epBefore && (epBefore.plan === 'lite' || epBefore.plan === 'pro')
+    && (epBefore.status === 'active' || epBefore.status === 'grace')
+    && PLAN_RANK[plan] >= PLAN_RANK[epBefore.plan]);
+  const patch = { plan, planExpiresAt: expiresAt };
+  if (isEarlyRenewal) patch.planCycleStartedAt = new Date(now).toISOString();
+  const updated = await store.updateUser(photographerId, patch);
   if (!updated) throw err(404, 'Fotógrafo no encontrado.');
   return updated;
 }
@@ -3463,16 +3503,17 @@ async function planStatus(store, user) {
   // Baja perezosa: solo aquí se persiste la baja a Gratis cuando el
   // plan pagado ya pasó la gracia.
   if (ep.status === 'expired') {
-    const updated = await store.updateUser(user.id, { plan: 'gratis', planExpiresAt: null });
-    ep = effectivePlan(updated || { ...user, plan: 'gratis', planExpiresAt: null });
+    const updated = await store.updateUser(user.id, { plan: 'gratis', planExpiresAt: null, planCycleStartedAt: null });
+    ep = effectivePlan(updated || { ...user, plan: 'gratis', planExpiresAt: null, planCycleStartedAt: null });
     // Aviso al dueño: el plan venció (pasaron los 3 días de gracia sin
     // pago) y el fotógrafo bajó a Gratis. Solo se avisa aquí, cuando la
     // baja se persiste; la siguiente vez ya es Gratis y no se repite.
     await notifyOwner(store, 'El plan de ' + displayNameFor(user) + ' venció y bajó a Gratis', 'Pasaron los 3 días de gracia sin pago.');
   }
-  const nowD = new Date();
-  const uploadsUsed = user.isOwner ? 0 : ((await tryStore(store, 'countPhotosByPhotographerInMonth', user.id, nowD.getUTCFullYear(), nowD.getUTCMonth() + 1)) || 0);
-  const extraPhotos = user.isOwner ? 0 : await extraPhotosThisMonth(store, user.id);
+  const uploadsUsed = user.isOwner ? 0 : await uploadsUsedInPeriod(store, user, ep);
+  const extraPhotos = user.isOwner ? 0 : await extraPhotosThisMonth(store, user.id, null, user, ep);
+  const cycleStartMs = planCycleStartMs(user, ep);
+  const canRenewEarly = !user.isOwner && (ep.plan === 'lite' || ep.plan === 'pro') && (ep.status === 'active' || ep.status === 'grace');
   const cap = Number.isFinite(ep.uploadCap) ? ep.uploadCap + extraPhotos : ep.uploadCap;
   const pendingList = await livePlanPayments(store, user.id);
   // Solo los pendientes vivos, del más nuevo al más viejo (el store ya
@@ -3488,6 +3529,8 @@ async function planStatus(store, user) {
     expiresAt: ep.expiresAt, graceUntil: ep.graceUntil, status: ep.status,
     baseUploadCap: Number.isFinite(ep.uploadCap) ? ep.uploadCap : null,
     extraPhotos, extraBlock: { photos: EXTRA_BLOCK_PHOTOS, priceMxn: EXTRA_BLOCK_PRICE_MXN },
+    cycleStartedAt: cycleStartMs !== null ? new Date(cycleStartMs).toISOString() : null,
+    canRenewEarly,
     pendingPayment: publicPlanPayment(pending),
     pendingPayments: pendings.map(publicPlanPayment),
     plans: ['gratis', 'lite', 'pro'].map(id => { const p = PLANS[id]; return { id: p.id, label: p.label, commissionRate: p.commissionRate, monthlyFee: p.monthlyFee, uploadCap: p.uploadCap }; }),
@@ -3545,13 +3588,14 @@ async function planSelect(store, user, body) {
   const plan = String(body.plan || '').trim().toLowerCase();
   if (plan !== 'gratis' && plan !== 'lite' && plan !== 'pro') throw err(400, 'Plan no válido. Elige Gratis, Lite o Pro.');
   if (plan === 'gratis') {
-    await store.updateUser(user.id, { plan: 'gratis', planExpiresAt: null });
+    await store.updateUser(user.id, { plan: 'gratis', planExpiresAt: null, planCycleStartedAt: null });
     return { status: 200, data: { ok: true, plan: 'gratis', planPayment: null } };
   }
   const ep = effectivePlan(user);
-  if (ep.plan === plan && (ep.status === 'active' || ep.status === 'grace')) {
-    return { status: 200, data: { ok: true, alreadyActive: true, plan, status: ep.status, expiresAt: ep.expiresAt, planPayment: null } };
-  }
+  // Renovación anticipada: elegir el mismo plan activo YA crea el pago;
+  // al confirmarse, el conteo se reinicia y el plan corre 30 días
+  // desde el pago (ver activatePlan).
+  const isRenewal = ep.plan === plan && (ep.status === 'active' || ep.status === 'grace');
   if (typeof store.createPlanPayment !== 'function' || typeof store.listPlanPaymentsByPhotographer !== 'function') throw err(503, 'Los pagos de planes aún no están activados.');
   // Primero vencen los pendientes viejos (más de 3 días): un pendiente
   // vencido no se reutiliza, se crea uno nuevo.
@@ -3578,8 +3622,8 @@ async function planSelect(store, user, body) {
   // mensualidad quedó pendiente. Solo cuando se CREA el pendiente: si
   // vuelve a picar el mismo plan se devuelve la fila que ya tiene y no
   // se vuelve a avisar.
-  await notifyOwner(store, displayNameFor(user) + ' eligió el plan ' + PLANS[plan].label + ', pendiente de pago', 'La mensualidad de $' + PLANS[plan].monthlyFee + ' MXN está pendiente de pago. El link de Clip ya se le generó para que pague solo.');
-  return { status: 200, data: { ok: true, plan, planPayment: out } };
+  await notifyOwner(store, displayNameFor(user) + (isRenewal ? ' quiere renovar anticipado el plan ' : ' eligió el plan ') + PLANS[plan].label + ', pendiente de pago', 'La mensualidad de $' + PLANS[plan].monthlyFee + ' MXN está pendiente de pago. El link de Clip ya se le generó para que pague solo.' + (isRenewal ? ' Al pagarse, su conteo de fotos se reinicia.' : ''));
+  return { status: 200, data: { ok: true, plan, renewal: isRenewal, planPayment: out } };
 }
 
 // POST /api/extra-block-buy — cualquier fotógrafo (también Gratis)
