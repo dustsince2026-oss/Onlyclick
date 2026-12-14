@@ -335,7 +335,7 @@ function cleanup() {
   check('pago: plan-select legado → 400 (no elegible)', !e.ok && e.status === 400, e);
   e = await callErr('plan-select', { plan: 'lite' }, 6);
   db = readDb();
-  check('pago: plan-select lite con Lite ya activo → sin crear nada', e.ok && db.planPayments.length === 1, { data: e.result && e.result.data, count: db.planPayments.length });
+  check('pago: plan-select lite con Lite ya activo → crea pago de RENOVACIÓN anticipada', e.ok && e.result.data.renewal === true && db.planPayments.length === 2 && db.planPayments.some(r => r.photographerId === 6 && r.plan === 'lite' && r.status === 'pending'), { data: e.result && e.result.data, count: db.planPayments.length });
   const callsBeforeGratis = clipCalls.length;
   e = await callErr('plan-select', { plan: 'gratis' }, 6);
   db = readDb();
@@ -456,7 +456,7 @@ function cleanup() {
   check('frontend: al tope de subida hay botón "Ver mi plan"', appJs.includes('Ver mi plan'));
   check('frontend: pago pendiente trae botón "Verificar pago" (data-plan-verify, uno por pendiente)', appJs.includes('Verificar pago') && appJs.includes('data-plan-verify'));
   check('frontend: los precios de fotógrafo llevan "Mínimo $50 por foto" (no dueño)', appJs.includes('Mínimo $50 por foto'));
-  check('frontend: index.html usa /app.js?v=20261213a', html.includes('/app.js?v=20261213a'));
+  check('frontend: index.html usa /app.js?v=20261213b', html.includes('/app.js?v=20261213b'));
   check('frontend: el panel tiene botón Compartir por evento', appJs.includes('data-share') && appJs.includes('shareEvent'));
   check('frontend: el panel ya NO tiene botón Copiar mensaje (Orlan 2026-11-28: solo Compartir)', !appJs.includes('data-copyshare'));
   check('frontend: el link ?event= de un próximo evento muestra el inicio con su tarjeta', appJs.includes('Las fotos estarán disponibles después de la carrera.') && appJs.includes("e.isUpcoming")); 
@@ -858,6 +858,51 @@ function cleanup() {
   // El dueño no necesita bloques.
   e = await callErr('extra-block-buy', {}, 1);
   check('extra: dueño rechazado (sin tope)', !e.ok && e.status === 400, e);
+
+
+  // ---- 13. Renovación anticipada (Orlan, 2026-12-13) ----
+  // Pro activo con fotos este mes: renovar crea pago; al pagarse el
+  // conteo se reinicia (uploadsUsed 0) y el plan corre 30 días.
+  section = '13-renovacion';
+  const PRO_RENEW = { id: 10, name: 'Pro Renueva', email: 'pro2@test.mx', role: 'photographer', isOwner: false, approved: true, displayName: 'Pro2', plan: 'pro', planExpiresAt: isoDaysFromNow(10) };
+  const photosThisMonth = Array.from({ length: 5 }, (_, i) => ({ id: 2000 + i, eventId: 6, photographerId: 10, filename: 'f' + i + '.jpg', createdAt: new Date(Date.now() - 3600e3).toISOString() }));
+  const EXTRA_OLD = { id: 3, photographerId: 10, plan: 'extra', amountMxn: 99, clipPaymentRequestId: 'clip-x', paymentUrl: 'https://clip.test/pay', status: 'completed', createdAt: isoDaysFromNow(-1), paidAt: isoDaysFromNow(-1) };
+  seedDb(baseDb({ users: [OWNER, BUYER, SANDY, PHOTOG, RICARDO, PRO_RENEW], photos: photosThisMonth, planPayments: [EXTRA_OLD], seq: { user: 100, event: 8, photo: 3000, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, discountCode: 1, planPayment: 4 } }));
+  clipCalls = []; clipStatus = 'CHECKOUT_COMPLETED';
+  e = await callErr('plan-status', {}, 10);
+  check('renovación: antes, uploadsUsed 5 y tope 10,000 (Pro+bloque), canRenewEarly', e.ok && e.result.data.uploadsUsed === 5 && e.result.data.uploadCap === 10000 && e.result.data.canRenewEarly === true, e.result && e.result.data);
+  e = await callErr('plan-select', { plan: 'pro' }, 10);
+  const ppRenew = e.ok && e.result.data.planPayment;
+  check('renovación: plan-select pro activo crea pago $499 renewal', e.ok && e.result.data.renewal === true && ppRenew && ppRenew.amountMxn === 499 && ppRenew.paymentUrl === 'https://clip.test/pay', e.result && e.result.data);
+  const beforeRenew = Date.now();
+  e = await callErr('plan-payment-mark-paid', { planPaymentId: ppRenew.id }, 1);
+  db = readDb();
+  const uRenew = db.users.find(u => u.id === 10);
+  check('renovación: al pagarse, ciclo inicia hoy y vence en 30 días', e.ok && !!uRenew.planCycleStartedAt && Math.abs(new Date(uRenew.planCycleStartedAt).getTime() - beforeRenew) < 5 * 60 * 1000 && Math.abs(new Date(uRenew.planExpiresAt).getTime() - (beforeRenew + 30 * DAY)) < 5 * 60 * 1000, uRenew);
+  e = await callErr('plan-status', {}, 10);
+  check('renovación: conteo reiniciado (uploadsUsed 0, tope 9,000 sin bloque viejo)', e.ok && e.result.data.uploadsUsed === 0 && e.result.data.uploadCap === 9000 && e.result.data.extraPhotos === 0 && !!e.result.data.cycleStartedAt, e.result && e.result.data);
+  // Bloque comprado DESPUÉS de renovar sí suma en el ciclo nuevo.
+  e = await callErr('extra-block-buy', {}, 10);
+  const extraNewId = e.ok && e.result.data.planPayment.id;
+  await callErr('plan-payment-mark-paid', { planPaymentId: extraNewId }, 1);
+  e = await callErr('plan-status', {}, 10);
+  check('renovación: bloque nuevo suma en el ciclo (tope 10,000)', e.ok && e.result.data.uploadCap === 10000 && e.result.data.extraPhotos === 1000, e.result && e.result.data);
+  // Primer pago (Gratis→Lite) NO reinicia: conteo por mes calendario.
+  e = await callErr('plan-select', { plan: 'lite' }, 4);
+  const ppFirst = e.ok && e.result.data.planPayment;
+  await callErr('plan-payment-mark-paid', { planPaymentId: ppFirst.id }, 1);
+  db = readDb();
+  check('renovación: primer pago no pone ciclo (mes calendario)', !db.users.find(u => u.id === 4).planCycleStartedAt, db.users.find(u => u.id === 4));
+  // Subir de Lite activo a Pro también reinicia.
+  e = await callErr('plan-select', { plan: 'pro' }, 4);
+  const ppUp = e.ok && e.result.data.planPayment;
+  await callErr('plan-payment-mark-paid', { planPaymentId: ppUp.id }, 1);
+  db = readDb();
+  check('renovación: Lite activo → Pro reinicia el ciclo', !!db.users.find(u => u.id === 4).planCycleStartedAt, db.users.find(u => u.id === 4));
+  // Bajar a Gratis limpia el ciclo.
+  e = await callErr('plan-select', { plan: 'gratis' }, 4);
+  db = readDb();
+  check('renovación: bajar a Gratis limpia el ciclo', e.ok && !db.users.find(u => u.id === 4).planCycleStartedAt, db.users.find(u => u.id === 4));
 
 
   cleanup();
