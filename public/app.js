@@ -475,7 +475,10 @@ async function runPool(items, n, fn) {
 // 'none' / 'err'). Si se cierra la página, lo ya guardado queda y al
 // darle otra vez continúa con las que faltan. Devuelve el resumen.
 async function batchReadBibs(photos, onProgress, onPhoto) {
-  const targets = (photos || []).filter(p => !(p.bibs || []).length);
+  // En álbum compartido/oficial cada quien lee SOLO sus fotos (las
+  // ajenas dan 403 y cuentan como error); el dueño lee todas.
+  const targets = (photos || []).filter(p => !(p.bibs || []).length
+    && (!me || me.isOwner || p.photographerId == null || Number(p.photographerId) === me.id));
   let done = 0, ok = 0, none = 0, err = 0;
   const report = () => { if (onProgress) onProgress(done, targets.length, ok, none, err); };
   report();
@@ -5290,6 +5293,7 @@ async function loadPhotographer() {
     me.isOwner ? panelApi('/api/organizer-payout-requests', { requests: [] }, 'orgPayouts') : Promise.resolve({ requests: [] }),
     me.isOwner ? panelApi('/api/onsite-fee-payments', { feePayments: [] }, 'onsiteFeePayments') : Promise.resolve({ feePayments: [] }),
     me.isOwner ? panelApi('/api/count-users', null, 'userCounts') : Promise.resolve(null),
+    panelApi('/api/event-suggestions', { suggestions: [] }, 'suggestions'),
   ]).catch(() => null);
   const panelFailedAny = Object.keys(panelFailed).length > 0;
   if (!panelResults) {
@@ -5298,13 +5302,19 @@ async function loadPhotographer() {
       '<p class="error">No se pudo cargar el panel. Revisa tu conexión.</p><button class="primary" onclick="loadPhotographer()">Reintentar</button>';
     return;
   }
-  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, onsiteFeePayments, userCounts] = panelResults;
+  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, onsiteFeePayments, userCounts, suggestionsRes] = panelResults;
   const events = eventsRes.events;
   // Cada fotógrafo ve solo SUS eventos en el panel; el dueño ve todos.
   const myEvents = me.isOwner ? events : events.filter(e => e.photographerId === me.id);
   // Eventos compartidos en los que participo (no los creé): también puedo
   // subir mis fotos ahí, a mi precio.
   const joinedEvents = me.isOwner ? [] : events.filter(e => e.photographerId !== me.id && e.joined);
+  // Álbumes OFICIALES OnlyClick en los que aún no participo: puedo subir
+  // fotos directo desde Subir fotos (al subir quedo participante a mi
+  // precio, mínimo $50). El dueño los ve en Mis eventos.
+  const officialEvents = me.isOwner ? [] : events.filter(e => e.isOfficial && !e.isExclusive && e.photographerId !== me.id && !e.joined);
+  const suggestions = (suggestionsRes && suggestionsRes.suggestions) || [];
+  const sugPending = suggestions.filter(sg => sg.status === 'pending');
   const approved = me.isOwner || me.approved !== false;
   // Cooperación voluntaria: bloqueada cuando TODOS sus álbumes son de pago
   // (el mensaje de propina solo sale en fotos gratis). Sin álbumes todavía,
@@ -5382,7 +5392,7 @@ async function loadPhotographer() {
   const eventRowHtml = e => `
     <div class="sec-ev">
       <button type="button" class="sec-ev-head" onclick="toggleEventRow(this)">
-        <span class="sec-ev-name"><strong>${esc(e.name)}</strong> ${e.isHidden ? '<span class="badge">Oculto</span>' : ''} ${e.isExclusive ? '<span class="badge official">Exclusivo OnlyClick</span>' : ''} ${e.isUpcoming ? '<span class="badge official">Próximo evento</span>' : ''}<br><span class="muted">${e.photoCount || 0} foto(s) · ${e.freeMode ? 'Gratis' : 'De pago'}${(e.freeMode || e.isExclusive) ? '' : ' · $' + Number(e.priceMxn || 20)}</span></span>
+        <span class="sec-ev-name"><strong>${esc(e.name)}</strong> ${e.isHidden ? '<span class="badge">Oculto</span>' : ''} ${e.isExclusive ? '<span class="badge official">Exclusivo OnlyClick</span>' : (e.isOfficial ? '<span class="badge official">✓ Álbum oficial Only Click</span>' : '')} ${e.isUpcoming ? '<span class="badge official">Próximo evento</span>' : ''}<br><span class="muted">${e.photoCount || 0} foto(s) · ${e.freeMode ? 'Gratis' : 'De pago'}${(e.freeMode || e.isExclusive) ? '' : ' · $' + Number(e.priceMxn || 20)}</span></span>
         <span class="sec-chev">›</span>
       </button>
       <div class="sec-ev-body hidden">
@@ -5417,9 +5427,28 @@ async function loadPhotographer() {
       <div class="sec-field"><label class="sec-label" for="evPlace">Lugar</label><input id="evPlace" placeholder="Lugar"></div>
     </div>
     ${me.isOwner ? `<label class="sec-check"><input id="evExclusive" type="checkbox"><span><strong>Álbum exclusivo OnlyClick</strong><br><span class="muted">Solo yo subo fotos, gratis para los participantes. Para cuando un organizador te contrata: él te paga directo y ningún otro fotógrafo puede unirse ni vender en este álbum.</span></span></label>` : ''}
+    ${me.isOwner ? `<label class="sec-check"><input id="evOfficial" type="checkbox"><span><strong>Álbum oficial OnlyClick</strong><br><span class="muted">Álbum oficial de la página: cualquier fotógrafo aprobado puede subir sus fotos ahí a su precio (mínimo $50), aunque tú no tomes fotos. Cada quien cobra las suyas.</span></span></label>` : ''}
     ${me.isOwner ? `<label class="sec-check"><input id="evUpcoming" type="checkbox"><span><strong>Próximo evento (aún sin fotos)</strong><br><span class="muted">Se publica la portada, el título y la fecha con la etiqueta "Próximo evento", sin precio y sin abrirse. Cuando subas las fotos, quítalo en Gestión y el álbum se vuelve normal.</span></span></label>` : ''}
     <button id="evCreate" class="primary sec-btn-gold">Crear evento</button>
     </div>
+    ${me.isOwner ? `<div class="panel-sec" id="secSugeridos">Eventos sugeridos${sugPending.length ? ' (' + sugPending.length + ' pendiente' + (sugPending.length === 1 ? '' : 's') + ')' : ''}</div>
+    <div class="sec-card">
+    <p class="muted">Eventos que sugieren tus fotógrafos. Si apruebas uno, se crea el álbum oficial OnlyClick y cualquier fotógrafo aprobado ya puede subir sus fotos ahí a su precio.</p>
+    ${sugPending.length ? sugPending.map(sg => `<div class="sec-subcard"><p><strong>${esc(sg.name)}</strong> · ${esc(sg.sport || 'Carrera')}${sg.eventDate ? ' · ' + esc(String(sg.eventDate).slice(0, 10)) : ''}${sg.location ? ' · ' + esc(sg.location) : ''}</p><p class="muted">Lo sugiere ${esc(sg.photographerName || 'un fotógrafo')}</p><div class="sec-actions"><button data-sug-approve="${sg.id}" class="primary">Aprobar y crear álbum oficial</button> <button data-sug-reject="${sg.id}">Rechazar</button></div></div>`).join('') : '<p class="muted">No hay eventos sugeridos pendientes.</p>'}
+    ${suggestions.some(sg => sg.status !== 'pending') ? `<details><summary>Revisados (${suggestions.filter(sg => sg.status !== 'pending').length})</summary>${suggestions.filter(sg => sg.status !== 'pending').map(sg => `<p class="muted">${esc(sg.name)} · ${sg.status === 'approved' ? 'Aprobado (álbum oficial creado)' : 'Rechazado'} · ${esc(sg.photographerName || '')}</p>`).join('')}</details>` : ''}
+    </div>` : `<div class="panel-sec" id="secSugerirEvento">Sugerir evento</div>
+    <div class="sec-card">
+    <p class="muted">¿Vas a cubrir una carrera que no tiene álbum? Sugiérela: si OnlyClick la aprueba, se crea el álbum <strong>oficial</strong> y subes tus fotos ahí a tu precio, junto con los demás fotógrafos. Cada quien cobra las suyas.</p>
+    <div class="sec-field"><label class="sec-label" for="sgName">Nombre del evento</label><input id="sgName" placeholder="Nombre del evento (ej. Carrera 10K Ensenada)"></div>
+    <div class="sec-row3">
+      <div class="sec-field"><label class="sec-label" for="sgSport">Deporte</label><input id="sgSport" placeholder="Deporte" value="Carrera"></div>
+      <div class="sec-field"><label class="sec-label" for="sgDate">Fecha</label><input id="sgDate" type="date"></div>
+      <div class="sec-field"><label class="sec-label" for="sgPlace">Lugar</label><input id="sgPlace" placeholder="Lugar"></div>
+    </div>
+    <button id="sgSend" class="primary sec-btn-gold">Sugerir evento</button>
+    <p id="sgStatus" class="muted"></p>
+    ${suggestions.length ? `<p class="muted"><strong>Tus sugerencias:</strong></p>${suggestions.map(sg => `<p class="muted">${esc(sg.name)}${sg.eventDate ? ' · ' + esc(String(sg.eventDate).slice(0, 10)) : ''} — ${sg.status === 'pending' ? 'pendiente de revisión' : (sg.status === 'approved' ? 'aprobada: ya es álbum oficial, sube tus fotos en Subir fotos' : 'no aprobada')}</p>`).join('')}` : ''}
+    </div>`}
     <div class="panel-sec">Nombre en tus fotos</div>
     <div class="sec-card">
     <p class="muted">Así sale en cada foto: "Foto de …". Puede ser tu primer nombre, un apodo o el nombre de tu marca o página. Si lo dejas vacío, sale tu primer nombre.</p>
@@ -5444,7 +5473,7 @@ async function loadPhotographer() {
     </div>
     <div class="panel-sec" id="secSubirFotos">Subir fotos</div>
     <div class="sec-card">
-    <div class="sec-field"><label class="sec-label" for="upEvent">Evento</label><select id="upEvent">${myEvents.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}${joinedEvents.map(e => `<option value="${e.id}">${esc(e.name)} · participas</option>`).join('')}</select></div>
+    <div class="sec-field"><label class="sec-label" for="upEvent">Evento</label><select id="upEvent">${myEvents.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}${joinedEvents.map(e => `<option value="${e.id}">${esc(e.name)} · participas</option>`).join('')}${officialEvents.map(e => `<option value="${e.id}">${esc(e.name)} · álbum oficial</option>`).join('')}</select></div>
     <div class="sec-field"><label class="sec-label" for="upFiles">Fotos</label><input id="upFiles" type="file" accept="image/*" multiple></div>
     <div class="sec-field"><label class="sec-label" for="upPrice">Precio por foto (MXN)</label><input id="upPrice" type="number" placeholder="Precio por foto en MXN (0 si es gratis)" value="0"></div>
     <div id="upList"></div>
@@ -5469,7 +5498,7 @@ async function loadPhotographer() {
     </div>
     ${joinedEvents.length ? `<div class="panel-sec">Eventos en los que participo</div>
     <div class="sec-card">
-    <p class="muted">Eventos de otros fotógrafos donde subes tus fotos a tu precio. El creador del evento maneja si es gratis o de pago.</p>
+    <p class="muted">Eventos de otros fotógrafos y álbumes oficiales donde subes tus fotos a tu precio. El creador del evento maneja si es gratis o de pago.</p>
     <div data-pg="joined">${joinedEvents.map(e => joinedRowHtml(e)).join('')}</div>
     <div data-pg-controls="joined"></div>
     </div>` : ''}
@@ -5770,8 +5799,31 @@ async function loadPhotographer() {
     catch (e) { alert(e.message); b.disabled = false; }
   });
   $('#evCreate').onclick = async () => {
-    try { await api('/api/event-create', { method: 'POST', body: JSON.stringify({ name: $('#evName').value, sport: $('#evSport').value, eventDate: $('#evDate').value, location: $('#evPlace').value, isExclusive: !!($('#evExclusive') && $('#evExclusive').checked), isUpcoming: !!($('#evUpcoming') && $('#evUpcoming').checked) }) }); alert('Evento creado.'); loadPhotographer(); loadEvents(); } catch (e) { alert(e.message); }
+    try { await api('/api/event-create', { method: 'POST', body: JSON.stringify({ name: $('#evName').value, sport: $('#evSport').value, eventDate: $('#evDate').value, location: $('#evPlace').value, isExclusive: !!($('#evExclusive') && $('#evExclusive').checked), isOfficial: !!($('#evOfficial') && $('#evOfficial').checked), isUpcoming: !!($('#evUpcoming') && $('#evUpcoming').checked) }) }); alert('Evento creado.'); loadPhotographer(); loadEvents(); } catch (e) { alert(e.message); }
   };
+  const sgSendBtn = $('#sgSend');
+  if (sgSendBtn) sgSendBtn.onclick = async () => {
+    const name = $('#sgName').value.trim();
+    if (!name) { $('#sgStatus').textContent = 'Ponle nombre al evento.'; return; }
+    sgSendBtn.disabled = true;
+    try {
+      const r = await api('/api/suggest-event', { method: 'POST', body: JSON.stringify({ name, sport: $('#sgSport').value, eventDate: $('#sgDate').value, location: $('#sgPlace').value }) });
+      alert(r.already ? 'Ese evento ya lo habías sugerido: sigue pendiente de revisión.' : 'Evento sugerido. OnlyClick lo revisa y te avisa si se crea el álbum oficial.');
+      loadPhotographer();
+    } catch (e) { $('#sgStatus').textContent = e.message; sgSendBtn.disabled = false; }
+  };
+  document.querySelectorAll('[data-sug-approve]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Aprobar y crear el álbum oficial de este evento? Los fotógrafos ya podrán subir sus fotos ahí.')) return;
+    b.disabled = true;
+    try { await api('/api/review-event-suggestion', { method: 'POST', body: JSON.stringify({ suggestionId: Number(b.dataset.sugApprove), action: 'approve' }) }); alert('Álbum oficial creado.'); loadPhotographer(); loadEvents(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
+  document.querySelectorAll('[data-sug-reject]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Rechazar este evento sugerido? No se crea ningún álbum.')) return;
+    b.disabled = true;
+    try { await api('/api/review-event-suggestion', { method: 'POST', body: JSON.stringify({ suggestionId: Number(b.dataset.sugReject), action: 'reject' }) }); loadPhotographer(); }
+    catch (e) { alert(e.message); b.disabled = false; }
+  });
   $('#displaySave').onclick = async () => {
     try { const r = await api('/api/set-display-name', { method: 'POST', body: JSON.stringify({ displayName: $('#displayName').value }) }); me.displayName = r.displayName || ''; const shown = me.displayName || (me.name || '').split(' ')[0]; $('#displayStatus').textContent = 'Nombre guardado: tus fotos dirán "Foto de ' + shown + '".'; } catch (e) { $('#displayStatus').textContent = e.message; }
   };
@@ -6003,7 +6055,11 @@ async function loadPhotographer() {
     const excl = !!(ev && ev.isExclusive);
     $('#upPrice').disabled = excl;
     if (excl) { $('#upPrice').value = 0; $('#upStatus').textContent = 'Álbum exclusivo OnlyClick: las fotos son gratis.'; }
-    else if ($('#upStatus').textContent.includes('Álbum exclusivo')) $('#upStatus').textContent = '';
+    else if (ev && ev.isOfficial && !ev.joined && ev.photographerId !== me.id) {
+      if (!Number($('#upPrice').value)) $('#upPrice').value = 50;
+      $('#upStatus').textContent = 'Álbum oficial OnlyClick: sube tus fotos a tu precio (mínimo $50). Al subir quedas participante de este álbum.';
+    }
+    else if ($('#upStatus').textContent.includes('Álbum exclusivo') || $('#upStatus').textContent.includes('Álbum oficial')) $('#upStatus').textContent = '';
   };
   $('#upEvent').onchange();
   $('#upBtn').onclick = async () => {
