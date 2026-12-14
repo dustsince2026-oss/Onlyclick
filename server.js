@@ -39,6 +39,7 @@ const ROUTES = {
   'set-payout-clabe': 'set-payout-clabe', 'payouts-summary': 'payouts-summary',
   'payouts-mark-paid': 'payouts-mark-paid', 'payouts-history': 'payouts-history',
   'my-earnings': 'my-earnings',
+  'suggest-event': 'suggest-event', 'event-suggestions': 'event-suggestions', 'review-event-suggestion': 'review-event-suggestion',
   'join-event': 'join-event', 'leave-event': 'leave-event',
   'event-participants': 'event-participants',
   'set-display-name': 'set-display-name', 'set-my-event-price': 'set-my-event-price',
