@@ -22,14 +22,14 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 // ---------------- Adaptador de archivo local ----------------
 function loadDb() {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (_) {
-    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], timingEvents: [], timingRunners: [], timingScans: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1, timingEvent: 1, timingRunner: 1, timingScan: 1 } };
+    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], timingEvents: [], timingRunners: [], timingScans: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1, timingEvent: 1, timingRunner: 1, timingScan: 1, eventSuggestion: 1 } };
   }
 }
 function saveDb(db) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 }
-function nextId(db, kind) { const id = db.seq[kind]; db.seq[kind] += 1; return id; }
+function nextId(db, kind) { if (!db.seq) db.seq = {}; if (!db.seq[kind]) db.seq[kind] = 1; const id = db.seq[kind]; db.seq[kind] += 1; return id; }
 
 const fileStore = {
   kind: 'file',
@@ -145,6 +145,11 @@ const fileStore = {
   async listAllParticipants() { return (loadDb().eventPhotographers || []).slice(); },
   async getParticipant(eventId, photographerId) { return (loadDb().eventPhotographers || []).find(x => x.eventId === Number(eventId) && x.photographerId === Number(photographerId)) || null; },
   async listJoinedEventIds(photographerId) { return (loadDb().eventPhotographers || []).filter(x => x.photographerId === Number(photographerId)).map(x => x.eventId); },
+  // ---- Sugerir evento + álbum oficial (2026-12-13) ----
+  async createEventSuggestion(s) { const db = loadDb(); if (!db.eventSuggestions) db.eventSuggestions = []; const row = { id: nextId(db, 'eventSuggestion'), status: 'pending', eventId: null, createdAt: new Date().toISOString(), reviewedAt: null, ...s }; db.eventSuggestions.push(row); saveDb(db); return row; },
+  async listEventSuggestions() { return (loadDb().eventSuggestions || []).slice().sort((a, b) => b.id - a.id); },
+  async getEventSuggestion(id) { return (loadDb().eventSuggestions || []).find(x => x.id === Number(id)) || null; },
+  async updateEventSuggestion(id, patch) { const db = loadDb(); const r = (db.eventSuggestions || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
   async setDisplayName(userId, name) { const db = loadDb(); const u = db.users.find(x => x.id === Number(userId)); if (!u) return null; u.displayName = name; saveDb(db); return u; },
   async listEvents() { return loadDb().events.slice().sort((a, b) => b.id - a.id).map(e => ({ ...e, photoCount: loadDb().photos.filter(p => p.eventId === e.id).length })); },
   async getEvent(id) { return loadDb().events.find(e => e.id === Number(id)) || null; },
@@ -798,7 +803,8 @@ function mapTimingEvent(r) { return r ? { id: r.id, ownerId: r.owner_id, name: r
 function mapTimingRunner(r) { return r ? { id: r.id, eventId: r.event_id, bib: Number(r.bib), name: r.name || '', gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.created_at } : null; }
 function mapTimingScan(r) { return r ? { id: r.id, eventId: r.event_id, runnerId: r.runner_id != null ? Number(r.runner_id) : null, bib: Number(r.bib), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null, scannedAt: r.scanned_at || null, scannedBy: r.scanned_by != null ? Number(r.scanned_by) : null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
-function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, createdAt: r.created_at, photoCount } : null; }
+function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, isOfficial: !!r.is_official, createdAt: r.created_at, photoCount } : null; }
+function mapEventSuggestion(r) { return r ? { id: r.id, photographerId: Number(r.photographer_id), name: r.name, sport: r.sport || 'Carrera', eventDate: r.event_date || '', location: r.location || '', status: r.status || 'pending', eventId: r.event_id != null ? Number(r.event_id) : null, createdAt: r.created_at, reviewedAt: r.reviewed_at || null } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
 // Cara indexada en Rekognition (Fase 2): una fila por cara de una foto.
 // fileStore guarda camelCase y Supabase snake_case; el mapper acepta las dos.
@@ -905,6 +911,37 @@ const supabaseStore = {
       if (error) return [];
       return (data || []).map(r => r.event_id);
     } catch (_) { return []; }
+  },
+  // ---- Sugerir evento + álbum oficial (2026-12-13) ----
+  // Si la tabla aún no existe (falta correr el SQL), las lecturas
+  // devuelven vacío/null; las escrituras fallan y avisan.
+  async createEventSuggestion(s) {
+    const { data, error } = await supabase().from('event_suggestions').insert({ photographer_id: s.photographerId, name: s.name, sport: s.sport, event_date: s.eventDate || null, location: s.location || '' }).select().single();
+    if (error) throw new Error(error.message);
+    return mapEventSuggestion(data);
+  },
+  async listEventSuggestions() {
+    try {
+      const { data, error } = await supabase().from('event_suggestions').select().order('id', { ascending: false });
+      if (error) return [];
+      return (data || []).map(mapEventSuggestion);
+    } catch (_) { return []; }
+  },
+  async getEventSuggestion(id) {
+    try {
+      const { data, error } = await supabase().from('event_suggestions').select().eq('id', id).maybeSingle();
+      if (error || !data) return null;
+      return mapEventSuggestion(data);
+    } catch (_) { return null; }
+  },
+  async updateEventSuggestion(id, patch) {
+    const p = {};
+    if (patch.status !== undefined) p.status = patch.status;
+    if (patch.eventId !== undefined) p.event_id = patch.eventId;
+    if (patch.reviewedAt !== undefined) p.reviewed_at = patch.reviewedAt;
+    const { data, error } = await supabase().from('event_suggestions').update(p).eq('id', id).select().single();
+    if (error) throw new Error(error.message);
+    return mapEventSuggestion(data);
   },
   async setDisplayName(userId, name) {
     const { data, error } = await supabase().from('users').update({ display_name: name }).eq('id', userId).select().single();
@@ -1132,6 +1169,7 @@ const supabaseStore = {
     // metadatos de las fotos.
     if (e.isExclusive === true) ins.is_exclusive = true;
     if (e.isUpcoming === true) ins.is_upcoming = true;
+    if (e.isOfficial === true) ins.is_official = true;
     let { data, error } = await supabase().from('events').insert(ins).select().single();
     if (error && /is_exclusive/i.test(error.message || '')) {
       delete ins.is_exclusive;
@@ -1144,6 +1182,13 @@ const supabaseStore = {
       delete ins.is_upcoming;
       ({ data, error } = await supabase().from('events').insert(ins).select().single());
     }
+    // Misma tolerancia para is_official (álbum oficial 2026-12-13): sin
+    // la columna el evento se crea igual y la insignia sale por ser del
+    // dueño; al correr el SQL ya queda marcado oficial.
+    if (error && /is_official/i.test(error.message || '')) {
+      delete ins.is_official;
+      ({ data, error } = await supabase().from('events').insert(ins).select().single());
+    }
     if (error) throw new Error(error.message); return mapEvent(data, 0);
   },
   async updateEvent(id, patch) {
@@ -1152,6 +1197,7 @@ const supabaseStore = {
     if (patch.isHidden !== undefined) p.is_hidden = patch.isHidden;
     if (patch.isExclusive !== undefined) p.is_exclusive = patch.isExclusive;
     if (patch.isUpcoming !== undefined) p.is_upcoming = patch.isUpcoming;
+    if (patch.isOfficial !== undefined) p.is_official = patch.isOfficial;
     if (patch.name !== undefined) p.name = patch.name;
     if (patch.coverPath !== undefined) p.cover_path = patch.coverPath;
     const { data } = await supabase().from('events').update(p).eq('id', id).select().single(); return mapEvent(data);

@@ -1052,7 +1052,7 @@ async function listEvents(store, user) {
       isShared: parts.length > 1,
       // Evento oficial: lo creó el dueño (OnlyClick). Los eventos de otros
       // fotógrafos no llevan la insignia.
-      isOfficial: ownerIds.has(e.photographerId),
+      isOfficial: !!e.isOfficial || ownerIds.has(e.photographerId),
       joined: isCreator || !!myPart,
       myPrice: myPart ? Number(myPart.priceMxn) : (isCreator ? eventPrice(e) : undefined),
     });
@@ -1081,20 +1081,26 @@ async function createEvent(store, user, body) {
   // normal. La caducidad de 60 días sigue contando desde la fecha del
   // evento, igual que siempre.
   const isUpcoming = user.isOwner && body.isUpcoming === true;
+  // Álbum OFICIAL OnlyClick (2026-12-13): SOLO el dueño lo crea directo
+  // (o nace al aprobar una sugerencia de fotógrafo). Cualquier
+  // fotógrafo aprobado puede subir fotos ahí a SU precio; cada foto es
+  // de quien la subió. No se combina con exclusivo (ese es gratis y
+  // solo sube el dueño): si vienen los dos, manda el exclusivo.
+  const isOfficial = user.isOwner && body.isOfficial === true && !isExclusive;
   const pm = Number(body.priceMxn);
   // Precio mínimo $50 (planes 2026-11-24): solo en eventos de pago
   // (no exclusivo ni freeMode). Sin precio y no siendo dueño, el
   // default pasa de $20 a $50; el dueño sigue pudiendo poner $20 (o lo
   // que quiera) y los precios ya guardados no se reescriben.
-  const paidEvent = !isExclusive && body.freeMode === false;
+  const paidEvent = !isExclusive && (isOfficial || body.freeMode === false);
   if (paidEvent && Number.isFinite(pm) && pm >= 1 && pm <= 5000) enforceMinPrice(user, pm);
-  const defaultPrice = paidEvent && !user.isOwner ? MIN_PHOTO_PRICE_MXN : 20;
+  const defaultPrice = isOfficial ? MIN_PHOTO_PRICE_MXN : (paidEvent && !user.isOwner ? MIN_PHOTO_PRICE_MXN : 20);
   const ev = await store.createEvent({
     photographerId: user.id, name, sport: String(body.sport || 'Carrera'),
     eventDate: String(body.eventDate || ''), location: String(body.location || ''),
-    freeMode: isExclusive ? true : body.freeMode !== false,
+    freeMode: isExclusive ? true : (isOfficial ? false : body.freeMode !== false),
     priceMxn: isExclusive ? 0 : ((Number.isFinite(pm) && pm >= 1 && pm <= 5000) ? pm : defaultPrice),
-    isExclusive, isUpcoming,
+    isExclusive, isUpcoming, isOfficial,
   });
   // El creador ya es participante de su evento, con el precio del evento.
   try { await store.joinEvent(ev.id, user.id, ev.priceMxn); } catch (_) {}
@@ -1164,7 +1170,7 @@ async function getEvent(store, user, eventId, query) {
       return { photographerId: Number(pt.photographerId), displayName: displayNameFor(u), photoCount: photos.filter(p => photoOwnerId(p, ev) === Number(pt.photographerId)).length, priceMxn: Number(pt.priceMxn) };
     }),
     isShared: parts.length > 1,
-    isOfficial: photographer ? !!photographer.isOwner : false,
+    isOfficial: !!ev.isOfficial || (photographer ? !!photographer.isOwner : false),
     isParticipant: isCreator || !!myPart,
     myPrice: myPart ? Number(myPart.priceMxn) : (isCreator ? eventPrice(ev) : null),
   } };
@@ -1175,7 +1181,17 @@ async function uploadPhoto(store, user, body) {
   const ev = await store.getEvent(body.eventId);
   if (!ev) throw err(404, 'Evento no encontrado.');
   // Subir a un evento compartido: el creador o cualquier participante.
-  const part = ev.photographerId !== user.id ? await store.getParticipant(ev.id, user.id).catch(() => null) : null;
+  // Álbum OFICIAL (2026-12-13): cualquier fotógrafo aprobado sube
+  // directo desde su panel, sin unirse antes a mano: al subir la
+  // primera foto queda participante con el precio que traiga la
+  // subida (mínimo $50; sin precio, $50). Cada foto sigue siendo de
+  // quien la subió: venta, comisión y pago van a ese fotógrafo.
+  let part = ev.photographerId !== user.id ? await store.getParticipant(ev.id, user.id).catch(() => null) : null;
+  if (ev.photographerId !== user.id && !part && ev.isOfficial && !ev.isExclusive) {
+    const joinPrice = validPrice(body.priceMxn != null ? body.priceMxn : body.price) || MIN_PHOTO_PRICE_MXN;
+    enforceMinPrice(user, joinPrice);
+    part = await store.joinEvent(ev.id, user.id, joinPrice);
+  }
   if (ev.photographerId !== user.id && !part) throw err(403, 'No participas en ese evento. Únete primero desde el evento.');
   // Álbum exclusivo OnlyClick: SOLO el creador (dueño) sube fotos; ni
   // siquiera un participante (que no puede haber: nadie se puede unir).
@@ -4310,6 +4326,111 @@ async function myEarnings(store, user) {
   return { status: 200, data: { totalSold: e.totalSold, clipFee: e.clipFee, orlanFee: e.orlanFee, photographerShare: e.photographerShare, pendingBalance: e.pendingBalance, pendingSince: e.pendingSince, paidShare: e.paidShare, lastPayout: e.lastPayout } };
 }
 
+// ---- Sugerir evento + álbum oficial (2026-12-13, Orlan) ----
+// El fotógrafo aprobado sugiere un evento; al dueño le llega
+// campanita + push (notifyOwner); el dueño aprueba o rechaza en su
+// panel. Al aprobar se crea el álbum OFICIAL OnlyClick (creador =
+// dueño, isOfficial) aunque el dueño no tome fotos ahí, y cualquier
+// fotógrafo aprobado sube sus fotos a ese álbum desde su panel
+// (uploadPhoto lo une solo al subir). PRECIO: cada fotógrafo pone el
+// suyo al unirse/subir (fila event_photographers, mínimo $50); el
+// precio del álbum ($50 default) es solo referencia. Cada foto es de
+// quien la subió: venta, comisión (según su plan) y pago van a él.
+// El que sugirió queda participante desde la aprobación a $50 y puede
+// cambiar su precio en "Eventos en los que participo".
+async function notifyUser(store, userId, title, body) {
+  try {
+    await Promise.race([
+      store.createAnnouncement({ title, body, userId, createdBy: null }),
+      new Promise(r => setTimeout(r, 4000)),
+    ]);
+    push.sendPushToUser(store, userId, { title, body, url: '/' }).catch(() => {});
+  } catch (e) { console.error('[aviso-usuario] ' + (e.message || e)); }
+}
+function publicSuggestion(sg, names) {
+  return { id: sg.id, photographerId: Number(sg.photographerId), photographerName: names ? (names.get(Number(sg.photographerId)) || '') : '', name: sg.name, sport: sg.sport || 'Carrera', eventDate: sg.eventDate || '', location: sg.location || '', status: sg.status || 'pending', eventId: sg.eventId != null ? Number(sg.eventId) : null, createdAt: sg.createdAt, reviewedAt: sg.reviewedAt || null };
+}
+
+// POST /api/suggest-event { name, sport?, eventDate?, location? }
+async function suggestEvent(store, user, body) {
+  requirePhotographer(user);
+  const name = String(body.name || '').trim().slice(0, 120);
+  if (!name) throw err(400, 'El evento necesita un nombre.');
+  const sport = String(body.sport || 'Carrera').trim().slice(0, 60) || 'Carrera';
+  const eventDate = String(body.eventDate || '').trim().slice(0, 10);
+  const location = String(body.location || '').trim().slice(0, 120);
+  // Sin duplicar: si ya tiene una sugerencia pendiente igual, se
+  // devuelve esa (doble clic no manda dos avisos).
+  const mine = (await store.listEventSuggestions().catch(() => []))
+    .find(x => Number(x.photographerId) === user.id && x.status === 'pending'
+      && String(x.name).toLowerCase() === name.toLowerCase()
+      && String(x.eventDate || '').slice(0, 10) === eventDate);
+  if (mine) return { status: 200, data: { ok: true, already: true, suggestion: publicSuggestion(mine) } };
+  let sg;
+  try { sg = await store.createEventSuggestion({ photographerId: user.id, name, sport, eventDate, location }); }
+  catch (e) {
+    if (/event_suggestions/i.test(e.message || '')) throw err(503, 'Sugerir eventos aún no está activado.');
+    throw e;
+  }
+  if (!user.isOwner) {
+    await notifyOwner(store, 'Evento sugerido: ' + name,
+      displayNameFor(user) + ' sugiere crear el álbum oficial de "' + name + '"' +
+      (eventDate ? ' (' + eventDate + (location ? ', ' + location : '') + ')' : '') +
+      '. Revísalo en tu panel (Gestión → Eventos sugeridos): si lo apruebas se crea el álbum oficial y los fotógrafos ya pueden subir sus fotos ahí.');
+  }
+  return { status: 201, data: { ok: true, suggestion: publicSuggestion(sg) } };
+}
+
+// GET /api/event-suggestions — dueño: todas; fotógrafo: las suyas.
+async function listEventSuggestions(store, user) {
+  requirePhotographer(user);
+  const all = await store.listEventSuggestions().catch(() => []);
+  const names = new Map((await store.listPhotographers()).map(u => [u.id, displayNameFor(u)]));
+  const rows = user.isOwner ? all : all.filter(x => Number(x.photographerId) === user.id);
+  return { status: 200, data: { suggestions: rows.map(sg => publicSuggestion(sg, names)) } };
+}
+
+// POST /api/review-event-suggestion { suggestionId, action: 'approve'|'reject', priceMxn? }
+// Solo el dueño. Aprobar crea el álbum oficial (idempotente: si ya
+// estaba aprobada, devuelve el mismo álbum, no crea otro).
+async function reviewEventSuggestion(store, user, body) {
+  requireOwner(user);
+  const sg = await store.getEventSuggestion(Number(body.suggestionId));
+  if (!sg) throw err(404, 'Sugerencia no encontrada.');
+  const action = String(body.action || '');
+  if (action !== 'approve' && action !== 'reject') throw err(400, 'Acción no válida.');
+  if (sg.status === 'approved') {
+    const ev = sg.eventId != null ? await store.getEvent(sg.eventId) : null;
+    return { status: 200, data: { ok: true, already: true, suggestion: publicSuggestion(sg), event: ev } };
+  }
+  if (sg.status === 'rejected') return { status: 200, data: { ok: true, already: true, suggestion: publicSuggestion(sg), event: null } };
+  const reviewedAt = new Date().toISOString();
+  if (action === 'reject') {
+    const updated = await store.updateEventSuggestion(sg.id, { status: 'rejected', reviewedAt });
+    await notifyUser(store, Number(sg.photographerId), 'Tu evento sugerido no se aprobó',
+      'OnlyClick no creó el álbum oficial de "' + sg.name + '". Puedes crear tu propio álbum de ese evento desde tu panel.');
+    return { status: 200, data: { ok: true, suggestion: publicSuggestion(updated), event: null } };
+  }
+  const price = validPrice(body.priceMxn) || MIN_PHOTO_PRICE_MXN;
+  const ev = await store.createEvent({
+    photographerId: user.id, name: sg.name, sport: sg.sport || 'Carrera',
+    eventDate: String(sg.eventDate || '').slice(0, 10), location: sg.location || '',
+    freeMode: false, priceMxn: price, isExclusive: false, isUpcoming: false, isOfficial: true,
+  });
+  try { await store.joinEvent(ev.id, user.id, ev.priceMxn); } catch (_) {}
+  // El que sugirió queda participante a $50 (mínimo); cambia su precio
+  // cuando quiera en "Eventos en los que participo".
+  if (Number(sg.photographerId) !== user.id) {
+    try { await store.joinEvent(ev.id, Number(sg.photographerId), MIN_PHOTO_PRICE_MXN); } catch (_) {}
+  }
+  const updated = await store.updateEventSuggestion(sg.id, { status: 'approved', eventId: ev.id, reviewedAt });
+  if (Number(sg.photographerId) !== user.id) {
+    await notifyUser(store, Number(sg.photographerId), '¡Tu evento ya es álbum oficial!',
+      'OnlyClick creó el álbum oficial de "' + sg.name + '". Ya puedes subir tus fotos ahí desde tu panel (Subir fotos); tu precio quedó en $50 por foto y lo puedes cambiar en "Eventos en los que participo".');
+  }
+  return { status: 200, data: { ok: true, suggestion: publicSuggestion(updated), event: ev } };
+}
+
 // ---- Eventos compartidos ----
 function validPrice(v) {
   const p = Number(v);
@@ -6562,6 +6683,9 @@ async function dispatch(route, req) {
     case 'payouts-mark-paid': return markPayoutPaid(store, user, b);
     case 'payouts-history': return payoutsHistory(store, user);
     case 'my-earnings': return myEarnings(store, user);
+    case 'suggest-event': return suggestEvent(store, user, b);
+    case 'event-suggestions': return listEventSuggestions(store, user);
+    case 'review-event-suggestion': return reviewEventSuggestion(store, user, b);
     case 'join-event': return joinEvent(store, user, b);
     case 'leave-event': return leaveEvent(store, user, b);
     case 'event-participants': return eventParticipants(store, user, req.query);
