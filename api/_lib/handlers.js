@@ -4326,6 +4326,59 @@ async function myEarnings(store, user) {
   return { status: 200, data: { totalSold: e.totalSold, clipFee: e.clipFee, orlanFee: e.orlanFee, photographerShare: e.photographerShare, pendingBalance: e.pendingBalance, pendingSince: e.pendingSince, paidShare: e.paidShare, lastPayout: e.lastPayout } };
 }
 
+
+// ---- Solicitud de foto en mejor calidad (2026-12-14, prueba) ----
+// El comprador pide desde Mis fotos que le manden su foto en mejor
+// calidad a su correo. No cambia la compresión ni la entrega actual:
+// solo guarda la solicitud y avisa al fotógrafo (y al dueño).
+async function requestQuality(store, user, body) {
+  requireUser(user);
+  const photoId = Number(body.photoId);
+  const email = String(body.email || user.email || '').trim().toLowerCase();
+  if (!Number.isInteger(photoId)) throw err(400, 'Foto no válida.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err(400, 'Escribe un correo válido para enviarte la foto.');
+  const downloads = await store.listDownloadsByUser(user.id);
+  const dl = downloads.find(d => Number(d.photoId) === photoId && Number(d.amount || 0) > 0);
+  if (!dl) throw err(403, 'Solo puedes pedir mejor calidad de una foto que ya compraste.');
+  const photo = await store.getPhoto(photoId);
+  if (!photo) throw err(404, 'Foto no encontrada.');
+  const ev = await store.getEvent(photo.eventId || dl.eventId);
+  const photographerId = photoOwnerId(photo, ev);
+  const existing = (await store.listQualityRequests().catch(() => []))
+    .find(r => Number(r.userId) === user.id && Number(r.photoId) === photoId && r.status === 'pending');
+  if (existing) return { status: 200, data: { ok: true, already: true, request: existing } };
+  let req;
+  try { req = await store.createQualityRequest({ userId: user.id, photoId, eventId: ev ? ev.id : dl.eventId, photographerId, email }); }
+  catch (e) { if (/quality_requests/i.test(e.message || '')) throw err(503, 'La solicitud de mejor calidad aún no está activada.'); throw e; }
+  const title = 'Piden una foto en mejor calidad';
+  const text = 'Un comprador pidió su foto del evento "' + (ev ? ev.name : '') + '" en mejor calidad. Mándasela a ' + email + ' y marca la solicitud como enviada en tu panel (Gestión → Fotos en mejor calidad).';
+  if (photographerId != null) await notifyUser(store, Number(photographerId), title, text);
+  const owner = (await store.listPhotographers().catch(() => [])).find(u => u.isOwner);
+  if (owner && Number(photographerId) !== owner.id) await notifyOwner(store, title, text);
+  return { status: 201, data: { ok: true, request: req } };
+}
+async function listQualityRequests(store, user) {
+  requirePhotographer(user);
+  const all = await store.listQualityRequests().catch(() => []);
+  const rows = user.isOwner ? all : all.filter(r => Number(r.photographerId) === user.id);
+  const out = [];
+  for (const r of rows) {
+    const ev = await store.getEvent(r.eventId).catch(() => null);
+    const photo = await store.getPhoto(r.photoId).catch(() => null);
+    out.push({ ...r, eventName: ev ? ev.name : '', bibs: photo ? (photo.bibs || []) : [] });
+  }
+  return { status: 200, data: { requests: out } };
+}
+async function markQualitySent(store, user, body) {
+  requirePhotographer(user);
+  const req = await store.getQualityRequest(Number(body.requestId));
+  if (!req) throw err(404, 'Solicitud no encontrada.');
+  if (!user.isOwner && Number(req.photographerId) !== user.id) throw err(403, 'Esa solicitud no es de una foto tuya.');
+  if (req.status === 'sent') return { status: 200, data: { ok: true, already: true, request: req } };
+  const updated = await store.updateQualityRequest(req.id, { status: 'sent', sentAt: new Date().toISOString() });
+  return { status: 200, data: { ok: true, request: updated } };
+}
+
 // ---- Sugerir evento + álbum oficial (2026-12-13, Orlan) ----
 // El fotógrafo aprobado sugiere un evento; al dueño le llega
 // campanita + push (notifyOwner); el dueño aprueba o rechaza en su
@@ -6683,6 +6736,9 @@ async function dispatch(route, req) {
     case 'payouts-mark-paid': return markPayoutPaid(store, user, b);
     case 'payouts-history': return payoutsHistory(store, user);
     case 'my-earnings': return myEarnings(store, user);
+    case 'request-quality': return requestQuality(store, user, b);
+    case 'quality-requests': return listQualityRequests(store, user);
+    case 'quality-request-sent': return markQualitySent(store, user, b);
     case 'suggest-event': return suggestEvent(store, user, b);
     case 'event-suggestions': return listEventSuggestions(store, user);
     case 'review-event-suggestion': return reviewEventSuggestion(store, user, b);

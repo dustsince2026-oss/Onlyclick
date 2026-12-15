@@ -22,7 +22,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 // ---------------- Adaptador de archivo local ----------------
 function loadDb() {
   try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (_) {
-    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], timingEvents: [], timingRunners: [], timingScans: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1, timingEvent: 1, timingRunner: 1, timingScan: 1, eventSuggestion: 1 } };
+    return { users: [], events: [], photos: [], downloads: [], payments: [], views: [], payouts: [], announcements: [], faceIndex: [], races: [], registrations: [], organizerPayouts: [], timingEvents: [], timingRunners: [], timingScans: [], seq: { user: 1, event: 1, photo: 1, download: 1, payment: 1, view: 1, payout: 1, announcement: 1, face: 1, race: 1, registration: 1, organizerPayout: 1, timingEvent: 1, timingRunner: 1, timingScan: 1, eventSuggestion: 1, qualityRequest: 1 } };
   }
 }
 function saveDb(db) {
@@ -150,6 +150,10 @@ const fileStore = {
   async listEventSuggestions() { return (loadDb().eventSuggestions || []).slice().sort((a, b) => b.id - a.id); },
   async getEventSuggestion(id) { return (loadDb().eventSuggestions || []).find(x => x.id === Number(id)) || null; },
   async updateEventSuggestion(id, patch) { const db = loadDb(); const r = (db.eventSuggestions || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
+  async createQualityRequest(r) { const db = loadDb(); if (!db.qualityRequests) db.qualityRequests = []; const row = { id: nextId(db, 'qualityRequest'), status: 'pending', createdAt: new Date().toISOString(), sentAt: null, ...r }; db.qualityRequests.push(row); saveDb(db); return row; },
+  async listQualityRequests() { return (loadDb().qualityRequests || []).slice().sort((a, b) => b.id - a.id); },
+  async getQualityRequest(id) { return (loadDb().qualityRequests || []).find(x => x.id === Number(id)) || null; },
+  async updateQualityRequest(id, patch) { const db = loadDb(); const r = (db.qualityRequests || []).find(x => x.id === Number(id)); if (!r) return null; Object.assign(r, patch); saveDb(db); return r; },
   async setDisplayName(userId, name) { const db = loadDb(); const u = db.users.find(x => x.id === Number(userId)); if (!u) return null; u.displayName = name; saveDb(db); return u; },
   async listEvents() { return loadDb().events.slice().sort((a, b) => b.id - a.id).map(e => ({ ...e, photoCount: loadDb().photos.filter(p => p.eventId === e.id).length })); },
   async getEvent(id) { return loadDb().events.find(e => e.id === Number(id)) || null; },
@@ -804,6 +808,7 @@ function mapTimingRunner(r) { return r ? { id: r.id, eventId: r.event_id, bib: N
 function mapTimingScan(r) { return r ? { id: r.id, eventId: r.event_id, runnerId: r.runner_id != null ? Number(r.runner_id) : null, bib: Number(r.bib), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null, scannedAt: r.scanned_at || null, scannedBy: r.scanned_by != null ? Number(r.scanned_by) : null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, isOfficial: !!r.is_official, createdAt: r.created_at, photoCount } : null; }
+function mapQualityRequest(r) { return r ? { id: r.id, userId: Number(r.user_id), photoId: Number(r.photo_id), eventId: Number(r.event_id), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, email: r.email, status: r.status || 'pending', createdAt: r.created_at, sentAt: r.sent_at || null } : null; }
 function mapEventSuggestion(r) { return r ? { id: r.id, photographerId: Number(r.photographer_id), name: r.name, sport: r.sport || 'Carrera', eventDate: r.event_date || '', location: r.location || '', status: r.status || 'pending', eventId: r.event_id != null ? Number(r.event_id) : null, createdAt: r.created_at, reviewedAt: r.reviewed_at || null } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
 // Cara indexada en Rekognition (Fase 2): una fila por cara de una foto.
@@ -942,6 +947,22 @@ const supabaseStore = {
     const { data, error } = await supabase().from('event_suggestions').update(p).eq('id', id).select().single();
     if (error) throw new Error(error.message);
     return mapEventSuggestion(data);
+  },
+  async createQualityRequest(r) {
+    const { data, error } = await supabase().from('quality_requests').insert({ user_id: r.userId, photo_id: r.photoId, event_id: r.eventId, photographer_id: r.photographerId, email: r.email }).select().single();
+    if (error) throw new Error(error.message);
+    return mapQualityRequest(data);
+  },
+  async listQualityRequests() {
+    try { const { data, error } = await supabase().from('quality_requests').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapQualityRequest); } catch (_) { return []; }
+  },
+  async getQualityRequest(id) {
+    try { const { data, error } = await supabase().from('quality_requests').select().eq('id', id).maybeSingle(); if (error || !data) return null; return mapQualityRequest(data); } catch (_) { return null; }
+  },
+  async updateQualityRequest(id, patch) {
+    const p = {}; if (patch.status !== undefined) p.status = patch.status; if (patch.sentAt !== undefined) p.sent_at = patch.sentAt;
+    const { data, error } = await supabase().from('quality_requests').update(p).eq('id', id).select().single();
+    if (error) throw new Error(error.message); return mapQualityRequest(data);
   },
   async setDisplayName(userId, name) {
     const { data, error } = await supabase().from('users').update({ display_name: name }).eq('id', userId).select().single();
