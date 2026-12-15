@@ -1444,7 +1444,7 @@ async function sharedCart(store, query) {
     const pid = photoOwnerId(p, ev);
     const u = pid != null ? users.get(pid) : null;
     const part = pid != null ? parts.find(pt => Number(pt.photographerId) === pid) : null;
-    photos.push({ ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: part ? Number(part.priceMxn) : eventPrice(ev), filePath: undefined, storagePath: undefined, thumbPath: undefined });
+    const qUntil = qualityAvailableUntil(p, ev, d); photos.push({ ...p, qualityAvailableUntil: qUntil, qualityAvailable: !!qUntil && Date.now() <= new Date(qUntil).getTime(), photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: part ? Number(part.priceMxn) : eventPrice(ev), filePath: undefined, storagePath: undefined, thumbPath: undefined });
   }
   return { status: 200, data: { photos, missing, expired } };
 }
@@ -1535,7 +1535,7 @@ async function listPurchases(store, user) {
       u = pid0 != null ? await store.findUserById(pid0) : null;
     }
     const pid = photoOwnerId(p, ev);
-    photos.push({ ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev ? ev.name : '', expiresAt: ev ? eventExpiresAt(ev) : null, freeMode: ev ? ev.freeMode : true, owned: true, amount: d.amount, downloadedAt: d.createdAt, filePath: undefined, storagePath: undefined, thumbPath: undefined });
+    const qUntil = qualityAvailableUntil(p, ev, d); photos.push({ ...p, qualityAvailableUntil: qUntil, qualityAvailable: !!qUntil && Date.now() <= new Date(qUntil).getTime(), photographerId: pid, photographerName: displayNameFor(u), eventName: ev ? ev.name : '', expiresAt: ev ? eventExpiresAt(ev) : null, freeMode: ev ? ev.freeMode : true, owned: true, amount: d.amount, downloadedAt: d.createdAt, filePath: undefined, storagePath: undefined, thumbPath: undefined });
   }
   return { status: 200, data: { photos } };
 }
@@ -4331,6 +4331,13 @@ async function myEarnings(store, user) {
 // El comprador pide desde Mis fotos que le manden su foto en mejor
 // calidad a su correo. No cambia la compresión ni la entrega actual:
 // solo guarda la solicitud y avisa al fotógrafo (y al dueño).
+// Ventana de 7 días desde la subida de la foto (Orlan 2026-12-14):
+// después el fotógrafo puede ya no tener el original en su compu.
+function qualityAvailableUntil(photo, ev, dl) {
+  const base = (photo && photo.createdAt) || (ev && (ev.eventDate || ev.createdAt)) || (dl && dl.createdAt);
+  const t = base ? new Date(base).getTime() : NaN;
+  return Number.isFinite(t) ? new Date(t + 7 * 24 * 3600 * 1000).toISOString() : null;
+}
 async function requestQuality(store, user, body) {
   requireUser(user);
   const photoId = Number(body.photoId);
@@ -4343,6 +4350,8 @@ async function requestQuality(store, user, body) {
   const photo = await store.getPhoto(photoId);
   if (!photo) throw err(404, 'Foto no encontrada.');
   const ev = await store.getEvent(photo.eventId || dl.eventId);
+  const qUntil = qualityAvailableUntil(photo, ev, dl);
+  if (!qUntil || Date.now() > new Date(qUntil).getTime()) throw err(410, 'El plazo para pedir esta foto en mejor calidad ya venció: solo está disponible durante 7 días después de que se subieron las fotos del evento.');
   const photographerId = photoOwnerId(photo, ev);
   const existing = (await store.listQualityRequests().catch(() => []))
     .find(r => Number(r.userId) === user.id && Number(r.photoId) === photoId && r.status === 'pending');
