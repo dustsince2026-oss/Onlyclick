@@ -3611,6 +3611,7 @@ function photoCard(p, opts) {
       ${p.photographerName ? `<span class="muted">Foto de ${esc(p.photographerName)}</span>` : ''}
       ${(!freeMode && !p.owned && p._pending) ? `<button data-verify="${p.id}" class="primary">Verificar pago</button>` : `<button data-save="${p.id}" class="primary">${freeMode ? 'Guardar gratis' : (p.owned ? 'Guardar' : 'Pagar y descargar · $' + price + ' MXN')}</button>`}
       ${!freeMode && !p.owned && !p._pending ? `<button data-cart="${p.id}" class="secondary cart-btn" ${cartHas(p.id) ? 'disabled' : ''}>${cartHas(p.id) ? 'En el carrito ✓' : 'Agregar al carrito'}</button>` : ''}
+      ${opts && opts.quality && Number(p.amount || 0) > 0 ? `<button data-quality="${p.id}" class="secondary">Quiero mi foto en mejor calidad</button>` : ''}
       ${opts && opts.remove ? `<button data-remove="${p.id}" data-paid="${Number(p.amount || 0) > 0 ? '1' : '0'}" class="secondary">Quitar de Mis fotos</button>` : ''}
       ${opts && opts.delete && canDeletePhoto(p, opts.event) ? `<button data-delete="${p.id}" class="secondary">Eliminar foto</button>` : ''}
     </div></div>`;
@@ -4918,12 +4919,21 @@ async function loadMyPhotos() {
   let pendings = [];
   try { const pr = await api('/api/my-pending-payments'); pendings = pr.payments || []; } catch (_) { pendings = []; }
   const notice = pendings.length ? `<div class="card"><p><strong>Tienes ${pendings.length} pago${pendings.length === 1 ? '' : 's'} en proceso.</strong> No pagues de nuevo: en cuanto Clip lo confirme, la foto aparecerá aquí. Si ya pasó un rato, pica "Verificar pago".</p>${pendings.map(pp => `<div class="row"><span class="muted">Pago en proceso · $${Number(pp.amount || 0)} MXN</span><button data-verify="${pp.photoId}" class="secondary">Verificar pago</button></div>`).join('')}</div>` : '';
-  $('#myPhotosList').innerHTML = notice + (r.photos.length ? `<div class="grid">${r.photos.map(p => photoCard(p, { remove: true })).join('')}</div>` : '<p>Todavía no tienes fotos guardadas.</p>');
+  $('#myPhotosList').innerHTML = notice + (r.photos.length ? `<div class="grid">${r.photos.map(p => photoCard(p, { remove: true, quality: true })).join('')}</div>` : '<p>Todavía no tienes fotos guardadas.</p>');
   bindPhotos(r.photos);
   // Quitar de Mis fotos: solo la saca de TU lista (la foto sigue en el
   // evento). También las de pago se pueden quitar (Orlan, 2026-11-19):
   // antes de quitar una de pago se avisa que ya no la podrá descargar
   // sin volver a pagarla.
+  document.querySelectorAll('[data-quality]').forEach(b => b.onclick = async () => {
+    const email = prompt('¿A qué correo te mandamos tu foto en mejor calidad?', (me && me.email) || '');
+    if (email == null) return;
+    try {
+      const r = await api('/api/request-quality', { method: 'POST', body: JSON.stringify({ photoId: Number(b.dataset.quality), email }) });
+      b.disabled = true; b.textContent = 'Solicitud enviada ✓';
+      alert(r.already ? 'Ya tenías una solicitud pendiente para esta foto. El fotógrafo ya está avisado.' : 'Listo: el fotógrafo recibió tu solicitud y te mandará la foto en mejor calidad a tu correo.');
+    } catch (e) { alert(e.message); }
+  });
   document.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.remove);
     const paid = b.dataset.paid === '1';
@@ -5294,6 +5304,7 @@ async function loadPhotographer() {
     me.isOwner ? panelApi('/api/onsite-fee-payments', { feePayments: [] }, 'onsiteFeePayments') : Promise.resolve({ feePayments: [] }),
     me.isOwner ? panelApi('/api/count-users', null, 'userCounts') : Promise.resolve(null),
     panelApi('/api/event-suggestions', { suggestions: [] }, 'suggestions'),
+    panelApi('/api/quality-requests', { requests: [] }, 'qualityRequests'),
   ]).catch(() => null);
   const panelFailedAny = Object.keys(panelFailed).length > 0;
   if (!panelResults) {
@@ -5302,7 +5313,7 @@ async function loadPhotographer() {
       '<p class="error">No se pudo cargar el panel. Revisa tu conexión.</p><button class="primary" onclick="loadPhotographer()">Reintentar</button>';
     return;
   }
-  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, onsiteFeePayments, userCounts, suggestionsRes] = panelResults;
+  const [eventsRes, sales, stats, earnings, payouts, payoutHistory, photographers, applications, planStatus, planPayments, organizers, orgPayouts, onsiteFeePayments, userCounts, suggestionsRes, qualityRes] = panelResults;
   const events = eventsRes.events;
   // Cada fotógrafo ve solo SUS eventos en el panel; el dueño ve todos.
   const myEvents = me.isOwner ? events : events.filter(e => e.photographerId === me.id);
@@ -5315,6 +5326,8 @@ async function loadPhotographer() {
   const officialEvents = me.isOwner ? [] : events.filter(e => e.isOfficial && !e.isExclusive && e.photographerId !== me.id && !e.joined);
   const suggestions = (suggestionsRes && suggestionsRes.suggestions) || [];
   const sugPending = suggestions.filter(sg => sg.status === 'pending');
+  const qualityRequests = (qualityRes && qualityRes.requests) || [];
+  const qualityPending = qualityRequests.filter(r => r.status === 'pending');
   const approved = me.isOwner || me.approved !== false;
   // Cooperación voluntaria: bloqueada cuando TODOS sus álbumes son de pago
   // (el mensaje de propina solo sale en fotos gratis). Sin álbumes todavía,
@@ -5449,6 +5462,11 @@ async function loadPhotographer() {
     <p id="sgStatus" class="muted"></p>
     ${suggestions.length ? `<p class="muted"><strong>Tus sugerencias:</strong></p>${suggestions.map(sg => `<p class="muted">${esc(sg.name)}${sg.eventDate ? ' · ' + esc(String(sg.eventDate).slice(0, 10)) : ''} — ${sg.status === 'pending' ? 'pendiente de revisión' : (sg.status === 'approved' ? 'aprobada: ya es álbum oficial, sube tus fotos en Subir fotos' : 'no aprobada')}</p>`).join('')}` : ''}
     </div>`}
+    <div class="panel-sec" id="secCalidad">Fotos en mejor calidad${qualityPending.length ? ' (' + qualityPending.length + ' pendiente' + (qualityPending.length === 1 ? '' : 's') + ')' : ''}</div>
+    <div class="sec-card">
+    <p class="muted">Compradores que piden su foto en mejor calidad por correo. Mándale el archivo original a su correo y marca la solicitud como enviada.</p>
+    ${qualityRequests.length ? qualityRequests.map(r => `<div class="sec-subcard"><p><strong>${esc(r.eventName || 'Evento')}</strong>${(r.bibs || []).length ? ' · Dorsal ' + esc((r.bibs || []).join(', ')) : ''} · <span class="muted">${esc(String(r.createdAt || '').slice(0, 10))}</span></p><p class="muted">Correo: ${esc(r.email)} · Estado: ${r.status === 'sent' ? 'Enviada ✓' : 'Pendiente'}</p><div class="sec-actions"><a href="mailto:${esc(r.email)}"><button>Escribir correo</button></a>${r.status === 'pending' ? ` <button data-quality-sent="${r.id}" class="primary">Marcar enviada</button>` : ''}</div></div>`).join('') : '<p class="muted">Todavía nadie pide una foto en mejor calidad.</p>'}
+    </div>
     <div class="panel-sec">Nombre en tus fotos</div>
     <div class="sec-card">
     <p class="muted">Así sale en cada foto: "Foto de …". Puede ser tu primer nombre, un apodo o el nombre de tu marca o página. Si lo dejas vacío, sale tu primer nombre.</p>
@@ -5812,6 +5830,7 @@ async function loadPhotographer() {
       loadPhotographer();
     } catch (e) { $('#sgStatus').textContent = e.message; sgSendBtn.disabled = false; }
   };
+  document.querySelectorAll('[data-quality-sent]').forEach(b => b.onclick = async () => { try { await api('/api/quality-request-sent', { method: 'POST', body: JSON.stringify({ requestId: Number(b.dataset.qualitySent) }) }); loadPhotographer(); } catch (e) { alert(e.message); } });
   document.querySelectorAll('[data-sug-approve]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Aprobar y crear el álbum oficial de este evento? Los fotógrafos ya podrán subir sus fotos ahí.')) return;
     b.disabled = true;
