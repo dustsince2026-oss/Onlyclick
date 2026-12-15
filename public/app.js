@@ -3611,7 +3611,7 @@ function photoCard(p, opts) {
       ${p.photographerName ? `<span class="muted">Foto de ${esc(p.photographerName)}</span>` : ''}
       ${(!freeMode && !p.owned && p._pending) ? `<button data-verify="${p.id}" class="primary">Verificar pago</button>` : `<button data-save="${p.id}" class="primary">${freeMode ? 'Guardar gratis' : (p.owned ? 'Guardar' : 'Pagar y descargar · $' + price + ' MXN')}</button>`}
       ${!freeMode && !p.owned && !p._pending ? `<button data-cart="${p.id}" class="secondary cart-btn" ${cartHas(p.id) ? 'disabled' : ''}>${cartHas(p.id) ? 'En el carrito ✓' : 'Agregar al carrito'}</button>` : ''}
-      ${opts && opts.quality && Number(p.amount || 0) > 0 ? `<button data-quality="${p.id}" class="secondary">Quiero mi foto en mejor calidad</button>` : ''}
+      ${opts && opts.quality && Number(p.amount || 0) > 0 && p.qualityAvailable !== false && (!p.qualityAvailableUntil || Date.now() <= new Date(p.qualityAvailableUntil).getTime()) ? `<button data-quality="${p.id}" class="secondary">Quiero mi foto en mejor calidad</button>` : ''}
       ${opts && opts.remove ? `<button data-remove="${p.id}" data-paid="${Number(p.amount || 0) > 0 ? '1' : '0'}" class="secondary">Quitar de Mis fotos</button>` : ''}
       ${opts && opts.delete && canDeletePhoto(p, opts.event) ? `<button data-delete="${p.id}" class="secondary">Eliminar foto</button>` : ''}
     </div></div>`;
