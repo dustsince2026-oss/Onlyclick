@@ -4667,7 +4667,7 @@ function sortStoreHits(hits){return hits.slice().sort((a,b)=>((b.isOfficial?1:0)
 function otherStoreCard(e){
   const stores=(e.stores||[]).filter(s=>!storeInfo||s.photographerId!==storeInfo.photographerId);
   const links=stores.length?stores.map(s=>`<a class="event-cta" href="${esc(s.url)}/?event=${e.id}">Ver fotos en la tienda de ${esc(s.name)} →</a>`).join(' '):`<a class="event-cta" href="https://onlyclick.com.mx/?event=${e.id}">Ver fotos en OnlyClick →</a>`;
-  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.isOfficial?' <span class="badge official">✓ Álbum oficial Only Click</span>':''}${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos · Esta carrera la cubrió otro fotógrafo</span>${links}</div></div>`;
+  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.isOfficial?' <span class="badge official">✓ Álbum oficial Only Click</span>':''}${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos</span>${links}</div></div>`;
 }
 function renderStoreEventSearch(q){
   const box=$('#storeEventResults'); if(!box) return;
@@ -4683,7 +4683,7 @@ function renderStoreEventSearch(q){
 async function loadEvents() {
   if(storeSlugFromHost()&&!storeInfo) await initStoreMode();
   const r = await api('/api/events'); allEventsCache=r.events||[]; let evs=allEventsCache; if(storeInfo) evs=evs.filter(eventInStore);
-  const searchHtml=storeInfo?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><p class="muted">Si la cubrió otro fotógrafo, te llevamos a su tienda.</p><div id="storeEventResults"></div></div>':'';
+  const searchHtml=storeInfo?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="storeEventResults"></div></div>':'';
   $('#eventList').innerHTML = searchHtml + (evs.length ? evs.map(e => eventCard(e)).join('') : '<p>Esta tienda todavía no tiene álbumes.</p>');
   const input=$('#storeEventSearch'); if(input) input.addEventListener('input',()=>renderStoreEventSearch(input.value));
   bindEventCards();
