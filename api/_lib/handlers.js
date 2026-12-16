@@ -4612,7 +4612,7 @@ function publicRaceRow(race, confirmedCount) {
 // Campos de cronometraje QR que solo ven el organizador de la
 // carrera y el dueño (no van en la fila pública).
 function raceTimingFields(race) {
-  return { timingStatus: (race && race.timingStatus) || 'none', timingEventId: race && race.timingEventId != null ? Number(race.timingEventId) : null };
+  return { timingStatus: (race && race.timingStatus) || 'none', photoStatus: (race && race.photoStatus) || 'none', timingEventId: race && race.timingEventId != null ? Number(race.timingEventId) : null };
 }
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
@@ -4942,7 +4942,8 @@ async function createRace(store, user, body) {
     if (feeAmount == null) throw err(400, 'Para prender la venta en sitio elige la zona: dentro de la ciudad ($800 MXN) o fuera de la ciudad dentro del estado ($1,500 MXN).');
   }
   const timingOn = body.timingQr === true;
-  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none', infoOnly, infoText: infoOnly ? infoText : '' });
+  const photoOn = body.photoCoverage === true;
+  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', photoStatus: photoOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none', infoOnly, infoText: infoOnly ? infoText : '' });
   let feePayment = null;
   if (onsiteOn) {
     // La carrera ya existe; si Clip falla, la cuota queda pendiente sin
@@ -4954,6 +4955,10 @@ async function createRace(store, user, body) {
   }
   if (infoOnly && !race.infoOnly) throw err(500, 'La carrera se creó, pero no se pudo guardar como informativa. Avísale a OnlyClick.');
   if (timingOn && race.timingStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
+  if (photoOn && race.photoStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cobertura de fotos no se pudo guardar. Avísale a OnlyClick.');
+  if (photoOn && !user.isOwner) {
+    await notifyOwner(store, 'Solicitud de cobertura de fotos: ' + name, displayNameFor(user) + ' pidió cobertura de fotos gratis para corredores (paquete hasta 1,000 fotos, $2,000 MXN) para "' + name + '" (' + eventDate + ', ' + location + '). Queda pendiente: contáctalo por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívala en tu panel de carreras, sección Cobertura de fotos.');
+  }
   if (timingOn && !user.isOwner) {
     await notifyOwner(store, 'Solicitud de cronometraje QR: ' + name, displayNameFor(user) + ' pidió cronometraje con QR para "' + name + '" (' + eventDate + ', ' + location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
   }
@@ -5070,6 +5075,12 @@ async function updateRace(store, user, body) {
     if (race.infoOnly && !patch.infoText) throw err(400, 'Escribe dónde inscribirse / información para la carrera informativa (ej. oficinas, donativo, teléfono).');
   }
   let timingRequested = false;
+  let photoRequested = false;
+  if (body.photoCoverage !== undefined) {
+    const curP = race.photoStatus || 'none';
+    if (body.photoCoverage === true && curP === 'none') { patch.photoStatus = 'pendiente'; photoRequested = true; }
+    else if (body.photoCoverage !== true && curP === 'pendiente') { patch.photoStatus = 'none'; }
+  }
   if (body.timingQr !== undefined) {
     const cur = race.timingStatus || 'none';
     if (body.timingQr === true && cur === 'none') { patch.timingStatus = 'pendiente'; timingRequested = true; }
@@ -5080,6 +5091,10 @@ async function updateRace(store, user, body) {
   if (timingRequested) {
     if (updated.timingStatus !== 'pendiente') throw err(500, 'La solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
     if (!user.isOwner) await notifyOwner(store, 'Solicitud de cronometraje QR: ' + race.name, displayNameFor(user) + ' pidió cronometraje con QR para "' + race.name + '" (' + race.eventDate + ', ' + race.location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
+  }
+  if (photoRequested) {
+    if (updated.photoStatus !== 'pendiente') throw err(500, 'La solicitud de cobertura de fotos no se pudo guardar. Avísale a OnlyClick.');
+    if (!user.isOwner) await notifyOwner(store, 'Solicitud de cobertura de fotos: ' + race.name, displayNameFor(user) + ' pidió cobertura de fotos gratis para corredores (paquete hasta 1,000 fotos, $2,000 MXN) para "' + race.name + '" (' + race.eventDate + ', ' + race.location + '). Queda pendiente: contáctalo por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívala en tu panel de carreras, sección Cobertura de fotos.');
   }
   const updatedFee = await latestOnsiteFeePayment(store, race.id);
   return { status: 200, data: { race: { ...publicRaceRow(updated, 0), onsiteFeeZone: updated.onsiteFeeZone || null, onsiteFeeAmountMxn: updated.onsiteFeeAmountMxn != null ? Number(updated.onsiteFeeAmountMxn) : null, onsiteFeeStatus: updated.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(updatedFee), ...raceTimingFields(updated) } } };
@@ -6122,6 +6137,44 @@ async function rejectTimingRequest(store, user, body) {
   return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
 }
 
+
+// ---- Cobertura de fotos gratis para corredores (2026-12-16) ----
+// Paquete hasta 1,000 fotos con descargas gratis por $2,000 MXN/evento.
+async function photoRequestRow(store, race) {
+  const org = race.organizerId ? await store.findUserById(race.organizerId).catch(() => null) : null;
+  return { raceId: race.id, raceName: race.name, eventDate: race.eventDate, location: race.location, photoStatus: race.photoStatus || 'none', organizerId: race.organizerId, organizerName: org ? displayNameFor(org) : '', organizerWhatsapp: org ? (org.whatsapp || '') : '' };
+}
+async function listPhotoRequests(store, user) {
+  requireOwner(user);
+  const races = await store.listRaces();
+  const pending = [], active = [];
+  for (const race of races) {
+    if (race.photoStatus === 'pendiente') pending.push(await photoRequestRow(store, race));
+    else if (race.photoStatus === 'activo') active.push(await photoRequestRow(store, race));
+  }
+  return { status: 200, data: { pending, active } };
+}
+async function activatePhotoRequest(store, user, body) {
+  requireOwner(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (race.photoStatus === 'activo') return { status: 200, data: { race: { id: race.id, ...raceTimingFields(race) } } };
+  if (race.photoStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cobertura de fotos pendiente.');
+  const updated = await store.updateRace(race.id, { photoStatus: 'activo' });
+  if (updated.photoStatus !== 'activo') throw err(500, 'La cobertura de fotos no se pudo activar. Avísale a OnlyClick.');
+  try { await store.createAnnouncement({ title: 'Cobertura de fotos activada: ' + race.name, body: 'La cobertura de fotos gratis para corredores ya quedó activada en tu carrera "' + race.name + '" (paquete hasta 1,000 fotos, $2,000 MXN). OnlyClick cubre el evento y los corredores buscan sus fotos por dorsal o con una selfie.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
+}
+async function rejectPhotoRequest(store, user, body) {
+  requireOwner(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (race.photoStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cobertura de fotos pendiente.');
+  const updated = await store.updateRace(race.id, { photoStatus: 'none' });
+  try { await store.createAnnouncement({ title: 'Cobertura de fotos: ' + race.name, body: 'Tu solicitud de cobertura de fotos para "' + race.name + '" quedó cancelada. Si la necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
+}
+
 // GET /api/timing-events — lista de eventos privados (solo el dueño).
 async function listTimingEvents(store, user) {
   requireOwner(user);
@@ -6798,6 +6851,9 @@ async function dispatch(route, req) {
     case 'timing-requests': return listTimingRequests(store, user);
     case 'timing-request-activate': return activateTimingRequest(store, user, b);
     case 'timing-request-reject': return rejectTimingRequest(store, user, b);
+    case 'photo-requests': return listPhotoRequests(store, user);
+    case 'photo-request-activate': return activatePhotoRequest(store, user, b);
+    case 'photo-request-reject': return rejectPhotoRequest(store, user, b);
     case 'timing-events': return listTimingEvents(store, user);
     case 'timing-event-create': return createTimingEvent(store, user, b);
     case 'timing-event-update': return updateTimingEvent(store, user, b);
