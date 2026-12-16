@@ -5636,7 +5636,7 @@ async function loadPhotographer() {
     <section data-tabpanel="plan">
     <h2 class="sec-title">Mi plan</h2>
     ${planSectionHtml(planStatus, me.isOwner)}
-    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Plantilla<select id="storeTemplate">${['dorada','clara','rosa','azul','verde'].map(t=>`<option value="${t}" ${me.storeTemplate===t?'selected':''}>${t}</option>`).join('')}</select></label><button id="storeSave" class="primary">Guardar mi tienda</button></div>
+    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Plantilla<select id="storeTemplate">${['dorada','clara','rosa','azul','verde'].map(t=>`<option value="${t}" ${me.storeTemplate===t?'selected':''}>${t}</option>`).join('')}</select></label><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, avísanos para activarla.</p>`:''}</div>
     </section>
     ${me.isOwner ? '' : `<section data-tabpanel="ganancias">
     <h2 class="sec-title">Mis ganancias</h2>
@@ -7453,4 +7453,4 @@ function initHelpBtn() {
 }
 initHelpBtn();
 
-document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,template:document.querySelector('#storeTemplate').value})});alert('Tu tienda: '+r.url);}catch(err){alert(err.message);}}});
+document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,template:document.querySelector('#storeTemplate').value})});alert('Tu tienda: '+r.url);location.reload();}catch(err){alert(err.message);}}});
