@@ -1751,6 +1751,11 @@ function downloadCertificate(registrationId, bib) {
 // Cronometraje con QR en la carrera del organizador (2026-12-11):
 // casilla al crear/editar; queda pendiente de presupuesto y Orlan
 // cotiza por WhatsApp. Solo Orlan lo activa.
+function racePhotoBoxHtml(r) {
+  if (r.photoStatus === 'pendiente') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>⏳ Cobertura de fotos gratis para corredores: pendiente.</strong></p><p class="muted">Paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. ' + (ownerRaceMode() ? 'Es tu carrera: actívala abajo, en la sección Cobertura de fotos de tu panel.' : 'Nos pondremos en contacto contigo por WhatsApp para confirmar el paquete.') + '</p></div>';
+  if (r.photoStatus === 'activo') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>✅ Cobertura de fotos gratis para corredores: activada.</strong></p><p class="muted">Paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. OnlyClick cubre el evento; los corredores buscan sus fotos por dorsal o con una selfie.</p></div>';
+  return '';
+}
 function raceTimingBoxHtml(r) {
   if (r.timingStatus === 'pendiente') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>⏳ Cronometraje con QR: pendiente de presupuesto.</strong></p><p class="muted">' + (ownerRaceMode() ? 'Es tu carrera: actívalo abajo, en la sección Cronometraje QR de tu panel.' : 'Nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.') + '</p></div>';
   if (r.timingStatus === 'activo') return '<div class="sec-subcard" style="margin-top:10px"><p><strong>✅ Cronometraje con QR: activado.</strong></p><p class="muted">OnlyClick se encarga de los tiempos el día del evento.</p></div>';
@@ -1838,6 +1843,8 @@ async function loadOrganizer(onlyRender, boxSel) {
       </div>
       <label><input id="rcTiming" type="checkbox"> Cronometraje con QR</label>
       <p class="muted">Si lo marcas, tu solicitud queda pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas. Si aceptas el presupuesto, lo activamos en tu carrera.</p>
+      <label><input id="rcPhoto" type="checkbox"> Cobertura de fotos gratis para corredores</label>
+      <p class="muted">Paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. OnlyClick cubre tu evento y los corredores buscan sus fotos por dorsal o con una selfie. Si lo marcas, tu solicitud queda pendiente y nos pondremos en contacto contigo por WhatsApp para confirmar el paquete.</p>
       <button class="primary" type="submit">Crear carrera</button>
       <p class="muted" id="rcStatus"></p>
     </form>
@@ -1857,6 +1864,7 @@ async function loadOrganizer(onlyRender, boxSel) {
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
       ${raceTimingBoxHtml(r)}
+      ${racePhotoBoxHtml(r)}
       <div class="sec-actions">
         <button type="button" onclick="loadRaceRegs(${Number(r.id)})">Ver inscritos</button>
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
@@ -1898,6 +1906,8 @@ async function loadOrganizer(onlyRender, boxSel) {
         </div>
         <label><input id="reTiming-${Number(r.id)}" type="checkbox"${(r.timingStatus === 'pendiente' || r.timingStatus === 'activo') ? ' checked' : ''}${r.timingStatus === 'activo' ? ' disabled' : ''}> Cronometraje con QR</label>
         <p class="muted">${r.timingStatus === 'activo' ? 'Ya está activado en tu carrera.' : r.timingStatus === 'pendiente' ? 'Solicitud pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo. Desmarca la casilla si ya no lo quieres.' : 'Si lo marcas, tu solicitud queda pendiente de presupuesto: nos pondremos en contacto contigo por WhatsApp para cotizarlo, según dónde sea la carrera y cuántos corredores esperas.'}</p>
+        <label><input id="rePhoto-${Number(r.id)}" type="checkbox"${(r.photoStatus === 'pendiente' || r.photoStatus === 'activo') ? ' checked' : ''}${r.photoStatus === 'activo' ? ' disabled' : ''}> Cobertura de fotos gratis para corredores</label>
+        <p class="muted">${r.photoStatus === 'activo' ? 'Ya está activada en tu carrera: paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN.' : r.photoStatus === 'pendiente' ? 'Solicitud pendiente: paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. Nos pondremos en contacto contigo por WhatsApp para confirmar el paquete. Desmarca la casilla si ya no lo quieres.' : 'Paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. OnlyClick cubre tu evento y los corredores buscan sus fotos por dorsal o con una selfie. Si lo marcas, tu solicitud queda pendiente y nos pondremos en contacto contigo por WhatsApp.'}</p>
         <label class="muted">Pronto pago por distancia (opcional: precio y fecha límite; vacío = sin pronto pago)</label>
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
@@ -1976,6 +1986,7 @@ async function saveRaceEdit(raceId) {
     onsiteSale: !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked),
     onsiteFeeZone: (() => { const on = !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked); if (!on) return ''; const picked = document.querySelector('input[name="reFeeZone-' + raceId + '"]:checked'); return picked ? picked.value : ''; })(),
     timingQr: !!($('#reTiming-' + raceId) && $('#reTiming-' + raceId).checked),
+    photoCoverage: !!($('#rePhoto-' + raceId) && $('#rePhoto-' + raceId).checked),
     infoOnly: !!($('#reInfoOnly-' + raceId) && $('#reInfoOnly-' + raceId).checked),
     infoText: ($('#reInfoText-' + raceId) ? $('#reInfoText-' + raceId).value.trim() : ''),
     distances,
@@ -2058,6 +2069,7 @@ async function submitRaceCreate(e) {
     onsiteSale: rcOnsiteOn,
     onsiteFeeZone: rcFeeZone,
     timingQr: !!($('#rcTiming') && $('#rcTiming').checked),
+    photoCoverage: !!($('#rcPhoto') && $('#rcPhoto').checked),
     infoOnly: rcInfoOnly,
     infoText: rcInfoText,
   };
@@ -2078,7 +2090,7 @@ async function submitRaceCreate(e) {
         return;
       }
     }
-    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '');
+    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '') + (r.race.photoStatus === 'pendiente' ? ' Cobertura de fotos gratis para corredores: pendiente, paquete hasta 1,000 fotos por $2,000 MXN; nos pondremos en contacto contigo por WhatsApp.' : '');
     orgTab = 'mis-eventos';
     reloadOrgPanel();
   } catch (err) { if (st) st.textContent = err.message; }
@@ -5125,6 +5137,25 @@ function handlePlanReturn() {
 // solicitudes pendientes de presupuesto (WhatsApp del organizador,
 // Activar/Rechazar) + la misma UI de tiempos de siempre para los
 // eventos de puro cronometraje (ej. CICE). Solo Orlan la ve.
+function photoRequestsHtml(data) {
+  const pending = (data && data.pending) || [];
+  const active = (data && data.active) || [];
+  const waLink = (r) => {
+    const digits = String(r.organizerWhatsapp || '').replace(/\D/g, '');
+    if (digits.length !== 10) return '<span class="error">sin WhatsApp</span>';
+    const text = 'Hola, soy Orlan de OnlyClick. Me pediste cobertura de fotos gratis para corredores para tu carrera "' + r.raceName + '". Es el paquete hasta 1,000 fotos con descargas gratis por $2,000 MXN. ¿Lo confirmamos?';
+    return '<a href="https://wa.me/52' + digits + '?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener"><strong>' + esc(r.organizerWhatsapp) + '</strong> (confirmar paquete)</a>';
+  };
+  return `<div class="panel-sec">Cobertura de fotos</div><div class="sec-card">
+    <p class="muted">Solicitudes de organizadores pendientes: paquete hasta 1,000 fotos con descargas gratis para los corredores por $2,000 MXN. Confírmalo por WhatsApp y, si acepta, pica Activar.</p>
+    ${pending.length ? pending.map(r => `<div class="sec-subcard">
+      <p><strong>${esc(r.raceName)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location || '')}</p>
+      <p class="muted">Organizador: ${esc(r.organizerName || '')} · WhatsApp: ${waLink(r)}</p>
+      <div class="sec-actions"><button type="button" class="primary" data-photo-activate="${Number(r.raceId)}">Activar cobertura de fotos</button> <button type="button" data-photo-reject="${Number(r.raceId)}">Rechazar solicitud</button></div>
+    </div>`).join('') : '<p class="muted">No hay solicitudes pendientes.</p>'}
+    ${active.length ? '<div class="sec-subhead">Carreras con cobertura de fotos activada</div>' + active.map(r => `<div class="sec-kv"><span><strong>${esc(r.raceName)}</strong><br><span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.organizerName || '')} · hasta 1,000 fotos · $2,000 MXN</span></span></div>`).join('') : ''}
+    </div>`;
+}
 function timingRequestsHtml(data) {
   const pending = (data && data.pending) || [];
   const active = (data && data.active) || [];
@@ -5150,15 +5181,16 @@ async function loadOwnerCarreras() {
   const box = $('#orgPanel');
   if (!box || !me || !me.isOwner) return;
   box.innerHTML = '<p class="muted">Cargando…</p>';
-  const [organizers, orgPayouts, onsiteFees, timingReqs] = await Promise.all([
+  const [organizers, orgPayouts, onsiteFees, timingReqs, photoReqs] = await Promise.all([
     api('/api/list-organizers').catch(() => ({ organizers: [] })),
     api('/api/organizer-payout-requests').catch(() => ({ requests: [] })),
     api('/api/onsite-fee-payments').catch(() => ({ feePayments: [] })),
     api('/api/timing-requests').catch(() => ({ pending: [], active: [] })),
+    api('/api/photo-requests').catch(() => ({ pending: [], active: [] })),
   ]);
   // Arriba: Crear carrera + Mis carreras del dueño (mismo panel de
   // organizador, 2026-12-12); abajo organizadores y cronometraje.
-  box.innerHTML = '<div id="ownerRacePanel"></div>' + organizersHtml(organizers, orgPayouts, onsiteFees) + timingRequestsHtml(timingReqs);
+  box.innerHTML = '<div id="ownerRacePanel"></div>' + organizersHtml(organizers, orgPayouts, onsiteFees) + photoRequestsHtml(photoReqs) + timingRequestsHtml(timingReqs);
   await loadOrganizer(false, '#ownerRacePanel');
   bindOwnerOrganizerButtons(loadOwnerCarreras);
   document.querySelectorAll('[data-timing-activate]').forEach(b => b.onclick = async () => {
@@ -5173,6 +5205,16 @@ async function loadOwnerCarreras() {
   document.querySelectorAll('[data-timing-reject]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Rechazar esta solicitud de cronometraje? El organizador puede volver a pedirlo.')) return;
     try { await api('/api/timing-request-reject', { method: 'POST', body: JSON.stringify({ raceId: Number(b.dataset.timingReject) }) }); loadOwnerCarreras(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-photo-activate]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Activar la cobertura de fotos gratis para corredores en esta carrera? Paquete hasta 1,000 fotos por $2,000 MXN.')) return;
+    try { await api('/api/photo-request-activate', { method: 'POST', body: JSON.stringify({ raceId: Number(b.dataset.photoActivate) }) }); alert('Cobertura de fotos activada.'); loadOwnerCarreras(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-photo-reject]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Rechazar esta solicitud de cobertura de fotos? El organizador puede volver a pedirla.')) return;
+    try { await api('/api/photo-request-reject', { method: 'POST', body: JSON.stringify({ raceId: Number(b.dataset.photoReject) }) }); loadOwnerCarreras(); }
     catch (e) { alert(e.message); }
   });
   loadTiming();
