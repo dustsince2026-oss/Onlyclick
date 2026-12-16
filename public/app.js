@@ -149,17 +149,17 @@ function openInBrowser() {
 }
 // Botón visible "Ver mi página" en el panel (principal): abre la
 // tienda del fotógrafo en pestaña nueva; si aún no eligió nombre,
-// lleva a Mi plan → Mi tienda para elegirlo.
+// lleva a Mi tienda para elegirlo.
 function myStoreUrl() { return me && me.storeSlug ? 'https://' + me.storeSlug + '.onlyclick.com.mx' : ''; }
 function openMyStorePage() {
   if (myStoreUrl()) window.open(myStoreUrl(), '_blank', 'noopener');
-  else goPanelSection('plan');
+  else goPanelSection('tienda');
 }
 // Copiar / compartir el link de la tienda para pegarlo en WhatsApp,
 // Facebook o Instagram. Si aún no eligió nombre, lleva a Mi tienda.
 async function copyMyStoreLink(btn) {
   const url = myStoreUrl();
-  if (!url) { goPanelSection('plan'); return; }
+  if (!url) { goPanelSection('tienda'); return; }
   let ok = false;
   try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {}
   if (ok) {
@@ -169,7 +169,7 @@ async function copyMyStoreLink(btn) {
 }
 async function shareMyStoreLink() {
   const url = myStoreUrl();
-  if (!url) { goPanelSection('plan'); return; }
+  if (!url) { goPanelSection('tienda'); return; }
   const text = 'Encuentra tus fotos de carrera en mi página: ' + url;
   if (navigator.share) {
     try { await navigator.share({ title: (me.storeName || me.name || 'Mi página'), text, url }); return; }
@@ -4714,7 +4714,7 @@ async function buildPhotoStrip(evs) {
 let storeInfo=null;
 let storeInitPromise=null;
 function storeSlugFromHost(){const h=String(location.hostname||''); const m=h.match(/^([a-z0-9-]+)\.onlyclick\.com\.mx$/); if(!m||['www','carreras'].includes(m[1])) return ''; return m[1];}
-async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; document.body.classList.add('store-mode'); try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand){ if(storeInfo.template==='rosa'){ const main=String(storeInfo.name).replace(/\s+fotograf[ií]a\s*$/i,''); brand.innerHTML='<svg class="store-cam" viewBox="0 0 96 76" fill="none" stroke="#d81b74" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 66c-5 0-8-4-8-9V24c0-5 3-9 8-9h8l6-8h24l6 8h24c5 0 8 4 8 9v33c0 5-3 9-8 9z"/><circle cx="48" cy="40" r="17"/><path d="M48 23l7 10M65 40l-11 4M57 54l-9-7M39 54l2-12M31 40l12-3M40 26l8 9" stroke-width="4"/><path d="M8 70c18 5 52 5 80-3" stroke="#d4af37"/></svg><span class="store-brand-text"><span class="store-script">'+esc(main)+'</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':'')+'<span class="store-brand-tags">📷 Fotos&nbsp;&nbsp;♥ Eventos&nbsp;&nbsp;📍 México</span></span>'; const hd=document.querySelector('header'); if(hd) document.documentElement.style.setProperty('--header-h',hd.offsetHeight+'px'); } else brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':''); } const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
+async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; document.body.classList.add('store-mode'); try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); const storePhoto=storeInfo.photoUrl?'<img class="store-profile-photo" src="'+esc(storeInfo.photoUrl)+'" alt="Foto de '+esc(storeInfo.name)+'">':''; document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand){ if(storeInfo.template==='rosa'){ const main=String(storeInfo.name).replace(/\s+fotograf[ií]a\s*$/i,''); brand.innerHTML=(storePhoto||'<svg class="store-cam" viewBox="0 0 96 76" fill="none" stroke="#d81b74" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 66c-5 0-8-4-8-9V24c0-5 3-9 8-9h8l6-8h24l6 8h24c5 0 8 4 8 9v33c0 5-3 9-8 9z"/><circle cx="48" cy="40" r="17"/><path d="M48 23l7 10M65 40l-11 4M57 54l-9-7M39 54l2-12M31 40l12-3M40 26l8 9" stroke-width="4"/><path d="M8 70c18 5 52 5 80-3" stroke="#d4af37"/></svg>')+'<span class="store-brand-text"><span class="store-script">'+esc(main)+'</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':'')+'<span class="store-brand-tags">📷 Fotos&nbsp;&nbsp;♥ Eventos&nbsp;&nbsp;📍 México</span></span>'; const hd=document.querySelector('header'); if(hd) document.documentElement.style.setProperty('--header-h',hd.offsetHeight+'px'); } else brand.innerHTML=storePhoto+'<span class="store-brand-text2">'+esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':'')+'</span>'; } const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
 // Una sola petición store-get compartida entre arranque/inicio/eventos;
 // si falla, la promesa se limpia y la siguiente vista reintenta.
 function ensureStoreMode(){if(storeInfo||!storeSlugFromHost()) return Promise.resolve(); if(!storeInitPromise) storeInitPromise=initStoreMode().finally(()=>{storeInitPromise=null;}); return storeInitPromise;}
@@ -5387,11 +5387,15 @@ async function loadPhotographer() {
     ${panelRow('plus', 'Crear evento', "goPanelSection('gestion','secCrearEvento')")}
     ${panelRow('upload', 'Subir fotos', "goPanelSection('gestion','secSubirFotos')")}
     ${panelRow('grid', 'Mis eventos', "goPanelSection('gestion','secMisEventos')")}
-    ${panelRow('store', 'Ver mi página', 'openMyStorePage()')}
-    ${panelRow('tag', 'Copiar link de mi página', 'copyMyStoreLink(this)')}
-    ${panelRow('upload', 'Compartir mi página', 'shareMyStoreLink()')}
     ${me.isOwner ? panelRow('clock', 'Cronometraje QR', "goPanelSection('gestion','secCronometraje')") : ''}
     ${panelRow('tag', 'Fotos vendidas', "goPanelSection('ventas')")}
+    </div>
+    <div class="panel-sec">MI TIENDA</div>
+    <div class="panel-list">
+    ${panelRow('store', 'Ver mi tienda', 'openMyStorePage()')}
+    ${panelRow('tag', 'Copiar link de mi tienda', 'copyMyStoreLink(this)')}
+    ${panelRow('upload', 'Compartir mi tienda', 'shareMyStoreLink()')}
+    ${panelRow('gear', 'Editar mi tienda', "goPanelSection('tienda')")}
     </div>
     <div class="panel-sec">VENTAS Y ESTADÍSTICAS</div>
     <div class="panel-list">
@@ -5414,7 +5418,7 @@ async function loadPhotographer() {
   const panelWasOpen = !!homeBefore && homeBefore.classList.contains('hidden');
   box.innerHTML = panelHomeHtml(0) +
     '<button type="button" id="panelBack" class="panel-back hidden" onclick="showPanelHome()">‹ Panel fotógrafo</button>' +
-    [['gestion', 'Gestión'], ['ventas', 'Fotos vendidas'], ['ganancias', 'Mis ganancias'], ['fotografos', 'Fotógrafos'], ['estadisticas', 'Estadísticas'], ['plan', 'Mi plan']].map(([t, title]) => `<section data-tabpanel="${t}" class="hidden"><h2 class="sec-title">${title}</h2><p class="muted">Cargando…</p></section>`).join('');
+    [['gestion', 'Gestión'], ['ventas', 'Fotos vendidas'], ['ganancias', 'Mis ganancias'], ['fotografos', 'Fotógrafos'], ['estadisticas', 'Estadísticas'], ['plan', 'Mi plan'], ['tienda', 'Mi tienda']].map(([t, title]) => `<section data-tabpanel="${t}" class="hidden"><h2 class="sec-title">${title}</h2><p class="muted">Cargando…</p></section>`).join('');
   // Todas las peticiones del panel salen A LA VEZ: antes iban una por
   // una, esperando cada respuesta, y el panel tardaba 10-20 s en abrir.
   // Ahora el tiempo total es más o menos el de la petición más lenta.
@@ -5705,7 +5709,10 @@ async function loadPhotographer() {
     <section data-tabpanel="plan">
     <h2 class="sec-title">Mi plan</h2>
     ${planSectionHtml(planStatus, me.isOwner)}
-    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia:</p>${me.storeSlug?`<div class="reward-link"><input readonly value="https://${esc(me.storeSlug)}.onlyclick.com.mx" aria-label="Link de tu página" onclick="this.select()"><button type="button" class="secondary" onclick="copyMyStoreLink(this)">Copiar link</button></div><button type="button" class="primary" style="width:100%;margin-top:8px" onclick="shareMyStoreLink()">Compartir mi página</button><p class="muted">Copia o comparte este link en WhatsApp, Facebook o Instagram.</p>`:`<p class="muted"><strong>tunombre.onlyclick.com.mx</strong> — elige tu nombre abajo y guarda para tener tu link.</p>`}<label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Subtítulo (opcional)<input id="storeSubtitle" value="${esc(me.storeSubtitle||'')}" maxlength="60" placeholder="Ej. Fotografía deportiva"></label><p><strong>Plantilla — toca una para ver cómo se verá tu página</strong></p><div class="tpl-grid">${[['rosa','Rosa','Clara, script y tarjetas anchas'],['dorada','Dorada','Negra de lujo, editorial'],['clara','Clara','Blanca minimalista, galería'],['azul','Azul','Deportiva oscura, tech'],['verde','Verde','Clara natural, redondeada']].map(([t,n,d])=>`<label class="tpl-opt"><input type="radio" name="storeTemplate" value="${t}" ${(me.storeTemplate||'dorada')===t?'checked':''}><div class="tpl-prev tp-${t}"><div class="tp-head">${esc(me.storeName||me.name||'Tu nombre')}</div><div class="tp-search">🔎 Buscar una carrera</div><div class="tp-card"><div class="tp-img"></div><div class="tp-body"><strong>Álbum de carrera</strong><br><span class="tp-btn">Ver fotos</span></div></div></div><div class="tpl-name">${n}</div><div class="tpl-desc">${d}</div></label>`).join('')}</div><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
+    </section>
+    <section data-tabpanel="tienda">
+    <h2 class="sec-title">Mi tienda</h2>
+    <div class="panel-sec">Editar mi tienda</div><div class="sec-card"><p class="muted">Tu página propia:</p>${me.storeSlug?`<div class="reward-link"><input readonly value="https://${esc(me.storeSlug)}.onlyclick.com.mx" aria-label="Link de tu página" onclick="this.select()"><button type="button" class="secondary" onclick="copyMyStoreLink(this)">Copiar link</button></div><button type="button" class="primary" style="width:100%;margin-top:8px" onclick="shareMyStoreLink()">Compartir mi página</button><p class="muted">Copia o comparte este link en WhatsApp, Facebook o Instagram.</p>`:`<p class="muted"><strong>tunombre.onlyclick.com.mx</strong> — elige tu nombre abajo y guarda para tener tu link.</p>`}<div class="store-photo-editor">${me.storePhotoUrl?`<img id="storePhotoPreview" class="store-photo-preview" src="${esc(me.storePhotoUrl)}" alt="Foto de perfil de tu tienda">`:`<div id="storePhotoPreview" class="store-photo-preview store-photo-placeholder">📷</div>`}<div><strong>Foto de perfil de tu tienda</strong><p class="muted">Se ve arriba en tu página, junto a tu nombre.</p><label>Elige una foto<input id="storePhotoFile" type="file" accept="image/*"></label><button type="button" id="storePhotoUpload" class="secondary">${me.storePhotoUrl?'Cambiar foto de perfil':'Subir foto de perfil'}</button><p id="storePhotoStatus" class="muted"></p></div></div><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Subtítulo (opcional)<input id="storeSubtitle" value="${esc(me.storeSubtitle||'')}" maxlength="60" placeholder="Ej. Fotografía deportiva"></label><p><strong>Plantilla — toca una para ver cómo se verá tu página</strong></p><div class="tpl-grid">${[['rosa','Rosa','Clara, script y tarjetas anchas'],['dorada','Dorada','Negra de lujo, editorial'],['clara','Clara','Blanca minimalista, galería'],['azul','Azul','Deportiva oscura, tech'],['verde','Verde','Clara natural, redondeada']].map(([t,n,d])=>`<label class="tpl-opt"><input type="radio" name="storeTemplate" value="${t}" ${(me.storeTemplate||'dorada')===t?'checked':''}><div class="tpl-prev tp-${t}"><div class="tp-head">${me.storePhotoUrl?`<img class="tp-photo" src="${esc(me.storePhotoUrl)}" alt="">`:''}${esc(me.storeName||me.name||'Tu nombre')}</div><div class="tp-search">🔎 Buscar una carrera</div><div class="tp-card"><div class="tp-img"></div><div class="tp-body"><strong>Álbum de carrera</strong><br><span class="tp-btn">Ver fotos</span></div></div></div><div class="tpl-name">${n}</div><div class="tpl-desc">${d}</div></label>`).join('')}</div><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
     </section>
     ${me.isOwner ? '' : `<section data-tabpanel="ganancias">
     <h2 class="sec-title">Mis ganancias</h2>
@@ -7637,4 +7644,4 @@ function initHelpBtn() {
 }
 initHelpBtn();
 
-document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,subtitle:(document.querySelector('#storeSubtitle')||{}).value||'',template:(document.querySelector('input[name=storeTemplate]:checked')||{}).value||'dorada'})});alert(r.message||('Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+r.url));location.reload();}catch(err){alert(err.message);}}});
+document.addEventListener('click',async e=>{if(e.target.id==='storePhotoUpload'){const input=document.querySelector('#storePhotoFile'); const file=input&&input.files&&input.files[0]; const st=document.querySelector('#storePhotoStatus'); if(!file){if(st)st.textContent='Primero elige una foto.'; return;} e.target.disabled=true; if(st)st.textContent='Subiendo foto…'; try{const dataUrl=await new Promise((res,rej)=>{const rd=new FileReader(); rd.onload=()=>res(String(rd.result)); rd.onerror=rej; rd.readAsDataURL(file);}); const small=await downscaleImage(dataUrl,800,0.85); const r=await api('/api/store-photo-upload',{method:'POST',body:JSON.stringify({dataBase64:small.split(',')[1],mimeType:'image/jpeg'})}); if(me)me.storePhotoUrl=r.photoUrl; const prev=document.querySelector('#storePhotoPreview'); if(prev){const img=document.createElement('img'); img.id='storePhotoPreview'; img.className='store-photo-preview'; img.src=r.photoUrl; img.alt='Foto de perfil de tu tienda'; prev.replaceWith(img);} document.querySelectorAll('.tp-head').forEach(h=>{let im=h.querySelector('.tp-photo'); if(!im){im=document.createElement('img'); im.className='tp-photo'; im.alt=''; h.prepend(im);} im.src=r.photoUrl;}); e.target.textContent='Cambiar foto de perfil'; if(st)st.textContent='Foto de perfil guardada. Ya se ve en tu tienda.';}catch(err){if(st)st.textContent=err.message;}finally{e.target.disabled=false;} return;} if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,subtitle:(document.querySelector('#storeSubtitle')||{}).value||'',template:(document.querySelector('input[name=storeTemplate]:checked')||{}).value||'dorada'})});alert(r.message||('Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+r.url));location.reload();}catch(err){alert(err.message);}}});
