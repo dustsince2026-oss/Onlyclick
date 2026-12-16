@@ -649,6 +649,22 @@
   body.store-verde textarea{background:#fff;color:#123524;border:2px solid #c9f5da;border-radius:16px}
   body.store-verde .user-menu{background:#fff;border-color:#c9f5da;color:#123524;border-radius:20px;box-shadow:0 12px 32px rgba(31,157,87,.20)}
   body.store-verde .user-menu .um-sub{color:#4d7260}
+  /* Nombre rosa sin corte en móvil (Orlan 2026-12-16): script más chico,
+     cámara/foto y controles compactos, y si el nombre es muy largo baja
+     de renglón en vez de cortarse. */
+  @media (max-width:620px){
+    body.store-rosa header{padding:8px 10px;gap:6px}
+    body.store-rosa .brand-name{gap:6px;overflow:visible}
+    body.store-rosa .store-cam{width:38px;height:32px}
+    body.store-rosa .store-profile-photo{width:44px;height:44px}
+    body.store-rosa .store-script{font-size:clamp(23px,7.2vw,34px);line-height:1.05;white-space:normal;overflow-wrap:break-word}
+    body.store-rosa .store-brand-sub{font-size:13px}
+    body.store-rosa .store-brand-tags{font-size:11px;white-space:nowrap}
+    body.store-rosa .header-right{gap:4px}
+    body.store-rosa .cart-top-btn{padding:5px}
+    body.store-rosa .cart-top-btn svg{width:25px;height:25px}
+    body.store-rosa #session button{padding:7px 10px;font-size:13.5px}
+  }
 </style>
 </head>
 <body>
@@ -1115,6 +1131,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261216v"></script>
+<script src="/app.js?v=20261216w"></script>
 </body>
 </html>
