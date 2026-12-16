@@ -147,6 +147,13 @@ function openInBrowser() {
   else if (/Android/i.test(ua)) window.open('intent://' + u + '#Intent;scheme=https;package=com.android.chrome;end', '_blank');
   else window.open(location.href, '_blank');
 }
+// Botón visible "Ver mi página" en el panel (principal): abre la
+// tienda del fotógrafo en pestaña nueva; si aún no eligió nombre,
+// lleva a Mi plan → Mi tienda para elegirlo.
+function openMyStorePage() {
+  if (me && me.storeSlug) window.open('https://' + me.storeSlug + '.onlyclick.com.mx', '_blank', 'noopener');
+  else goPanelSection('plan');
+}
 function goPanelSection(tab, secId) {
   showPanelTab(tab);
   if (!secId) return;
@@ -574,7 +581,8 @@ async function refreshAuth() {
   try {
     const s = await api('/api/auth-status', { timeoutMs: 10000 });
     me = s.user;
-    if (!isCarrerasHost()) $('#photoTakenNote').textContent = 'Si te registras como fotógrafo, ONLYCLICK debe aprobar tu cuenta antes de que puedas crear eventos.';
+    if (!isCarrerasHost() && !isStoreHost()) $('#photoTakenNote').textContent = 'Si te registras como fotógrafo, ONLYCLICK debe aprobar tu cuenta antes de que puedas crear eventos.';
+    if (isStoreHost()) { const rs = document.getElementById('authRole'); if (rs) rs.querySelectorAll('option[value="photographer"],option[value="organizer"]').forEach(o => o.remove()); const pn = document.getElementById('photoTakenNote'); if (pn) pn.style.display = 'none'; }
     const sessionEl = $('#session');
     if (me && !forceResetView) {
       $('#auth').classList.add('hidden');
@@ -584,8 +592,8 @@ async function refreshAuth() {
       // En carreras NO hay panel de fotógrafo (Orlan 2026-12-11): el
       // fotógrafo trabaja en la principal; aquí solo organizadores,
       // atletas y el dueño con lo de carreras.
-      $('#view-photographer').style.display = (!isCarrerasHost() && me.role === 'photographer') ? '' : 'none';
-      $('#view-organizer').style.display = (me.role === 'organizer' || (isCarrerasHost() && me.isOwner)) ? '' : 'none';
+      $('#view-photographer').style.display = (!isCarrerasHost() && !isStoreHost() && me.role === 'photographer') ? '' : 'none';
+      $('#view-organizer').style.display = (!isStoreHost() && (me.role === 'organizer' || (isCarrerasHost() && me.isOwner))) ? '' : 'none';
       const orgTitle = document.querySelector('#view-organizer h2');
       if (orgTitle) orgTitle.textContent = (isCarrerasHost() && me.isOwner && me.role !== 'organizer') ? 'Mis carreras · Panel del dueño' : 'Mis carreras';
       const rw = $('#rewardsBtn'); if (rw && isCarrerasHost()) rw.style.display = 'none';
@@ -643,11 +651,14 @@ function renderUserMenu() {
   const carreras = isCarrerasHost();
   m.innerHTML = `<div class="um-name">Hola, ${esc(me.name)}</div>
     <div class="um-sub">${esc(me.email)} · ${roleLabel()}</div>
-    ${!carreras && me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
+    ${!carreras && !isStoreHost() && me.role === 'photographer' ? '<button id="umPanel">Panel fotógrafo</button>' : ''}
+    ${isStoreHost() ? '<button id="umMainAccount">Mi cuenta en OnlyClick</button>' : ''}
     ${carreras ? `<button id="umPanel">${(me.role === 'organizer' || me.isOwner) ? 'Mis carreras' : 'Mis inscripciones'}</button><button id="umAccount">Mi cuenta</button>` : ''}
     <button id="umLogout">Cerrar sesión</button>`;
   const up = m.querySelector('#umPanel');
   if (up) up.onclick = () => { closeUserMenu(); showView('account', isCarrerasHost() ? 'panel' : undefined); };
+  const uma = m.querySelector('#umMainAccount');
+  if (uma) uma.onclick = () => { closeUserMenu(); goMainAccount(); };
   const ua = m.querySelector('#umAccount');
   if (ua) ua.onclick = () => { closeUserMenu(); showView('account', 'cuenta'); };
   m.querySelector('#umLogout').onclick = doLogout;
@@ -843,6 +854,13 @@ function reloadOrgPanel() { if (ownerRaceMode()) loadOwnerCarreras(); else loadO
 // para que el organizador sienta que tiene su página de su evento.
 // Mismo servidor, misma base de datos, mismas cuentas.
 function isCarrerasHost() { return String(location.hostname || '').startsWith('carreras.'); }
+// Tienda de fotógrafo (Orlan 2026-12-16): es SOLO la vitrina que ve el
+// atleta. Sin panel ni herramientas de fotógrafo/organizador: ese
+// trabajo vive en la página principal, con su vista normal. El botón
+// Cuenta de la tienda lleva a la principal (onlyclick.com.mx).
+function isStoreHost() { return !!storeSlugFromHost(); }
+function mainAccountUrl() { return fotosUrl() + '?cuenta=1'; }
+function goMainAccount() { location.href = mainAccountUrl(); }
 // Vista inicial en carreras (2026-12-12, bug Facebook): SIEMPRE el
 // calendario, sin importar parámetros de rastreo que agregan las
 // redes al abrir el link (?fbclid= de Facebook, ?utm_*=, ?gclid=…)
@@ -932,6 +950,7 @@ function applyCrossLinkTab() {
 // dueño, no fotógrafo.
 function roleLabel() {
   if (!me) return '';
+  if (isStoreHost()) return 'Deportista';
   if (isCarrerasHost()) return me.isOwner ? 'Dueño' : me.role === 'organizer' ? 'Organizador' : 'Deportista';
   return me.role === 'photographer' ? 'Fotógrafo' : me.role === 'organizer' ? 'Organizador' : 'Deportista';
 }
@@ -1082,6 +1101,7 @@ async function handleDeepLinks() {
   // el enlace de la política que pide Play Store debe mostrar el texto
   // al abrirse, no el inicio. Se abre el modal del documento.
   const legalPath = location.pathname.replace(/\/+$/, '') || '/';
+  if (new URLSearchParams(location.search).get('cuenta')) { if (isStoreHost()) { goMainAccount(); return; } if (!isCarrerasHost()) { showView('account'); return; } }
   if (legalPath === '/privacidad') { openLegalDoc('privacy'); return; }
   if (legalPath === '/terminos') { openLegalDoc('terms'); return; }
   if (legalPath === '/terminos-carreras') { openLegalDoc('carreras'); return; }
@@ -4671,7 +4691,7 @@ async function buildPhotoStrip(evs) {
 let storeInfo=null;
 let storeInitPromise=null;
 function storeSlugFromHost(){const h=String(location.hostname||''); const m=h.match(/^([a-z0-9-]+)\.onlyclick\.com\.mx$/); if(!m||['www','carreras'].includes(m[1])) return ''; return m[1];}
-async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand){ if(storeInfo.template==='rosa'){ const main=String(storeInfo.name).replace(/\s+fotograf[ií]a\s*$/i,''); brand.innerHTML='<svg class="store-cam" viewBox="0 0 96 76" fill="none" stroke="#d81b74" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 66c-5 0-8-4-8-9V24c0-5 3-9 8-9h8l6-8h24l6 8h24c5 0 8 4 8 9v33c0 5-3 9-8 9z"/><circle cx="48" cy="40" r="17"/><path d="M48 23l7 10M65 40l-11 4M57 54l-9-7M39 54l2-12M31 40l12-3M40 26l8 9" stroke-width="4"/><path d="M8 70c18 5 52 5 80-3" stroke="#d4af37"/></svg><span class="store-brand-text"><span class="store-script">'+esc(main)+'</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':'')+'<span class="store-brand-tags">📷 Fotos&nbsp;&nbsp;♥ Eventos&nbsp;&nbsp;📍 México</span></span>'; const hd=document.querySelector('header'); if(hd) document.documentElement.style.setProperty('--header-h',hd.offsetHeight+'px'); } else brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':''); } const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
+async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; document.body.classList.add('store-mode'); try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand){ if(storeInfo.template==='rosa'){ const main=String(storeInfo.name).replace(/\s+fotograf[ií]a\s*$/i,''); brand.innerHTML='<svg class="store-cam" viewBox="0 0 96 76" fill="none" stroke="#d81b74" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 66c-5 0-8-4-8-9V24c0-5 3-9 8-9h8l6-8h24l6 8h24c5 0 8 4 8 9v33c0 5-3 9-8 9z"/><circle cx="48" cy="40" r="17"/><path d="M48 23l7 10M65 40l-11 4M57 54l-9-7M39 54l2-12M31 40l12-3M40 26l8 9" stroke-width="4"/><path d="M8 70c18 5 52 5 80-3" stroke="#d4af37"/></svg><span class="store-brand-text"><span class="store-script">'+esc(main)+'</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':'')+'<span class="store-brand-tags">📷 Fotos&nbsp;&nbsp;♥ Eventos&nbsp;&nbsp;📍 México</span></span>'; const hd=document.querySelector('header'); if(hd) document.documentElement.style.setProperty('--header-h',hd.offsetHeight+'px'); } else brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'+(storeInfo.subtitle?'<span class="store-brand-sub">'+esc(storeInfo.subtitle)+'</span>':''); } const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
 // Una sola petición store-get compartida entre arranque/inicio/eventos;
 // si falla, la promesa se limpia y la siguiente vista reintenta.
 function ensureStoreMode(){if(storeInfo||!storeSlugFromHost()) return Promise.resolve(); if(!storeInitPromise) storeInitPromise=initStoreMode().finally(()=>{storeInitPromise=null;}); return storeInitPromise;}
@@ -5313,6 +5333,7 @@ function bindOwnerOrganizerButtons(reload) {
 
 async function loadPhotographer() {
   const box = $('#photoPanel');
+  if (isStoreHost()) { box.innerHTML = ''; return; } // tienda = solo atleta
   if (!me || me.role !== 'photographer') { box.innerHTML = '<p>Solo la cuenta de fotógrafo ve este panel.</p>'; return; }
   // Todas las peticiones del panel salen A LA VEZ: antes iban una por
   // una, esperando cada respuesta, y el panel tardaba 10-20 s en abrir.
@@ -5329,6 +5350,7 @@ async function loadPhotographer() {
     wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18M16 15h2"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>',
     plan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>',
+    store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v9h16v-9"/><path d="M3 6l1.5-3h15L21 6c0 2-1.6 3.5-3.5 3.5S14 8 14 6c0 2-1.6 3.5-3.5 3.5S7 8 7 6c0 2-1.6 3.5-3.5 3.5S3 8 3 6z"/><path d="M9.5 19v-5h5v5"/></svg>',
     logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M10 8l-4 4 4 4M6 12h10"/></svg>',
   };
   const panelRow = (icon, label, onclick, danger) => `<button type="button" class="panel-row${danger ? ' danger' : ''}" onclick="${onclick}"><span class="panel-ico">${pIco[icon]}</span><span class="panel-label">${label}</span><span class="panel-chev">›</span></button>`;
@@ -5342,6 +5364,7 @@ async function loadPhotographer() {
     ${panelRow('plus', 'Crear evento', "goPanelSection('gestion','secCrearEvento')")}
     ${panelRow('upload', 'Subir fotos', "goPanelSection('gestion','secSubirFotos')")}
     ${panelRow('grid', 'Mis eventos', "goPanelSection('gestion','secMisEventos')")}
+    ${panelRow('store', 'Ver mi página', 'openMyStorePage()')}
     ${me.isOwner ? panelRow('clock', 'Cronometraje QR', "goPanelSection('gestion','secCronometraje')") : ''}
     ${panelRow('tag', 'Fotos vendidas', "goPanelSection('ventas')")}
     </div>
@@ -6582,6 +6605,7 @@ async function searchPublicTiming() {
 // nombre/datos, notificaciones, cerrar sesión y lo legal, sin la
 // lista duplicada. En la principal no toca nada.
 function applyAccountSection() {
+  if (isStoreHost()) { ['view-photographer', 'view-organizer'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; }); return; }
   const legal = [document.getElementById('legalSec'), document.getElementById('legalList')];
   if (!isCarrerasHost() || !me) { legal.forEach(el => { if (el) el.style.display = ''; }); return; }
   const panel = accountSection === 'panel';
@@ -6637,8 +6661,8 @@ function showView(v, section) {
   // En carreras solo se carga lo de la sección abierta; en la
   // principal todo como antes.
   const panel = !isCarrerasHost() || accountSection === 'panel';
-  if (v === 'account' && me && me.role === 'photographer' && !isCarrerasHost()) loadPhotographer();
-  if (v === 'account' && me && me.role === 'organizer' && panel) loadOrganizer(false, '#orgPanel');
+  if (v === 'account' && me && me.role === 'photographer' && !isCarrerasHost() && !isStoreHost()) loadPhotographer();
+  if (v === 'account' && me && me.role === 'organizer' && panel && !isStoreHost()) loadOrganizer(false, '#orgPanel');
   if (v === 'account' && me && me.isOwner && isCarrerasHost() && me.role !== 'organizer' && panel) loadOwnerCarreras();
   if (v === 'account' && me && (!isCarrerasHost() || (panel && me.role !== 'organizer' && !me.isOwner))) loadMyRegistrations();
   if (v === 'tiempos') loadPublicTiming();
@@ -6683,7 +6707,7 @@ function checkRewardsOnce() {
 }
 async function loadNotifications() {
   const list = $('#notifList'), status = $('#notifStatus'), form = $('#notifForm');
-  if (form) form.style.display = (me && me.isOwner) ? '' : 'none';
+  if (form) form.style.display = (me && me.isOwner && !isStoreHost()) ? '' : 'none';
   wireNotifPushNudge();
   try {
     const r = await api('/api/list-announcements');
@@ -6995,7 +7019,7 @@ window.addEventListener('popstate', (e) => {
   applyNavState(st);
 });
 
-document.querySelectorAll('button[data-view]').forEach(b => b.onclick = () => showView(b.dataset.view, b.dataset.accountSection));
+document.querySelectorAll('button[data-view]').forEach(b => b.onclick = () => { if (isStoreHost() && b.dataset.view === 'account') { goMainAccount(); return; } showView(b.dataset.view, b.dataset.accountSection); });
 // Modal de búsqueda: un solo botón en inicio, evento y cierre de página.
 document.addEventListener('click', (e) => { if (e.target.closest('.search-all-btn')) openSearchModal(); if (e.target.closest('#exploreEventsBtn')) showView('events'); });
 const searchModalClose = $('#searchModalClose');

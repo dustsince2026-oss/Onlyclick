@@ -382,6 +382,7 @@
   body.store-dorada{background:#0d0d0f}
 
   /* Plantillas completas (Orlan 2026-12-16): cada una otra página, no acento */
+  body.store-mode #view-photographer,body.store-mode #view-organizer,body.store-mode .store-hide{display:none !important}
   body.store-mode .store-albums-head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:8px 2px}
   body.store-mode .store-albums-head h3{flex:1;margin:0}
   body.store-mode .store-albums-head p{flex-basis:100%;margin:0;opacity:.75}
@@ -704,7 +705,7 @@
     <div id="homeEvents" class="events-grid"></div>
     <!-- PAQUETE: mostrar cuando Orlan defina el precio — p. ej. "Todas tus fotos $Y MXN" junto al precio por foto de cada evento. No mostrar precio inventado. -->
 
-    <div class="card" style="text-align:center">
+    <div class="card store-hide" style="text-align:center">
       <div id="orgCardHead" onclick="toggleOrganizerForm()" style="cursor:pointer">
         <h3>¿Estás organizando un evento deportivo?</h3>
         <p>Ofrece a tus competidores fotografía profesional con búsqueda de fotos por dorsal o por selfie con inteligencia artificial: encuentran sus fotos en segundos, fácil y gratis. Tú encárgate de tu evento, nosotros de las fotos.</p>
@@ -750,7 +751,7 @@
     }
     </script>
 
-    <div class="card" style="text-align:center">
+    <div class="card store-hide" style="text-align:center">
       <button class="primary" type="button" onclick="togglePhotographerSection()" style="width:100%">Soy fotógrafo, quiero unirme a OnlyClick</button>
       <div id="pfSection" style="display:none;text-align:center;margin-top:14px">
       <p>Vende tus fotos de eventos deportivos en todo México: los corredores las encuentran por su dorsal con inteligencia artificial y las compran en línea. Tú solo sube tus fotos, nosotros nos encargamos de la plataforma y los pagos, con una comisión muy baja en comparación con otras plataformas (13.8%).</p>
@@ -796,6 +797,8 @@
     }
     // Desde el aviso en el registro: lleva al inicio y abre el formulario.
     function goToPhotographerForm() {
+      var h = String(location.hostname || '');
+      if (/^[a-z0-9-]+\.onlyclick\.com\.mx$/.test(h) && !h.startsWith('www.') && !h.startsWith('carreras.')) { location.href = 'https://onlyclick.com.mx/?unirme=1'; return; }
       showView('home');
       var el = document.getElementById('pfSection');
       if (el && el.style.display === 'none') togglePhotographerSection();
@@ -883,7 +886,7 @@
   <!-- NOTIFICACIONES: noticias del dueño (atletas / fotógrafos / todos) + avisos de caducidad -->
   <section id="view-notifications" class="hidden">
     <h2>Notificaciones</h2>
-    <div id="notifForm" class="card" style="display:none">
+    <div id="notifForm" class="card store-hide" style="display:none">
       <h3>Publicar una noticia</h3>
       <input id="notifTitle" type="text" maxlength="80" placeholder="Título de la noticia">
       <textarea id="notifBody" rows="3" maxlength="500" placeholder="Mensaje para los atletas..."></textarea>
@@ -1102,6 +1105,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261216r"></script>
+<script src="/app.js?v=20261216s"></script>
 </body>
 </html>
