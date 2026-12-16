@@ -4687,7 +4687,7 @@ async function loadEvents() {
   // misma lista de álbumes relacionados, oficial primero. En la
   // principal eventInStore es true para todos, así que cada resultado
   // abre ahí mismo. En carreras no va (es inscripciones, no fotos).
-  const searchHtml=!isCarrerasHost()?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="storeEventResults"></div></div>':'';
+  const searchHtml=!isCarrerasHost()?'<div class="event-search-gold"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="storeEventResults"></div></div>':'';
   $('#eventList').innerHTML = searchHtml + (evs.length ? evs.map(e => eventCard(e)).join('') : (storeInfo?'<p>Esta tienda todavía no tiene álbumes.</p>':'<p>Todavía no hay álbumes.</p>'));
   const input=$('#storeEventSearch'); if(input) input.addEventListener('input',()=>renderStoreEventSearch(input.value));
   bindEventCards();

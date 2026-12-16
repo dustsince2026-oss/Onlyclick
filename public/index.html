@@ -45,6 +45,16 @@
   h2 { font-size: 22px; font-weight: 800; margin: 4px 0 12px; }
   h3 { font-size: 18px; font-weight: 800; margin: 0 0 12px; }
   .card { background: #17171c; border: 1px solid #26262c; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  /* Buscador de carreras dorado y llamativo (Orlan 2026-12-16): pasaba
+     desapercibido al explorar eventos. Recuadro dorado con brillo,
+     título grande dorado e input con borde dorado grueso. */
+  .event-search-gold { grid-column: 1/-1; background: linear-gradient(135deg, #2b2205 0%, #4a3a08 55%, #6b5410 100%); border: 2px solid #d4af37; border-radius: 16px; padding: 18px 16px; margin-bottom: 16px; box-shadow: 0 0 0 1px rgba(245,197,66,.35), 0 8px 28px rgba(212,175,55,.35); color: #f5f5f2; }
+  .event-search-gold label { display: block; font-size: 19px; font-weight: 800; color: #f5c542; letter-spacing: .2px; }
+  .event-search-gold input[type="search"] { margin: 10px 0 2px; padding: 15px 14px; font-size: 17px; font-weight: 600; background: #0b0b0e; color: #fff; border: 2px solid #d4af37; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(245,197,66,.25); }
+  .event-search-gold input[type="search"]::placeholder { color: #c9b978; font-weight: 500; }
+  .event-search-gold input[type="search"]:focus { outline: none; border-color: #f5c542; box-shadow: 0 0 0 3px rgba(245,197,66,.45); }
+  .event-search-gold h3 { color: #f5c542; margin-top: 14px; }
+  .event-search-gold .muted { color: #e8ddba; }
   /* Tarjeta de notificaciones compacta (Orlan 2026-12-11): estaba muy grandota. */
   .push-compact { padding: 10px 12px; margin-bottom: 12px; }
   .push-compact h3 { font-size: 15px; margin: 0 0 4px; }
@@ -825,6 +835,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261216f"></script>
+<script src="/app.js?v=20261216g"></script>
 </body>
 </html>
