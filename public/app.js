@@ -4671,17 +4671,17 @@ async function buildPhotoStrip(evs) {
     // tienen fotos que mostrar (y si el dueño ya subió alguna, no se
     // asoma hasta quitar lo de próximo).
     const withPhotos = (evs || []).filter(e => (e.photoCount || 0) > 0 && !e.isHidden && !e.isUpcoming);
-    if (!withPhotos.length) return;
+    if (!withPhotos.length) { if (storeInfo) buildStoreHeroGrid([], (evs || []).filter(e => e.coverPath && !e.isHidden && !e.isUpcoming)); return; }
     const newest = [...withPhotos].sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || ''))).slice(0, 5);
     // Solo 10 fotos por álbum: la tira solo muestra 10 en total y antes
     // bajaba cada álbum completo (512 fotos en CANACINTRA) en cada carga
     // del inicio (Orlan 2026-11-22).
     const lists = (await Promise.all(newest.map(ev => api('/api/event-get?eventId=' + ev.id + '&limit=10')))).map(r => (r.photos || []).slice()).filter(l => l.length);
-    if (!lists.length) return;
+    if (!lists.length) { if (storeInfo) buildStoreHeroGrid([], newest); return; }
     // Reparto: 10 fotos como máximo, una por álbum por ronda, para que el
     // mix se vea (si un álbum tiene pocas fotos, los demás completan).
     const takes = lists.map(() => 0);
-    let left = 10;
+    let left = 12;
     while (left > 0) {
       let added = false;
       for (let i = 0; i < lists.length && left > 0; i++) {
@@ -4696,20 +4696,58 @@ async function buildPhotoStrip(evs) {
       return out;
     });
     const picked = [];
-    for (let r = 0; picked.length < 10; r++) {
+    for (let r = 0; picked.length < 12; r++) {
       let added = false;
-      for (let i = 0; i < spread.length && picked.length < 10; i++) {
+      for (let i = 0; i < spread.length && picked.length < 12; i++) {
         if (r < spread[i].length) { picked.push(spread[i][r]); added = true; }
       }
       if (!added) break;
     }
     if (!picked.length) return;
     for (let i = picked.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = picked[i]; picked[i] = picked[j]; picked[j] = t; }
+    if (storeInfo) { buildStoreHeroGrid(picked); return; }
     const imgs = picked.map(p => '<img src="' + photoImgUrl(p.id, true, false) + '" alt="Foto del evento" loading="lazy">').join('');
     box.innerHTML = '<div class="marquee"><div class="marquee-track">' + imgs + imgs + '</div></div>';
   } catch (e) { /* sin cinta si falla */ }
 }
 
+
+// Cuadrícula 2x2 en el hero de la tienda (Orlan 2026-12-16): 4 fotos de
+// los álbumes del fotógrafo, rotando con fundido una por una. Sin fotos
+// ni portadas (tienda nueva) no se muestra nada inventado.
+let storeHeroTimer=null;
+function buildStoreHeroGrid(picked, coverEvs){
+  const grid=$('#storeHeroGrid'); if(!grid||!storeInfo) return;
+  let urls=(picked||[]).map(p=>photoImgUrl(p.id,true,false));
+  if(urls.length<4) urls=urls.concat((coverEvs||[]).filter(e=>e.coverPath).map(e=>coverImgUrl(e.id,!!e.isHidden,e.coverPath)));
+  urls=[...new Set(urls)];
+  if(storeHeroTimer){clearInterval(storeHeroTimer);storeHeroTimer=null;}
+  if(!urls.length){grid.innerHTML='';return;}
+  const title=$('#heroTitle');
+  if(title&&title.parentNode&&!title.parentNode.classList.contains('store-hero-top')){
+    const wrap=document.createElement('div'); wrap.className='store-hero-top';
+    title.parentNode.insertBefore(wrap,title); wrap.appendChild(title); wrap.appendChild(grid);
+  }
+  const cells=[];
+  grid.innerHTML='';
+  for(let i=0;i<4;i++){
+    const cell=document.createElement('div'); cell.className='store-hero-cell';
+    const img=document.createElement('img'); img.alt=''; img.loading='lazy';
+    img.src=urls[i%urls.length]; img.className='on';
+    img.onerror=()=>{cell.style.visibility='hidden';};
+    cell.appendChild(img); grid.appendChild(cell); cells.push(img);
+  }
+  if(urls.length<=4) return;
+  let next=4, turn=0;
+  storeHeroTimer=setInterval(()=>{
+    if(document.hidden||!grid.isConnected) return;
+    const img=cells[turn%4]; turn++;
+    const url=urls[next%urls.length]; next++;
+    const pre=new Image();
+    pre.onload=()=>{img.style.opacity='0'; setTimeout(()=>{img.src=url; img.style.opacity='';},450);};
+    pre.src=url;
+  },2600);
+}
 
 let storeInfo=null;
 let storeInitPromise=null;
