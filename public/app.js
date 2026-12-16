@@ -5009,13 +5009,13 @@ function appInviteHtml(a) {
 // Catálogo de respaldo si /api/plan-status no trae la lista `plans`
 // (el servidor es la fuente de verdad; esto solo evita una pestaña
 // vacía si el endpoint viejo no la manda). Coincide con el contrato:
-// Gratis 15% $0 tope 2,000 · Lite 10% $299 tope 4,000 · Pro 7% $499
-// tope 9,000. El plan Legado (10%) no se ofrece: solo lo asigna la
+// Gratis 15% $0 tope 2,500 · Lite 10% $299 tope 5,000 · Pro 7% $499
+// tope 12,000. El plan Legado (10%) no se ofrece: solo lo asigna la
 // migración a Sandy y Ricardo.
 const PLAN_FALLBACK = [
-  { id: 'gratis', label: 'Gratis', commissionRate: 0.15, monthlyFee: 0, uploadCap: 2000 },
-  { id: 'lite', label: 'Lite', commissionRate: 0.10, monthlyFee: 299, uploadCap: 4000 },
-  { id: 'pro', label: 'Pro', commissionRate: 0.07, monthlyFee: 499, uploadCap: 9000 },
+  { id: 'gratis', label: 'Gratis', commissionRate: 0.15, monthlyFee: 0, uploadCap: 2500 },
+  { id: 'lite', label: 'Lite', commissionRate: 0.10, monthlyFee: 299, uploadCap: 5000 },
+  { id: 'pro', label: 'Pro', commissionRate: 0.07, monthlyFee: 499, uploadCap: 12000 },
 ];
 function planLabelOf(id) {
   const found = PLAN_FALLBACK.find(p => p.id === id);
