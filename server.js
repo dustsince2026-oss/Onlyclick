@@ -17,7 +17,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const ROUTES = {
   'auth-register': 'register', 'auth-login': 'login', 'auth-status': 'auth-status',
   'password-forgot': 'password-forgot', 'password-reset': 'password-reset',
-  'store-get':'store-get','store-update':'store-update','events': 'list-events', 'event-create': 'create-event', 'event-get': 'get-event',
+  'store-get':'store-get','store-update':'store-update','store-photo':'store-photo','store-photo-upload':'store-photo-upload','events': 'list-events', 'event-create': 'create-event', 'event-get': 'get-event',
   'photo-upload': 'upload-photo', 'backfill-thumbs': 'backfill-thumbs', 'subscribe-photo-alert': 'subscribe-photo-alert', 'photo-meta': 'photo-meta', 'shared-cart': 'shared-cart', 'search': 'search', 'claim': 'claim', 'purchase': 'purchase',
   'my-photos': 'my-photos', 'remove-download': 'remove-download', 'sales': 'sales', 'set-free-mode': 'set-free-mode', 'set-event-hidden': 'set-event-hidden', 'set-event-upcoming': 'set-event-upcoming',
   'set-tip': 'set-tip', 'event-delete': 'delete-event', 'event-cover': 'upload-cover', 'photo-update': 'update-photo', 'photo-delete': 'delete-photo', 'read-bib': 'read-bib',
