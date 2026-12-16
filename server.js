@@ -68,6 +68,7 @@ const ROUTES = {
   'timing-public-events': 'timing-public-events', 'timing-public-result': 'timing-public-result',
   // Solicitud de cronometraje QR desde carreras (2026-12-11).
   'timing-requests': 'timing-requests', 'timing-request-activate': 'timing-request-activate', 'timing-request-reject': 'timing-request-reject',
+  'photo-requests': 'photo-requests', 'photo-request-activate': 'photo-request-activate', 'photo-request-reject': 'photo-request-reject',
   'organizer-races': 'organizer-races', 'race-registrations': 'race-registrations',
   'organizer-payout-request': 'organizer-payout-request', 'organizer-payouts': 'organizer-payouts',
   'organizer-payout-requests': 'organizer-payout-requests', 'organizer-payout-mark-paid': 'organizer-payout-mark-paid',
