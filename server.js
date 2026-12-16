@@ -196,6 +196,15 @@ const server = http.createServer(async (req, res) => {
       if (!route) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Ruta no encontrada.' })); }
       const body = req.method === 'POST' ? await readBody(req) : {};
       const result = await dispatch(route, { body, query, token: tokenFromReq({ ...req, body, query, headers: req.headers }) });
+      if (result.file) {
+        res.writeHead(result.status || 200, {
+          'Content-Type': result.file.mimeType,
+          'Content-Disposition': result.file.inline ? 'inline' : `attachment; filename="${result.file.filename}"`,
+          'Content-Length': result.file.bytes.length,
+          'Cache-Control': result.file.cacheable ? 'public, max-age=86400, s-maxage=86400, immutable' : 'private, max-age=0, no-store',
+        });
+        return res.end(result.file.bytes);
+      }
       res.writeHead(result.status || 200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(result.data));
     }
