@@ -4660,17 +4660,23 @@ async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return;
 
 let allEventsCache=[];
 function normSearch(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
-function eventInStore(e){return !storeInfo||e.photographerId===storeInfo.photographerId||(e.isOfficial&&(e.participantIds||[]).includes(storeInfo.photographerId));}
+// Álbum en esta tienda: propio o compartido donde participa (oficial o no, Orlan 2026-12-16).
+function eventInStore(e){return !storeInfo||e.photographerId===storeInfo.photographerId||(e.participantIds||[]).includes(storeInfo.photographerId);}
+// Orden buscador: oficial primero, luego más reciente.
+function sortStoreHits(hits){return hits.slice().sort((a,b)=>((b.isOfficial?1:0)-(a.isOfficial?1:0))||String(b.eventDate||'').localeCompare(String(a.eventDate||''))||(b.id-a.id));}
 function otherStoreCard(e){
   const stores=(e.stores||[]).filter(s=>!storeInfo||s.photographerId!==storeInfo.photographerId);
   const links=stores.length?stores.map(s=>`<a class="event-cta" href="${esc(s.url)}/?event=${e.id}">Ver fotos en la tienda de ${esc(s.name)} →</a>`).join(' '):`<a class="event-cta" href="https://onlyclick.com.mx/?event=${e.id}">Ver fotos en OnlyClick →</a>`;
-  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos · Esta carrera la cubrió otro fotógrafo</span>${links}</div></div>`;
+  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.isOfficial?' <span class="badge official">✓ Álbum oficial Only Click</span>':''}${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos · Esta carrera la cubrió otro fotógrafo</span>${links}</div></div>`;
 }
 function renderStoreEventSearch(q){
   const box=$('#storeEventResults'); if(!box) return;
   const query=normSearch(q).trim();
   if(!query){box.innerHTML='';return;}
-  const hits=allEventsCache.filter(e=>!e.isHidden&&normSearch([e.name,e.sport,e.location,e.eventDate,e.photographerName].join(' ')).includes(query));
+  // Lista de álbumes relacionados: cada álbum es su tarjeta (si dos
+  // fotógrafos cubrieron sin oficial, salen los dos). Oficial primero.
+  const words=query.split(/\s+/).filter(Boolean);
+  const hits=sortStoreHits(allEventsCache.filter(e=>!e.isHidden&&words.every(w=>normSearch([e.name,e.sport,e.location,e.eventDate,e.photographerName].join(' ')).includes(w))));
   box.innerHTML=hits.length?'<h3>Resultados en OnlyClick</h3><div class="events-grid">'+hits.map(e=>eventInStore(e)?eventCard(e):otherStoreCard(e)).join('')+'</div>':'<p class="muted">No encontramos esa carrera en OnlyClick.</p>';
   bindEventCards();
 }
