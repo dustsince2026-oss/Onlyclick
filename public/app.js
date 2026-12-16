@@ -4653,9 +4653,33 @@ async function buildPhotoStrip(evs) {
   } catch (e) { /* sin cinta si falla */ }
 }
 
+
+let storeInfo=null;
+function storeSlugFromHost(){const h=String(location.hostname||''); const m=h.match(/^([a-z0-9-]+)\.onlyclick\.com\.mx$/); if(!m||['www','carreras'].includes(m[1])) return ''; return m[1];}
+async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand'); if(brand) brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>';}catch(e){document.body.classList.add('store-mode');}}
+
+let allEventsCache=[];
+function normSearch(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
+function eventInStore(e){return !storeInfo||e.photographerId===storeInfo.photographerId||(e.isOfficial&&(e.participantIds||[]).includes(storeInfo.photographerId));}
+function otherStoreCard(e){
+  const stores=(e.stores||[]).filter(s=>!storeInfo||s.photographerId!==storeInfo.photographerId);
+  const links=stores.length?stores.map(s=>`<a class="event-cta" href="${esc(s.url)}/?event=${e.id}">Ver fotos en la tienda de ${esc(s.name)} →</a>`).join(' '):`<a class="event-cta" href="https://onlyclick.com.mx/?event=${e.id}">Ver fotos en OnlyClick →</a>`;
+  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos · Esta carrera la cubrió otro fotógrafo</span>${links}</div></div>`;
+}
+function renderStoreEventSearch(q){
+  const box=$('#storeEventResults'); if(!box) return;
+  const query=normSearch(q).trim();
+  if(!query){box.innerHTML='';return;}
+  const hits=allEventsCache.filter(e=>!e.isHidden&&normSearch([e.name,e.sport,e.location,e.eventDate,e.photographerName].join(' ')).includes(query));
+  box.innerHTML=hits.length?'<h3>Resultados en OnlyClick</h3><div class="events-grid">'+hits.map(e=>eventInStore(e)?eventCard(e):otherStoreCard(e)).join('')+'</div>':'<p class="muted">No encontramos esa carrera en OnlyClick.</p>';
+  bindEventCards();
+}
 async function loadEvents() {
-  const r = await api('/api/events');
-  $('#eventList').innerHTML = r.events.length ? r.events.map(e => eventCard(e)).join('') : '<p>No hay eventos todavía.</p>';
+  if(storeSlugFromHost()&&!storeInfo) await initStoreMode();
+  const r = await api('/api/events'); allEventsCache=r.events||[]; let evs=allEventsCache; if(storeInfo) evs=evs.filter(eventInStore);
+  const searchHtml=storeInfo?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><p class="muted">Si la cubrió otro fotógrafo, te llevamos a su tienda.</p><div id="storeEventResults"></div></div>':'';
+  $('#eventList').innerHTML = searchHtml + (evs.length ? evs.map(e => eventCard(e)).join('') : '<p>Esta tienda todavía no tiene álbumes.</p>');
+  const input=$('#storeEventSearch'); if(input) input.addEventListener('input',()=>renderStoreEventSearch(input.value));
   bindEventCards();
 }
 
@@ -5602,6 +5626,7 @@ async function loadPhotographer() {
     <section data-tabpanel="plan">
     <h2 class="sec-title">Mi plan</h2>
     ${planSectionHtml(planStatus, me.isOwner)}
+    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Plantilla<select id="storeTemplate">${['dorada','clara','rosa','azul','verde'].map(t=>`<option value="${t}" ${me.storeTemplate===t?'selected':''}>${t}</option>`).join('')}</select></label><button id="storeSave" class="primary">Guardar mi tienda</button></div>
     </section>
     ${me.isOwner ? '' : `<section data-tabpanel="ganancias">
     <h2 class="sec-title">Mis ganancias</h2>
@@ -7417,3 +7442,5 @@ function initHelpBtn() {
   renderHelpFaq('');
 }
 initHelpBtn();
+
+document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,template:document.querySelector('#storeTemplate').value})});alert('Tu tienda: '+r.url);}catch(err){alert(err.message);}}});
