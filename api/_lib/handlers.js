@@ -1048,7 +1048,7 @@ async function listEvents(store, user) {
       photographerName: names.get(e.photographerId) || '',
       // Sin filas (tabla aún sin correr el SQL): el creador es el único
       // participante y el evento no es compartido.
-      participantsCount: Math.max(parts.length, 1),
+      participantsCount: Math.max(parts.length, 1), participantIds: parts.map(pt=>Number(pt.photographerId)),
       isShared: parts.length > 1,
       // Evento oficial: lo creó el dueño (OnlyClick). Los eventos de otros
       // fotógrafos no llevan la insignia.
@@ -6722,6 +6722,14 @@ async function refreshRegistrationFromClip(store, reg) {
   return { reg: updated, paid: false, status };
 }
 
+
+const STORE_TEMPLATES=['dorada','clara','rosa','azul','verde'];
+const STORE_RESERVED=['www','carreras','api','admin','onlyclick','app','mail'];
+function storeSlugify(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,30);}
+function effectiveStoreSlug(u){return u.storeSlug||storeSlugify(u.displayName||u.name);}
+async function getPhotoStore(store,query){const slug=storeSlugify(query.slug); if(!slug||STORE_RESERVED.includes(slug)) throw err(404,'Tienda no encontrada.'); const ph=(await store.listPhotographers()).find(u=>u.approved!==false&&effectiveStoreSlug(u)===slug); if(!ph) throw err(404,'Tienda no encontrada.'); return {status:200,data:{store:{photographerId:ph.id,name:displayNameFor(ph),slug,template:STORE_TEMPLATES.includes(ph.storeTemplate)?ph.storeTemplate:'dorada',url:'https://'+slug+'.onlyclick.com.mx'}}}; }
+async function updateStore(store,user,body){requirePhotographer(user); const slug=storeSlugify(body.slug); const template=String(body.template||'dorada'); if(slug.length<3||STORE_RESERVED.includes(slug)) throw err(400,'Nombre de tienda no válido.'); if(!STORE_TEMPLATES.includes(template)) throw err(400,'Plantilla no válida.'); const clash=(await store.listPhotographers()).find(u=>u.id!==user.id&&effectiveStoreSlug(u)===slug); if(clash) throw err(409,'Ese nombre de tienda ya está ocupado.'); await store.updateUser(user.id,{storeSlug:slug,storeTemplate:template}); return {status:200,data:{ok:true,slug,template,url:'https://'+slug+'.onlyclick.com.mx'}}; }
+
 async function dispatch(route, req) {
   const store = getStore();
   const user = await currentUser(store, req.token);
@@ -6736,6 +6744,8 @@ async function dispatch(route, req) {
     case 'rewards': { requireUser(user); return { status: 200, data: await getRewards(store, user) }; }
     case 'rewards-check': { requireUser(user); return rewardsCheck(store, user); }
     case 'referral-info': return { status: 200, data: await referralInfo(store, req.query.code) };
+    case 'store-get': return getPhotoStore(store, req.query);
+    case 'store-update': return updateStore(store, user, b);
     case 'list-events': return listEvents(store, user);
     case 'create-event': return createEvent(store, user, b);
     case 'get-event': return getEvent(store, user, req.query.eventId, req.query);
