@@ -1019,7 +1019,8 @@ async function listEvents(store, user) {
   // globales: se ven los eventos de todos los fotógrafos.
   const names = new Map();
   const ownerIds = new Set();
-  for (const ph of await store.listPhotographers()) { names.set(ph.id, displayNameFor(ph)); if (ph.isOwner) ownerIds.add(ph.id); }
+  const storeById = new Map();
+  for (const ph of await store.listPhotographers()) { names.set(ph.id, displayNameFor(ph)); if (ph.isOwner) ownerIds.add(ph.id); const slug = effectiveStoreSlug(ph); if (slug && ph.approved !== false) storeById.set(ph.id, { photographerId: ph.id, name: displayNameFor(ph), slug, url: 'https://' + slug + '.onlyclick.com.mx' }); }
   // Las filas de participantes de cada evento son independientes: se
   // piden TODAS en una sola consulta (antes iban una por una y la lista
   // tardaba); si el store no tiene el método nuevo, una por una como antes.
@@ -1049,6 +1050,10 @@ async function listEvents(store, user) {
       // Sin filas (tabla aún sin correr el SQL): el creador es el único
       // participante y el evento no es compartido.
       participantsCount: Math.max(parts.length, 1), participantIds: parts.map(pt=>Number(pt.photographerId)),
+      // Tiendas de quienes cubrieron el evento (buscador entre tiendas):
+      // creador + participantes, sin repetir, para enlazar a su subdominio.
+      stores: [...new Map([e.photographerId, ...parts.map(pt => Number(pt.photographerId))].filter(id => storeById.has(id)).map(id => [id, storeById.get(id)])).values()],
+      photographerStore: storeById.get(e.photographerId) || null,
       isShared: parts.length > 1,
       // Evento oficial: lo creó el dueño (OnlyClick). Los eventos de otros
       // fotógrafos no llevan la insignia.
