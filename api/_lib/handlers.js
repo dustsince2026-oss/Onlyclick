@@ -278,7 +278,7 @@ function requireOrganizer(u) {
 // ---- Planes de fotógrafo (decidido por Orlan 2026-11-24) ----
 // Gratis 15% sin mensualidad, tope 2,500 fotos/mes; Lite $299/mes 10%,
 // tope 5,000; Pro $499/mes 7%, tope 12,000. `legado` es solo para Sandy
-// (id 3) y Ricardo (id 95): 10% sin mensualidad, tope 2,000, mínimo $50;
+// (id 3) y Ricardo (id 95): 10% sin mensualidad, tope 2,500, mínimo $50;
 // no se puede elegir (selectable: false), solo lo asigna la migración.
 // El dueño (isOwner) está FUERA del sistema de planes: sin tope, exento
 // del mínimo de $50, y sus propias fotos se reparten al 10% histórico.
@@ -286,7 +286,7 @@ const PLANS = {
   gratis: { id: 'gratis', label: 'Gratis', commissionRate: 0.15, monthlyFee: 0, uploadCap: 2500 },
   lite: { id: 'lite', label: 'Lite', commissionRate: 0.10, monthlyFee: 299, uploadCap: 5000 },
   pro: { id: 'pro', label: 'Pro', commissionRate: 0.07, monthlyFee: 499, uploadCap: 12000 },
-  legado: { id: 'legado', label: 'Legado (10%)', commissionRate: 0.10, monthlyFee: 0, uploadCap: 2000, selectable: false },
+  legado: { id: 'legado', label: 'Legado (10%)', commissionRate: 0.10, monthlyFee: 0, uploadCap: 2500, selectable: false },
 };
 const MIN_PHOTO_PRICE_MXN = 50;
 const PLAN_GRACE_DAYS = 3;          // días de gracia tras vencer un plan pagado
