@@ -4523,7 +4523,7 @@ function eventCard(e) {
   // galería (bindEventCards), ni al dueño.
   if (e.isUpcoming) {
     return `<div class="event-card" data-ev="${e.id}" data-upcoming="1" role="button" tabindex="0">
-    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
+    <div class="event-cover-wrap">${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}</div>
     <div class="event-body">
       <strong>${esc(e.name)}</strong> <span class="badge official">Próximo evento</span> ${e.isHidden ? '<span class="badge">Oculto</span>' : ''}
       ${e.photographerName ? `<span class="muted">Fotos de ${esc(e.photographerName)}</span>` : ''}
@@ -4534,7 +4534,7 @@ function eventCard(e) {
   }
   const priceTxt = e.freeMode ? 'Descarga gratis' : 'Desde $' + price + ' MXN/foto';
   return `<div class="event-card" data-ev="${e.id}" role="button" tabindex="0">
-    ${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}
+    <div class="event-cover-wrap">${e.coverPath ? `<img class="event-cover" src="${coverImgUrl(e.id, !!e.isHidden, e.coverPath)}" alt="" loading="lazy">` : '<div class="event-cover event-cover-empty"></div>'}<span class="event-count">📷 ${e.photoCount || 0} fotos</span></div>
     <div class="event-body">
       <strong>${esc(e.name)}</strong> ${e.isExclusive ? '<span class="badge official">Exclusivo OnlyClick</span>' : (e.isOfficial ? '<span class="badge official">✓ Álbum oficial Only Click</span>' : '')} ${e.isHidden ? '<span class="badge">Oculto</span>' : ''}
       ${e.photographerName ? `<span class="muted">Fotos de ${esc(e.photographerName)}</span>` : ''}
@@ -4568,7 +4568,8 @@ async function loadHome() {
     // nombre) porque initStoreMode solo corría en Explorar eventos.
     await ensureStoreMode();
     const r = await api('/api/events');
-    const evs = (r.events || []).filter(eventInStore);
+    allEventsCache = r.events || [];
+    const evs = allEventsCache.filter(eventInStore);
     if (evs.length) {
       // La búsqueda del inicio apunta al evento más reciente CON fotos:
       // los "Próximo evento" (sin fotos todavía) y los ocultos no cuentan.
@@ -4590,7 +4591,16 @@ async function loadHome() {
     const sections = [];
     if (upcoming.length) sections.push('<h3>Próximos eventos</h3>' + upcoming.map(e => eventCard(e)).join(''));
     if (recent.length) sections.push('<h3>Eventos recientes</h3>' + recent.map(e => eventCard(e)).join(''));
-    $('#homeEvents').innerHTML = evs.length ? sections.join('') : '<p class="muted">Aún no hay eventos publicados.</p>';
+    // Tienda rosa como la muestra: buscador dorado + "Álbumes de
+    // carreras" arriba de las tarjetas blancas (álbumes reales de la
+    // tienda; si aún no tiene, se dice claro).
+    const rosaHead = storeInfo
+      ? '<div class="event-search-gold"><label>🔎 Buscar una carrera en OnlyClick<input id="homeStoreEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="homeStoreEventResults"></div></div>'
+        + '<div class="store-albums-head"><h3>📷 Álbumes de carreras</h3><span>Ver todos ›</span><p>Encuentra tus fotos por evento</p></div>'
+      : '';
+    $('#homeEvents').innerHTML = rosaHead + (evs.length ? sections.join('') : '<p class="muted">' + (storeInfo ? 'Esta tienda todavía no tiene álbumes.' : 'Aún no hay eventos publicados.') + '</p>');
+    const homeSearch = $('#homeStoreEventSearch');
+    if (homeSearch) homeSearch.addEventListener('input', () => renderStoreEventSearch(homeSearch.value, 'homeStoreEventResults'));
     bindEventCards();
     buildPhotoStrip(evs);
     // El inicio es SOLO fotos (2026-12-08): las carreras con
@@ -4661,7 +4671,7 @@ async function buildPhotoStrip(evs) {
 let storeInfo=null;
 let storeInitPromise=null;
 function storeSlugFromHost(){const h=String(location.hostname||''); const m=h.match(/^([a-z0-9-]+)\.onlyclick\.com\.mx$/); if(!m||['www','carreras'].includes(m[1])) return ''; return m[1];}
-async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand) brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'; const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
+async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand){ if(storeInfo.template==='rosa'){ const main=String(storeInfo.name).replace(/\s+fotograf[ií]a\s*$/i,''); brand.innerHTML='<svg class="store-cam" viewBox="0 0 96 76" fill="none" stroke="#d81b74" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 66c-5 0-8-4-8-9V24c0-5 3-9 8-9h8l6-8h24l6 8h24c5 0 8 4 8 9v33c0 5-3 9-8 9z"/><circle cx="48" cy="40" r="17"/><path d="M48 23l7 10M65 40l-11 4M57 54l-9-7M39 54l2-12M31 40l12-3M40 26l8 9" stroke-width="4"/><path d="M8 70c18 5 52 5 80-3" stroke="#d4af37"/></svg><span class="store-brand-text"><span class="store-script">'+esc(main)+'</span><span class="store-brand-sub">Fotografía deportiva</span><span class="store-brand-tags">📷 Fotos&nbsp;&nbsp;♥ Eventos&nbsp;&nbsp;📍 México</span></span>'; const hd=document.querySelector('header'); if(hd) document.documentElement.style.setProperty('--header-h',hd.offsetHeight+'px'); } else brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'; } const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
 // Una sola petición store-get compartida entre arranque/inicio/eventos;
 // si falla, la promesa se limpia y la siguiente vista reintenta.
 function ensureStoreMode(){if(storeInfo||!storeSlugFromHost()) return Promise.resolve(); if(!storeInitPromise) storeInitPromise=initStoreMode().finally(()=>{storeInitPromise=null;}); return storeInitPromise;}
@@ -4675,10 +4685,10 @@ function sortStoreHits(hits){return hits.slice().sort((a,b)=>((b.isOfficial?1:0)
 function otherStoreCard(e){
   const stores=(e.stores||[]).filter(s=>!storeInfo||s.photographerId!==storeInfo.photographerId);
   const links=stores.length?stores.map(s=>`<a class="event-cta" href="${esc(s.url)}/?event=${e.id}">Ver fotos en la tienda de ${esc(s.name)} →</a>`).join(' '):`<a class="event-cta" href="https://onlyclick.com.mx/?event=${e.id}">Ver fotos en OnlyClick →</a>`;
-  return `<div class="event-card">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<div class="event-body"><strong>${esc(e.name)}</strong>${e.isOfficial?' <span class="badge official">✓ Álbum oficial Only Click</span>':''}${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos</span>${links}</div></div>`;
+  return `<div class="event-card"><div class="event-cover-wrap">${e.coverPath?`<img class="event-cover" src="${coverImgUrl(e.id,!!e.isHidden,e.coverPath)}" alt="" loading="lazy">`:'<div class="event-cover event-cover-empty"></div>'}<span class="event-count">📷 ${e.photoCount||0} fotos</span></div><div class="event-body"><strong>${esc(e.name)}</strong>${e.isOfficial?' <span class="badge official">✓ Álbum oficial Only Click</span>':''}${e.photographerName?`<span class="muted">Fotos de ${esc(e.photographerName)}</span>`:''}<span class="muted">${esc(e.sport)} · ${esc(e.eventDate)} · ${esc(e.location)}</span><span class="event-meta">${e.photoCount||0} fotos</span>${links}</div></div>`;
 }
-function renderStoreEventSearch(q){
-  const box=$('#storeEventResults'); if(!box) return;
+function renderStoreEventSearch(q,boxId){
+  const box=$('#'+(boxId||'storeEventResults')); if(!box) return;
   const query=normSearch(q).trim();
   if(!query){box.innerHTML='';return;}
   // Lista de álbumes relacionados: cada álbum es su tarjeta (si dos
@@ -5644,7 +5654,7 @@ async function loadPhotographer() {
     <section data-tabpanel="plan">
     <h2 class="sec-title">Mi plan</h2>
     ${planSectionHtml(planStatus, me.isOwner)}
-    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Plantilla<select id="storeTemplate">${['dorada','clara','rosa','azul','verde'].map(t=>`<option value="${t}" ${me.storeTemplate===t?'selected':''}>${t}</option>`).join('')}</select></label><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
+    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><p><strong>Plantilla — toca una para ver cómo se verá tu página</strong></p><div class="tpl-grid">${[['rosa','Rosa','Clara, script y tarjetas anchas'],['dorada','Dorada','Negra de lujo, editorial'],['clara','Clara','Blanca minimalista, galería'],['azul','Azul','Deportiva oscura, tech'],['verde','Verde','Clara natural, redondeada']].map(([t,n,d])=>`<label class="tpl-opt"><input type="radio" name="storeTemplate" value="${t}" ${(me.storeTemplate||'dorada')===t?'checked':''}><div class="tpl-prev tp-${t}"><div class="tp-head">${esc(me.storeName||me.name||'Tu nombre')}</div><div class="tp-search">🔎 Buscar una carrera</div><div class="tp-card"><div class="tp-img"></div><div class="tp-body"><strong>Álbum de carrera</strong><br><span class="tp-btn">Ver fotos</span></div></div></div><div class="tpl-name">${n}</div><div class="tpl-desc">${d}</div></label>`).join('')}</div><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
     </section>
     ${me.isOwner ? '' : `<section data-tabpanel="ganancias">
     <h2 class="sec-title">Mis ganancias</h2>
@@ -7461,4 +7471,4 @@ function initHelpBtn() {
 }
 initHelpBtn();
 
-document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,template:document.querySelector('#storeTemplate').value})});alert(r.message||('Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+r.url));location.reload();}catch(err){alert(err.message);}}});
+document.addEventListener('click',async e=>{if(e.target.id==='storeSave'){try{const r=await api('/api/store-update',{method:'POST',body:JSON.stringify({slug:document.querySelector('#storeSlug').value,template:(document.querySelector('input[name=storeTemplate]:checked')||{}).value||'dorada'})});alert(r.message||('Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+r.url));location.reload();}catch(err){alert(err.message);}}});

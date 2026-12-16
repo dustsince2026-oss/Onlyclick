@@ -6,6 +6,8 @@
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#0b0b0e">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OnlyClick">
@@ -303,21 +305,180 @@
      bajo body.carreras-mode, que solo pone app.js en ese subdominio;
      el dominio principal no cambia ni un pixel. ---------- */
   .nav-carreras-only { display: none !important; }
-  /* Plantillas de tienda (2026-12-16): acento completo, no solo el fondo;
-     con solo background la rosa se veía genérica negra/dorada. */
-  body.store-rosa{background:radial-gradient(900px 420px at 50% -80px,rgba(255,93,162,.28),rgba(42,15,30,0) 70%),#2a0f1e}
-  body.store-rosa header{background:rgba(42,15,30,.97);border-bottom:2px solid #ff5da2}
-  body.store-rosa a,body.store-rosa .brand-name b,body.store-rosa .event-cta,body.store-rosa .nav-bell{color:#ff5da2}
-  body.store-rosa .brand-carreras{background:#ff5da2;color:#2a0f1e}
-  body.store-rosa #topNav button.active,body.store-rosa #bottomNav button.active{color:#ff5da2}
-  body.store-rosa .avatar{background:#ff5da2;color:#2a0f1e}
-  body.store-rosa button.primary{background:linear-gradient(180deg,#ff7eb6,#e83e8c);color:#fff}
-  body.store-rosa .card,body.store-rosa .sec-card{background:#331426;border-color:#5c2743}
-  body.store-rosa #bottomNav{background:rgba(42,15,30,.97);border-top:2px solid #ff5da2}
+  /* Plantillas de tienda (2026-12-16). Rosa REHECHA como la muestra que
+     aprobó Sandy: fondo claro rosa, logo cámara + nombre script,
+     buscador dorado claro y tarjetas blancas foto ancha con botón rosa
+     "Ver fotos". No es la página negra con acentos: todo el tema cambia
+     solo bajo body.store-rosa; principal y demás plantillas intactas. */
+  .event-cover-wrap{position:relative}
+  .event-count{display:none}
+  body.store-rosa{background:radial-gradient(900px 460px at 85% -60px,rgba(255,93,162,.20),rgba(255,245,248,0) 65%),linear-gradient(180deg,#fff0f5 0%,#fff7fa 340px,#fffafd 100%);color:#4a1030}
+  body.store-rosa header{background:rgba(255,248,250,.97);border-bottom:1px solid #ffd3e4;padding:12px 16px;box-shadow:0 6px 24px rgba(216,27,116,.08)}
+  body.store-rosa .brand-logo{display:none}
+  body.store-rosa .brand{gap:12px;min-width:0}
+  body.store-rosa .brand-name{display:flex;align-items:center;gap:10px;letter-spacing:0}
+  body.store-rosa .store-cam{flex:none;width:64px;height:52px}
+  body.store-rosa .store-brand-text{display:flex;flex-direction:column;line-height:1.05;min-width:0}
+  body.store-rosa .store-script{font-family:"Great Vibes","Snell Roundhand","Brush Script MT","Segoe Script",cursive;font-size:46px;font-weight:700;color:#c2185b;letter-spacing:0;white-space:nowrap}
+  body.store-rosa .store-brand-sub{font-size:15px;font-weight:600;color:#7a2a4d;margin-left:52px}
+  body.store-rosa .store-brand-tags{font-size:13px;font-weight:600;color:#c2185b;margin:5px 0 0 34px;white-space:nowrap}
+  body.store-rosa .brand-carreras{background:#ff5da2;color:#fff}
+  body.store-rosa a{color:#d81b74}
+  body.store-rosa #topNav button{color:#7a2a4d}
+  body.store-rosa #topNav button.active{color:#d81b74}
+  body.store-rosa .nav-bell{color:#d81b74}
+  body.store-rosa .avatar{background:linear-gradient(180deg,#ff7eb6,#e83e8c);color:#fff}
+  body.store-rosa .cart-top-btn svg{stroke:#d81b74}
+  body.store-rosa .user-menu{background:#fff;border-color:#ffd3e4;color:#4a1030;box-shadow:0 12px 32px rgba(216,27,116,.18)}
+  body.store-rosa .muted{color:#8a5a70}
+  body.store-rosa button.primary{background:linear-gradient(180deg,#ff5da2,#d81b74);color:#fff;border:none;box-shadow:0 6px 18px rgba(216,27,116,.30)}
+  body.store-rosa button.secondary,body.store-rosa button.ghost{background:#fff;border:1.5px solid #ffb7d1;color:#c2185b}
+  body.store-rosa input,body.store-rosa select,body.store-rosa textarea{background:#fff;border:1.5px solid #ffc7db;color:#4a1030}
+  body.store-rosa input::placeholder,body.store-rosa textarea::placeholder{color:#b98a9c}
+  body.store-rosa .card,body.store-rosa .sec-card,body.store-rosa .panel-list,body.store-rosa .legal-card{background:#fff;border:1px solid #ffe0ec;color:#4a1030;box-shadow:0 8px 26px rgba(216,27,116,.08)}
+  body.store-rosa .sec-subcard{background:#fff7fa;border-color:#ffe0ec}
+  body.store-rosa .badge{background:#ffe4ef;color:#a4135c}
+  body.store-rosa .badge.official{background:#f5c542;color:#4a3200}
+  /* Hero claro: sin tarjeta de fotógrafos ni palabra rotando, como muestra */
+  body.store-rosa .hero{background:linear-gradient(160deg,#ffeef5,#fff);border:1px solid #ffd3e4;box-shadow:0 10px 30px rgba(216,27,116,.10)}
+  body.store-rosa .hero-content{background:none;padding:22px 18px 18px}
+  body.store-rosa .hero-kicker,body.store-rosa .rotator,body.store-rosa .hero-photo-card{display:none}
+  body.store-rosa .hero-content h2{color:#8e0e4f;font-size:31px;line-height:1.25}
+  body.store-rosa .hero-sub{color:#7a2a4d}
+  body.store-rosa .hero-explore{background:#fff;border:1.5px solid #ffb7d1;color:#c2185b}
+  body.store-rosa .marquee-track img{border-color:#ffd3e4}
+  /* Buscador dorado claro de la muestra */
+  body.store-rosa .event-search-gold{background:linear-gradient(135deg,#fff6d8 0%,#ffedb3 55%,#ffe08a 100%);border:2px solid #d4af37;border-radius:20px;box-shadow:0 0 0 4px rgba(245,197,66,.18),0 12px 30px rgba(212,175,55,.30);color:#5c4300}
+  body.store-rosa .event-search-gold label{color:#7a5a00;font-size:16.5px}
+  body.store-rosa .event-search-gold input[type="search"]{background:#fff;color:#3d2c00;border:2px solid #d4af37;border-radius:14px}
+  body.store-rosa .event-search-gold input[type="search"]::placeholder{color:#a8894a}
+  body.store-rosa .event-search-gold h3{color:#7a5a00}
+  body.store-rosa .event-search-gold .muted{color:#7a5a00}
+  /* Encabezado de álbumes + tarjetas blancas foto ancha */
+  body.store-rosa .store-albums-head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:6px 2px 2px}
+  body.store-rosa .store-albums-head h3{flex:1;margin:0;font-size:20px;color:#8e0e4f;white-space:nowrap}
+  body.store-rosa .store-albums-head span{font-weight:800;color:#d81b74;font-size:15px}
+  body.store-rosa .store-albums-head p{flex-basis:100%;margin:0;color:#8a5a70;font-size:15px}
+  body.store-rosa #homeEvents>h3{display:none}
+  body.store-rosa .events-grid{grid-template-columns:1fr;gap:18px}
+  @media (min-width:720px){body.store-rosa .events-grid{grid-template-columns:1fr 1fr}}
+  body.store-rosa .event-card{background:#fff;border:1px solid #ffe0ec;border-radius:20px;box-shadow:0 12px 30px rgba(216,27,116,.13)}
+  body.store-rosa .event-cover{height:205px}
+  body.store-rosa .event-cover-empty{background:linear-gradient(135deg,#ffd9e8,#fff0f5)}
+  body.store-rosa .event-count{display:inline-block;position:absolute;left:14px;bottom:12px;background:rgba(255,255,255,.94);color:#4a1030;font-weight:700;font-size:14px;padding:5px 12px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+  body.store-rosa .event-body{position:relative;padding:16px 150px 18px 18px;gap:5px;min-height:86px}
+  body.store-rosa .event-body strong{font-size:21px;color:#8e0e4f;line-height:1.2}
+  body.store-rosa .event-meta{color:#8a5a70;font-size:14px}
+  body.store-rosa span.event-cta{position:absolute;right:16px;bottom:16px;background:linear-gradient(180deg,#ff5da2,#d81b74);color:#fff;font-weight:800;font-size:16px;padding:12px 20px;border-radius:999px;box-shadow:0 8px 20px rgba(216,27,116,.35);white-space:nowrap}
+  body.store-rosa a.event-cta{display:inline-block;background:linear-gradient(180deg,#ff5da2,#d81b74);color:#fff;font-weight:800;font-size:15px;padding:11px 18px;border-radius:999px;box-shadow:0 8px 20px rgba(216,27,116,.35);text-decoration:none}
+  @media (max-width:420px){body.store-rosa header{padding:10px}body.store-rosa .brand{gap:8px;overflow:hidden}body.store-rosa .store-cam{width:44px;height:36px}body.store-rosa .store-script{font-size:34px}body.store-rosa .store-brand-sub{font-size:12px;margin-left:30px}body.store-rosa .store-brand-tags{font-size:11px;margin-left:12px}body.store-rosa #session button{padding:8px 11px;font-size:14px}body.store-rosa .event-body{padding-right:132px}body.store-rosa span.event-cta{font-size:15px;padding:11px 15px}}
+  body.store-rosa #bottomNav{background:rgba(255,248,250,.98);border-top:2px solid #ff8fb8}
+  body.store-rosa #bottomNav button{color:#7a2a4d}
+  body.store-rosa #bottomNav button+button{border-left-color:rgba(216,27,116,.25)}
+  body.store-rosa #bottomNav button.active{color:#d81b74}
   body.store-azul{background:#071426}body.store-azul header{background:rgba(7,20,38,.97);border-bottom:2px solid #4cc9ff}body.store-azul a,body.store-azul .brand-name b,body.store-azul .event-cta{color:#4cc9ff}body.store-azul .brand-carreras{background:#4cc9ff;color:#071426}body.store-azul button.primary{background:linear-gradient(180deg,#6fd3ff,#1f8ac9);color:#06121f}
   body.store-verde{background:#071a10}body.store-verde header{background:rgba(7,26,16,.97);border-bottom:2px solid #3ddc84}body.store-verde a,body.store-verde .brand-name b,body.store-verde .event-cta{color:#3ddc84}body.store-verde button.primary{background:linear-gradient(180deg,#3ddc84,#1f9d57);color:#06130b}
   body.store-clara{background:#f7f7f5;color:#161616}body.store-clara header{background:#fff}
   body.store-dorada{background:#0d0d0f}
+
+  /* Plantillas completas (Orlan 2026-12-16): cada una otra página, no acento */
+  body.store-mode .store-albums-head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:8px 2px}
+  body.store-mode .store-albums-head h3{flex:1;margin:0}
+  body.store-mode .store-albums-head p{flex-basis:100%;margin:0;opacity:.75}
+  body.store-mode #homeEvents>h3{display:none}
+  /* DORADA lujo editorial */
+  body.store-dorada{background:radial-gradient(800px 400px at 50% -100px,rgba(212,175,55,.25),transparent),#08080a;color:#f3ead2;font-family:Georgia,'Times New Roman',serif}
+  body.store-dorada header{background:rgba(8,8,10,.97);border-bottom:1px solid #d4af37;padding:18px}
+  body.store-dorada .brand-logo{display:none} body.store-dorada .brand-name{font-size:28px;letter-spacing:3px;text-transform:uppercase;color:#f5c542}
+  body.store-dorada .brand-carreras{background:transparent;border:1px solid #d4af37;color:#f5c542}
+  body.store-dorada .hero{background:linear-gradient(160deg,#1a1505,#08080a);border:1px solid #d4af37;border-radius:4px}
+  body.store-dorada .hero-content h2{font-size:36px;color:#f5c542} body.store-dorada .hero-kicker,body.store-dorada .rotator,body.store-dorada .hero-photo-card{display:none}
+  body.store-dorada .events-grid{grid-template-columns:1fr;gap:22px} @media(min-width:720px){body.store-dorada .events-grid{grid-template-columns:1fr 1fr}}
+  body.store-dorada .event-card{background:#111;border:1px solid #6b5510;border-radius:4px;box-shadow:0 18px 40px rgba(0,0,0,.6)}
+  body.store-dorada .event-cover{height:230px;filter:sepia(.25)} body.store-dorada .event-body{padding:18px;text-align:center}
+  body.store-dorada .event-body strong{font-size:23px;color:#f5c542;letter-spacing:1px}
+  body.store-dorada .event-cta{display:inline-block;margin-top:8px;border:1px solid #d4af37;color:#f5c542;padding:10px 22px;text-transform:uppercase;letter-spacing:2px;text-decoration:none}
+  body.store-dorada button.primary{background:linear-gradient(180deg,#f5c542,#b8860b);color:#111;border-radius:2px;text-transform:uppercase;letter-spacing:1px}
+  body.store-dorada .card,body.store-dorada .sec-card{background:#111;border-color:#6b5510;color:#f3ead2;border-radius:4px}
+  body.store-dorada #bottomNav{background:#08080a;border-top:1px solid #d4af37}
+  /* CLARA minimalista galería */
+  body.store-clara{background:#fafafa;color:#111;font-family:Helvetica,Arial,sans-serif}
+  body.store-clara header{background:#fff;border-bottom:1px solid #e5e5e5;padding:14px 18px;box-shadow:none}
+  body.store-clara .brand-logo{display:none} body.store-clara .brand-name{font-weight:300;font-size:26px;letter-spacing:-.5px;color:#111}
+  body.store-clara .brand-carreras{background:#111;color:#fff;border-radius:2px}
+  body.store-clara a{color:#111} body.store-clara .muted{color:#666}
+  body.store-clara .hero{background:#fff;border:1px solid #e5e5e5;border-radius:0;box-shadow:none}
+  body.store-clara .hero-content h2{color:#111;font-weight:300;font-size:34px} body.store-clara .hero-kicker,body.store-clara .rotator,body.store-clara .hero-photo-card{display:none}
+  body.store-clara .hero-sub{color:#555} body.store-clara .event-search-gold{background:#fff;border:1px solid #111;border-radius:0;box-shadow:none;color:#111}
+  body.store-clara .event-search-gold label,body.store-clara .event-search-gold h3{color:#111}
+  body.store-clara .event-search-gold input{background:#fff;color:#111;border:1px solid #bbb;border-radius:0}
+  body.store-clara .events-grid{grid-template-columns:1fr 1fr;gap:10px}
+  body.store-clara .event-card{background:#fff;border:1px solid #e5e5e5;border-radius:0;box-shadow:none}
+  body.store-clara .event-cover{height:150px} body.store-clara .event-body{padding:12px} body.store-clara .event-body strong{font-weight:600;color:#111}
+  body.store-clara .event-cta{color:#111;text-decoration:underline;font-weight:700}
+  body.store-clara button.primary{background:#111;color:#fff;border-radius:0} body.store-clara button.secondary{background:#fff;color:#111;border:1px solid #111;border-radius:0}
+  body.store-clara input,body.store-clara select,body.store-clara textarea{background:#fff;color:#111;border:1px solid #bbb;border-radius:0}
+  body.store-clara .card,body.store-clara .sec-card{background:#fff;border-color:#e5e5e5;color:#111;border-radius:0;box-shadow:none}
+  body.store-clara #bottomNav{background:#fff;border-top:1px solid #ddd} body.store-clara #bottomNav button{color:#555} body.store-clara #bottomNav button.active{color:#111}
+  body.store-clara #topNav button{color:#555} body.store-clara #topNav button.active{color:#111}
+  /* AZUL deportiva tech */
+  body.store-azul{background:linear-gradient(180deg,#04101f,#071426 40%,#0a1f3a);color:#e8f6ff;font-family:Arial,sans-serif}
+  body.store-azul header{background:rgba(4,16,31,.97);border-bottom:3px solid #00c2ff;transform:none}
+  body.store-azul .brand-logo{display:none} body.store-azul .brand-name{font-style:italic;font-weight:900;text-transform:uppercase;font-size:25px;color:#fff;letter-spacing:.5px}
+  body.store-azul .brand-carreras{background:#00c2ff;color:#04101f;border-radius:2px;transform:skewX(-12deg);display:inline-block}
+  body.store-azul .hero{background:linear-gradient(135deg,#062a4a,#04101f);border-left:6px solid #00c2ff;border-radius:0}
+  body.store-azul .hero-content h2{font-style:italic;text-transform:uppercase;color:#fff} body.store-azul .hero-kicker,body.store-azul .rotator,body.store-azul .hero-photo-card{display:none}
+  body.store-azul .event-search-gold{background:#062a4a;border:2px solid #00c2ff;border-radius:0;box-shadow:8px 8px 0 rgba(0,194,255,.25);color:#e8f6ff}
+  body.store-azul .event-search-gold label,body.store-azul .event-search-gold h3{color:#7fdcff;text-transform:uppercase;font-style:italic}
+  body.store-azul .event-search-gold input{background:#04101f;color:#fff;border:2px solid #00c2ff;border-radius:0}
+  body.store-azul .events-grid{grid-template-columns:1fr 1fr;gap:12px}
+  body.store-azul .event-card{background:#0a2138;border:1px solid #155e86;border-radius:0;clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+  body.store-azul .event-cover{height:150px} body.store-azul .event-body{padding:12px} body.store-azul .event-body strong{text-transform:uppercase;font-style:italic;color:#fff}
+  body.store-azul .event-cta{display:inline-block;background:#00c2ff;color:#04101f;font-weight:900;padding:9px 14px;transform:skewX(-10deg);text-decoration:none;text-transform:uppercase}
+  body.store-azul button.primary{background:#00c2ff;color:#04101f;border-radius:0;font-weight:900;text-transform:uppercase}
+  body.store-azul .card,body.store-azul .sec-card{background:#0a2138;border-color:#155e86;color:#e8f6ff;border-radius:0}
+  body.store-azul input,body.store-azul select{background:#04101f;color:#fff;border-color:#155e86;border-radius:0}
+  body.store-azul #bottomNav{background:#04101f;border-top:3px solid #00c2ff}
+  /* VERDE naturaleza clara */
+  body.store-verde{background:radial-gradient(700px 380px at 10% -80px,rgba(61,220,132,.35),transparent),linear-gradient(180deg,#eafff2,#f7fff9);color:#123524;font-family:Verdana,sans-serif}
+  body.store-verde header{background:rgba(234,255,242,.97);border-bottom:2px solid #9fe8bd;border-radius:0 0 24px 24px}
+  body.store-verde .brand-logo{display:none} body.store-verde .brand-name{color:#14663a;font-size:26px;font-weight:800}
+  body.store-verde .brand-carreras{background:#1f9d57;color:#fff}
+  body.store-verde a{color:#14663a} body.store-verde .muted{color:#4d7260}
+  body.store-verde .hero{background:linear-gradient(150deg,#d8ffe8,#fff);border:2px solid #9fe8bd;border-radius:32px}
+  body.store-verde .hero-content h2{color:#0d4d2a} body.store-verde .hero-kicker,body.store-verde .rotator,body.store-verde .hero-photo-card{display:none}
+  body.store-verde .hero-sub{color:#35624a}
+  body.store-verde .event-search-gold{background:#fff;border:2px solid #3ddc84;border-radius:28px;box-shadow:0 12px 28px rgba(31,157,87,.18);color:#123524}
+  body.store-verde .event-search-gold label,body.store-verde .event-search-gold h3{color:#14663a}
+  body.store-verde .event-search-gold input{background:#f2fff7;color:#123524;border:2px solid #9fe8bd;border-radius:999px}
+  body.store-verde .events-grid{grid-template-columns:1fr;gap:16px} @media(min-width:720px){body.store-verde .events-grid{grid-template-columns:1fr 1fr}}
+  body.store-verde .event-card{background:#fff;border:2px solid #c9f5da;border-radius:28px;box-shadow:0 12px 28px rgba(31,157,87,.14)}
+  body.store-verde .event-cover{height:190px} body.store-verde .event-body{padding:16px} body.store-verde .event-body strong{color:#0d4d2a;font-size:20px}
+  body.store-verde .event-cta{display:inline-block;background:#1f9d57;color:#fff;font-weight:800;padding:11px 20px;border-radius:999px;text-decoration:none}
+  body.store-verde button.primary{background:linear-gradient(180deg,#3ddc84,#1f9d57);color:#fff;border-radius:999px}
+  body.store-verde button.secondary{background:#fff;color:#14663a;border:2px solid #9fe8bd;border-radius:999px}
+  body.store-verde input,body.store-verde select{background:#fff;color:#123524;border:2px solid #c9f5da;border-radius:16px}
+  body.store-verde .card,body.store-verde .sec-card{background:#fff;border-color:#c9f5da;color:#123524;border-radius:24px}
+  body.store-verde #bottomNav{background:rgba(234,255,242,.98);border-top:2px solid #9fe8bd} body.store-verde #bottomNav button{color:#35624a} body.store-verde #bottomNav button.active{color:#14663a}
+  body.store-verde #topNav button{color:#35624a} body.store-verde #topNav button.active{color:#14663a}
+  /* Vista previa plantillas en Mi tienda */
+  .tpl-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}
+  .tpl-opt{cursor:pointer;border:3px solid transparent;border-radius:16px;padding:6px;background:rgba(127,127,127,.08)}
+  .tpl-opt input{position:absolute;opacity:0}
+  .tpl-opt:has(input:checked){border-color:#d4af37;box-shadow:0 0 0 2px rgba(212,175,55,.35)}
+  .tpl-prev{border-radius:12px;overflow:hidden;font-size:11px;text-align:left;min-height:150px}
+  .tpl-prev .tp-head{padding:10px;font-weight:800}
+  .tpl-prev .tp-search{margin:8px;padding:7px;border-radius:8px}
+  .tpl-prev .tp-card{margin:8px;border-radius:10px;overflow:hidden}
+  .tpl-prev .tp-img{height:42px;background:linear-gradient(135deg,#7db8d9,#d9e8a3)}
+  .tpl-prev .tp-body{padding:7px}.tpl-prev .tp-btn{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:800}
+  .tpl-name{font-weight:800;margin-top:6px;text-align:center}.tpl-desc{font-size:12px;opacity:.75;text-align:center}
+  .tp-rosa{background:#fff0f5;color:#8e0e4f}.tp-rosa .tp-head{font-family:cursive;font-size:19px;color:#c2185b}.tp-rosa .tp-search{background:#fff6d8;border:2px solid #d4af37}.tp-rosa .tp-card{background:#fff}.tp-rosa .tp-btn{background:#d81b74;color:#fff}
+  .tp-dorada{background:#08080a;color:#f5c542;font-family:Georgia,serif}.tp-dorada .tp-head{letter-spacing:2px;text-transform:uppercase}.tp-dorada .tp-search{border:1px solid #d4af37}.tp-dorada .tp-card{background:#111;border:1px solid #6b5510;text-align:center}.tp-dorada .tp-btn{border:1px solid #d4af37;color:#f5c542;border-radius:2px}
+  .tp-clara{background:#fafafa;color:#111}.tp-clara .tp-head{font-weight:300;font-size:16px}.tp-clara .tp-search{border:1px solid #111;border-radius:0}.tp-clara .tp-card{background:#fff;border:1px solid #e5e5e5;border-radius:0}.tp-clara .tp-btn{background:#111;color:#fff;border-radius:0}
+  .tp-azul{background:#04101f;color:#e8f6ff}.tp-azul .tp-head{font-style:italic;text-transform:uppercase}.tp-azul .tp-search{background:#062a4a;border:2px solid #00c2ff;border-radius:0}.tp-azul .tp-card{background:#0a2138;border-radius:0}.tp-azul .tp-btn{background:#00c2ff;color:#04101f;border-radius:0}
+  .tp-verde{background:#eafff2;color:#0d4d2a}.tp-verde .tp-search{background:#fff;border:2px solid #3ddc84;border-radius:999px}.tp-verde .tp-card{background:#fff;border-radius:20px}.tp-verde .tp-btn{background:#1f9d57;color:#fff}
+
   body.carreras-mode { background: #07120c; }
   body.carreras-mode header { background: rgba(7,18,12,.97); border-bottom: 2px solid #2fbf71; }
   body.carreras-mode a { color: #3ddc84; }
@@ -385,6 +546,25 @@
     body.carreras-mode header { padding: 8px 10px; gap: 8px; }
     body.carreras-mode .header-right { gap: 8px; }
   }
+
+  /* Sin desborde lateral en teléfono (Orlan 2026-12-16) */
+  html,body{max-width:100%;overflow-x:clip}
+  img,svg,video{max-width:100%}
+  header{min-width:0;max-width:100vw}
+  .brand{flex:1 1 auto;min-width:0;overflow:hidden}
+  .brand-name{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .header-right{flex:none;min-width:0}
+  main{width:100%;min-width:0}
+  #bottomNav{width:100%;max-width:100vw;overflow:hidden}
+  #bottomNav button{flex:1 1 0;min-width:0;font-size:13px;padding:9px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.store-mode .events-grid{grid-template-columns:minmax(0,1fr)}
+  body.store-clara .events-grid,body.store-azul .events-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media(min-width:720px){body.store-rosa .events-grid,body.store-dorada .events-grid,body.store-verde .events-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  body.store-mode .brand-name{font-size:clamp(19px,6vw,28px)}
+  body.store-rosa .store-script{font-size:clamp(27px,8.5vw,46px)}
+  body.store-rosa .store-brand-sub,body.store-rosa .store-brand-tags{margin-left:0;white-space:normal}
+  .tpl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .event-card,.card,.sec-card{min-width:0;max-width:100%}
 </style>
 </head>
 <body>
@@ -849,6 +1029,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261216k"></script>
+<script src="/app.js?v=20261216n"></script>
 </body>
 </html>
