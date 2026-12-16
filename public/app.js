@@ -4683,8 +4683,12 @@ function renderStoreEventSearch(q){
 async function loadEvents() {
   if(storeSlugFromHost()&&!storeInfo) await initStoreMode();
   const r = await api('/api/events'); allEventsCache=r.events||[]; let evs=allEventsCache; if(storeInfo) evs=evs.filter(eventInStore);
-  const searchHtml=storeInfo?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="storeEventResults"></div></div>':'';
-  $('#eventList').innerHTML = searchHtml + (evs.length ? evs.map(e => eventCard(e)).join('') : '<p>Esta tienda todavía no tiene álbumes.</p>');
+  // Buscador en tiendas Y en la página principal (Orlan 2026-12-16):
+  // misma lista de álbumes relacionados, oficial primero. En la
+  // principal eventInStore es true para todos, así que cada resultado
+  // abre ahí mismo. En carreras no va (es inscripciones, no fotos).
+  const searchHtml=!isCarrerasHost()?'<div class="card" style="grid-column:1/-1"><label>🔎 Buscar una carrera en OnlyClick<input id="storeEventSearch" type="search" placeholder="Nombre de la carrera, lugar o fecha"></label><div id="storeEventResults"></div></div>':'';
+  $('#eventList').innerHTML = searchHtml + (evs.length ? evs.map(e => eventCard(e)).join('') : (storeInfo?'<p>Esta tienda todavía no tiene álbumes.</p>':'<p>Todavía no hay álbumes.</p>'));
   const input=$('#storeEventSearch'); if(input) input.addEventListener('input',()=>renderStoreEventSearch(input.value));
   bindEventCards();
 }
