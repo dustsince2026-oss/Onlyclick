@@ -150,9 +150,32 @@ function openInBrowser() {
 // Botón visible "Ver mi página" en el panel (principal): abre la
 // tienda del fotógrafo en pestaña nueva; si aún no eligió nombre,
 // lleva a Mi plan → Mi tienda para elegirlo.
+function myStoreUrl() { return me && me.storeSlug ? 'https://' + me.storeSlug + '.onlyclick.com.mx' : ''; }
 function openMyStorePage() {
-  if (me && me.storeSlug) window.open('https://' + me.storeSlug + '.onlyclick.com.mx', '_blank', 'noopener');
+  if (myStoreUrl()) window.open(myStoreUrl(), '_blank', 'noopener');
   else goPanelSection('plan');
+}
+// Copiar / compartir el link de la tienda para pegarlo en WhatsApp,
+// Facebook o Instagram. Si aún no eligió nombre, lleva a Mi tienda.
+async function copyMyStoreLink(btn) {
+  const url = myStoreUrl();
+  if (!url) { goPanelSection('plan'); return; }
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {}
+  if (ok) {
+    if (btn) { const t = btn.textContent; btn.textContent = 'Link copiado ✓'; setTimeout(() => { btn.textContent = t; }, 2000); }
+    showToast('Link de tu página copiado');
+  } else alert('Copia tu link: ' + url);
+}
+async function shareMyStoreLink() {
+  const url = myStoreUrl();
+  if (!url) { goPanelSection('plan'); return; }
+  const text = 'Encuentra tus fotos de carrera en mi página: ' + url;
+  if (navigator.share) {
+    try { await navigator.share({ title: (me.storeName || me.name || 'Mi página'), text, url }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  copyMyStoreLink();
 }
 function goPanelSection(tab, secId) {
   showPanelTab(tab);
@@ -5365,6 +5388,8 @@ async function loadPhotographer() {
     ${panelRow('upload', 'Subir fotos', "goPanelSection('gestion','secSubirFotos')")}
     ${panelRow('grid', 'Mis eventos', "goPanelSection('gestion','secMisEventos')")}
     ${panelRow('store', 'Ver mi página', 'openMyStorePage()')}
+    ${panelRow('tag', 'Copiar link de mi página', 'copyMyStoreLink(this)')}
+    ${panelRow('upload', 'Compartir mi página', 'shareMyStoreLink()')}
     ${me.isOwner ? panelRow('clock', 'Cronometraje QR', "goPanelSection('gestion','secCronometraje')") : ''}
     ${panelRow('tag', 'Fotos vendidas', "goPanelSection('ventas')")}
     </div>
@@ -5680,7 +5705,7 @@ async function loadPhotographer() {
     <section data-tabpanel="plan">
     <h2 class="sec-title">Mi plan</h2>
     ${planSectionHtml(planStatus, me.isOwner)}
-    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia: <strong>${esc(me.storeSlug||'tunombre')}.onlyclick.com.mx</strong></p><label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Subtítulo (opcional)<input id="storeSubtitle" value="${esc(me.storeSubtitle||'')}" maxlength="60" placeholder="Ej. Fotografía deportiva"></label><p><strong>Plantilla — toca una para ver cómo se verá tu página</strong></p><div class="tpl-grid">${[['rosa','Rosa','Clara, script y tarjetas anchas'],['dorada','Dorada','Negra de lujo, editorial'],['clara','Clara','Blanca minimalista, galería'],['azul','Azul','Deportiva oscura, tech'],['verde','Verde','Clara natural, redondeada']].map(([t,n,d])=>`<label class="tpl-opt"><input type="radio" name="storeTemplate" value="${t}" ${(me.storeTemplate||'dorada')===t?'checked':''}><div class="tpl-prev tp-${t}"><div class="tp-head">${esc(me.storeName||me.name||'Tu nombre')}</div><div class="tp-search">🔎 Buscar una carrera</div><div class="tp-card"><div class="tp-img"></div><div class="tp-body"><strong>Álbum de carrera</strong><br><span class="tp-btn">Ver fotos</span></div></div></div><div class="tpl-name">${n}</div><div class="tpl-desc">${d}</div></label>`).join('')}</div><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
+    <div class="panel-sec">Mi tienda</div><div class="sec-card"><p class="muted">Tu página propia:</p>${me.storeSlug?`<div class="reward-link"><input readonly value="https://${esc(me.storeSlug)}.onlyclick.com.mx" aria-label="Link de tu página" onclick="this.select()"><button type="button" class="secondary" onclick="copyMyStoreLink(this)">Copiar link</button></div><button type="button" class="primary" style="width:100%;margin-top:8px" onclick="shareMyStoreLink()">Compartir mi página</button><p class="muted">Copia o comparte este link en WhatsApp, Facebook o Instagram.</p>`:`<p class="muted"><strong>tunombre.onlyclick.com.mx</strong> — elige tu nombre abajo y guarda para tener tu link.</p>`}<label>Nombre de tienda<input id="storeSlug" value="${esc(me.storeSlug||'')}" placeholder="juangonzalez"></label><label>Subtítulo (opcional)<input id="storeSubtitle" value="${esc(me.storeSubtitle||'')}" maxlength="60" placeholder="Ej. Fotografía deportiva"></label><p><strong>Plantilla — toca una para ver cómo se verá tu página</strong></p><div class="tpl-grid">${[['rosa','Rosa','Clara, script y tarjetas anchas'],['dorada','Dorada','Negra de lujo, editorial'],['clara','Clara','Blanca minimalista, galería'],['azul','Azul','Deportiva oscura, tech'],['verde','Verde','Clara natural, redondeada']].map(([t,n,d])=>`<label class="tpl-opt"><input type="radio" name="storeTemplate" value="${t}" ${(me.storeTemplate||'dorada')===t?'checked':''}><div class="tpl-prev tp-${t}"><div class="tp-head">${esc(me.storeName||me.name||'Tu nombre')}</div><div class="tp-search">🔎 Buscar una carrera</div><div class="tp-card"><div class="tp-img"></div><div class="tp-body"><strong>Álbum de carrera</strong><br><span class="tp-btn">Ver fotos</span></div></div></div><div class="tpl-name">${n}</div><div class="tpl-desc">${d}</div></label>`).join('')}</div><button id="storeSave" class="primary">Guardar mi tienda</button>${me.storeSlug?`<a class="primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="https://${esc(me.storeSlug)}.onlyclick.com.mx" target="_blank" rel="noopener">Ver mi tienda</a><p class="muted">Si tu página todavía no abre, espera unos minutos: se está activando.</p>`:''}</div>
     </section>
     ${me.isOwner ? '' : `<section data-tabpanel="ganancias">
     <h2 class="sec-title">Mis ganancias</h2>
