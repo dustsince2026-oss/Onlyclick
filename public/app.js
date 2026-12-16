@@ -5586,11 +5586,14 @@ async function loadPhotographer() {
     <div class="panel-sec" id="secSubirFotos">Subir fotos</div>
     <div class="sec-card">
     <div class="sec-field"><label class="sec-label" for="upEvent">Evento</label><select id="upEvent">${myEvents.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')}${joinedEvents.map(e => `<option value="${e.id}">${esc(e.name)} · participas</option>`).join('')}${officialEvents.map(e => `<option value="${e.id}">${esc(e.name)} · álbum oficial</option>`).join('')}</select></div>
-    <div class="sec-field"><label class="sec-label" for="upFiles">Fotos</label><input id="upFiles" type="file" accept="image/*" multiple></div>
+    <div class="sec-field"><label class="sec-label" for="upFiles">Fotos</label><input id="upFiles" type="file" accept="image/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.orf,.rw2,.raf" multiple></div>
+    <div class="sec-field"><label class="sec-label" for="upFolder">O elige una carpeta completa</label><input id="upFolder" type="file" accept="image/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.orf,.rw2,.raf" webkitdirectory directory multiple></div>
+    <div id="upDrop" style="border:2px dashed #d4af37;border-radius:8px;padding:18px;text-align:center;margin:8px 0">Arrastra aquí tus fotos o una carpeta completa</div>
     <div class="sec-field"><label class="sec-label" for="upPrice">Precio por foto (MXN)</label><input id="upPrice" type="number" placeholder="Precio por foto en MXN (0 si es gratis)" value="0"></div>
     <div id="upList"></div>
     <p id="upStatus" class="muted"></p>
     <button id="upBtn" class="primary sec-btn-gold">Subir fotos</button>
+    <button id="upRetryBtn" class="secondary" style="display:none">Reintentar solo las que fallaron</button>
     <p class="muted">Al terminar de subirse, los dorsales se leen solos con IA y se guardan. Si alguna queda sin dorsal, usa "Leer dorsales en lote" en Revisar dorsales.</p>
     </div>
     <div class="panel-sec">Portada del evento</div>
@@ -6069,7 +6072,7 @@ async function loadPhotographer() {
     return ocrWorker;
   }
   function downscale(dataUrl, maxW, quality) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, (maxW || 1200) / img.width);
@@ -6077,7 +6080,7 @@ async function loadPhotographer() {
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         resolve(c.toDataURL('image/jpeg', quality || 0.85));
       };
-      img.onerror = () => resolve(dataUrl);
+      img.onerror = () => reject(new Error('formato no compatible con el navegador (¿HEIC o RAW?): expórtala a JPG y vuelve a intentarlo'));
       img.src = dataUrl;
     });
   }
@@ -6145,23 +6148,86 @@ async function loadPhotographer() {
       return { bib: got, source: got ? 'ocr' : 'none' };
     } catch (_) { return { bib: '', source: 'none' }; }
   }
+  // --- Subida: formato, errores visibles, carpeta y arrastrar-soltar ---
+  // HEIC/HEIF/RAW no se pueden decodificar en la mayoría de navegadores:
+  // se marcan con el motivo en vez de intentar subirlos a ciegas.
+  const UP_INCOMPATIBLE_EXT = ['heic', 'heif', 'hif', 'cr2', 'cr3', 'nef', 'arw', 'dng', 'orf', 'rw2', 'raf', 'sr2', 'pef', 'x3f', 'iiq', '3fr', 'fff', 'erf', 'kdc', 'dcr', 'mrw'];
+  const UP_IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'].concat(UP_INCOMPATIBLE_EXT);
+  const upExt = f => { const m = String((f && f.name) || '').toLowerCase().match(/\.([a-z0-9]+)$/); return m ? m[1] : ''; };
+  function upFormatError(file) {
+    const ext = upExt(file), type = String((file && file.type) || '').toLowerCase();
+    if (UP_INCOMPATIBLE_EXT.includes(ext) || /heic|heif/.test(type) || /x-(canon|nikon|sony|adobe|fuji|olympus|panasonic)/.test(type))
+      return 'formato no compatible (' + (ext ? ext.toUpperCase() : type) + '): expórtala a JPG y vuelve a intentarlo';
+    return '';
+  }
+  const upIsPhoto = f => String((f && f.type) || '').startsWith('image/') || UP_IMAGE_EXT.includes(upExt(f));
+  function upFriendlyError(e) {
+    const msg = String((e && e.message) || e || '');
+    if (/tope/i.test(msg)) return msg;
+    if (/413|payload|too large|entity too large|10\s*mb|demasiado grande|pesa/i.test(msg)) return 'pesa más de 10 MB: expórtala a JPG más ligero y vuelve a intentarlo';
+    if (/failed to fetch|network|load failed|conexi/i.test(msg)) return 'falló la conexión al subirla: revisa tu internet y reinténtala';
+    return msg || 'error desconocido al subirla: reinténtala';
+  }
   function renderUpList() {
     $('#upList').innerHTML = upRows.map((row, i) => `
       <div class="row" style="align-items:center">
         <span class="muted" style="flex:1;min-width:120px">${esc(row.file.name)}</span>
         <input id="upBib-${i}" inputmode="numeric" placeholder="Dorsal" value="${esc(row.bibs)}" style="max-width:130px">
-        <span id="upState-${i}" class="muted"></span>
+        <span id="upState-${i}" class="${row.error ? 'error' : 'muted'}">${esc(row.error || row.status || '')}</span>
       </div>`).join('');
     document.querySelectorAll('#upList input[id^="upBib-"]').forEach(inp => inp.oninput = () => { upRows[Number(inp.id.split('-')[1])].bibs = inp.value; });
+    updateUpRetryBtn();
   }
-  $('#upFiles').onchange = async () => {
-    const files = [...$('#upFiles').files];
-    upRows = files.map(f => ({ file: f, bibs: '', status: '' }));
+  function updateUpRetryBtn() {
+    const b = document.getElementById('upRetryBtn'); if (!b) return;
+    const fails = upRows.filter(r => r.failed && !r.uploaded).length;
+    b.style.display = fails ? '' : 'none';
+    b.textContent = 'Reintentar solo las que fallaron' + (fails ? ' (' + fails + ')' : '');
+  }
+  function setUpFiles(fileList) {
+    const all = [...(fileList || [])];
+    const photos = all.filter(upIsPhoto);
+    const ignored = all.length - photos.length;
+    upRows = photos.map(f => ({ file: f, bibs: '', status: '', error: upFormatError(f), failed: false, uploaded: false }));
     renderUpList();
-    if (!files.length) return;
-    $('#upStatus').textContent = 'Listas para subir — al terminar, los dorsales se leen solos con IA.';
-    return;
-  };
+    const bad = upRows.filter(r => r.error).length;
+    $('#upStatus').textContent = photos.length
+      ? photos.length + ' foto(s) listas para subir — al terminar, los dorsales se leen solos con IA.'
+        + (ignored ? ' Se ignoraron ' + ignored + ' archivo(s) por no ser foto.' : '')
+        + (bad ? ' Ojo: ' + bad + ' en formato no compatible (HEIC/RAW): expórtalas a JPG, están marcadas en la lista.' : '')
+      : (ignored ? 'No se encontró ninguna foto: se ignoraron ' + ignored + ' archivo(s) por no ser foto.' : '');
+  }
+  $('#upFiles').onchange = () => setUpFiles($('#upFiles').files);
+  $('#upFolder').onchange = () => setUpFiles($('#upFolder').files);
+  // Arrastrar y soltar archivos o una carpeta completa sobre la zona.
+  async function collectDroppedFiles(dt) {
+    const items = [...((dt && dt.items) || [])];
+    const entries = items.map(it => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+    if (!entries.length) return [...((dt && dt.files) || [])];
+    const out = [];
+    async function walk(entry) {
+      if (entry.isFile) { await new Promise(res => entry.file(f => { out.push(f); res(); }, () => res())); }
+      else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        for (;;) {
+          const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+          if (!batch.length) break;
+          for (const child of batch) await walk(child);
+        }
+      }
+    }
+    for (const entry of entries) await walk(entry);
+    return out;
+  }
+  const upDrop = $('#upDrop');
+  if (upDrop) {
+    upDrop.addEventListener('dragover', e => { e.preventDefault(); upDrop.style.background = 'rgba(212,175,55,.15)'; });
+    upDrop.addEventListener('dragleave', () => { upDrop.style.background = ''; });
+    upDrop.addEventListener('drop', async e => {
+      e.preventDefault(); upDrop.style.background = '';
+      setUpFiles(await collectDroppedFiles(e.dataTransfer));
+    });
+  }
   // Álbum exclusivo: el precio por foto no aplica (gratis). Al elegir un
   // álbum exclusivo, el precio se fija en 0 y el campo se deshabilita.
   $('#upEvent').onchange = () => {
@@ -6176,53 +6242,104 @@ async function loadPhotographer() {
     else if ($('#upStatus').textContent.includes('Álbum exclusivo') || $('#upStatus').textContent.includes('Álbum oficial')) $('#upStatus').textContent = '';
   };
   $('#upEvent').onchange();
-  $('#upBtn').onclick = async () => {
-    const files = upRows.length ? upRows : [...$('#upFiles').files].map(f => ({ file: f, bibs: '' }));
-    if (!files.length) return alert('Elige al menos una foto.');
+  // Sube las filas indicadas (todas las pendientes o solo las fallidas).
+  // Cada fila guarda su error real y se muestra junto a su nombre; las ya
+  // subidas no se vuelven a subir. Si algo falla NO se redibuja el panel,
+  // para que la lista, los motivos y el botón de reintento sigan visibles.
+  async function uploadUpRows(rows) {
     const eventId = Number($('#upEvent').value);
     if (!eventId) return alert('Primero crea un evento.');
     const upEv = events.find(e => e.id === eventId);
     // Álbum exclusivo: solo el dueño sube fotos (el servidor también lo
     // bloquea; esto es solo para avisar antes de subir).
     if (upEv && upEv.isExclusive && !me.isOwner) return alert('Este álbum es exclusivo OnlyClick: solo el dueño sube fotos.');
+    const upBtn = $('#upBtn'), retryBtn = document.getElementById('upRetryBtn');
+    upBtn.disabled = true; if (retryBtn) retryBtn.disabled = true;
     let n = 0, fails = 0;
-    await runPool(files, 3, async (row) => {
-      try {
-        const dataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(row.file); });
-        // Se comprime a 1600px antes de subir: pesa mucho menos, sube más
-        // rápido y ocupa menos espacio en Supabase. Además se genera una
-        // miniatura de 400px (~30-50 KB) para que la galería cargue rápido;
-        // si falla, la subida sigue igual y la galería usa la foto completa.
-        const small = await downscale(dataUrl, 1600);
-        const b64 = small.split(',')[1];
-        // Metadatos de la foto para la vista ampliada (resolución y
-        // tamaño): se guardan con la foto; si no se pueden leer, la
-        // subida sigue igual y la vista ampliada los calcula después.
-        let widthPx = null, heightPx = null;
-        try { const dims = await imageSize(small); widthPx = dims.w; heightPx = dims.h; } catch (_) {}
-        const sizeKb = Math.max(1, Math.round((b64.length * 3 / 4) / 1024));
-        let thumbB64 = '';
+    try {
+      await runPool(rows, 3, async (row) => {
+        const i = upRows.indexOf(row);
+        const stateEl = () => document.getElementById('upState-' + i);
         try {
-          const thumb = await downscale(dataUrl, 400, 0.8);
-          if (thumb && thumb.startsWith('data:image/jpeg') && thumb.length < small.length) thumbB64 = thumb.split(',')[1];
-        } catch (_) {}
-        const bibs = String(row.bibs || '').split(',').map(s => s.trim()).filter(Boolean);
-        await api('/api/photo-upload', { method: 'POST', body: JSON.stringify({ eventId, filename: row.file.name, mimeType: 'image/jpeg', dataBase64: b64, thumbBase64: thumbB64, bibs, price: (upEv && upEv.isExclusive) ? 0 : Number($('#upPrice').value || 0), widthPx, heightPx, sizeKb }) });
-        n++;
-      } catch (e) {
-        // Tope del plan (403): se guarda el mensaje para mostrarlo con
-        // el botón "Ver mi plan" al terminar de redibujar el panel.
-        if (e && /tope/i.test(e.message || '')) pendingCapError = e.message;
-        fails++;
+          const fmtErr = upFormatError(row.file);
+          if (fmtErr) throw new Error(fmtErr);
+          const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('no se pudo leer el archivo en tu equipo: reinténtala')); r.readAsDataURL(row.file); });
+          // Se comprime a 1600px antes de subir: pesa mucho menos, sube más
+          // rápido y ocupa menos espacio en Supabase. Además se genera una
+          // miniatura de 400px (~30-50 KB) para que la galería cargue rápido;
+          // si falla, la subida sigue igual y la galería usa la foto completa.
+          // Si el navegador no decodifica (HEIC/RAW), downscale rechaza con
+          // el motivo claro en vez de subir el original a ciegas.
+          const small = await downscale(dataUrl, 1600);
+          if (!small || !small.startsWith('data:image/jpeg')) throw new Error('formato no compatible: expórtala a JPG y vuelve a intentarlo');
+          const b64 = small.split(',')[1];
+          if (b64.length * 3 / 4 > 10 * 1024 * 1024) throw new Error('pesa más de 10 MB: expórtala a JPG más ligero y vuelve a intentarlo');
+          // Metadatos de la foto para la vista ampliada (resolución y
+          // tamaño): se guardan con la foto; si no se pueden leer, la
+          // subida sigue igual y la vista ampliada los calcula después.
+          let widthPx = null, heightPx = null;
+          try { const dims = await imageSize(small); widthPx = dims.w; heightPx = dims.h; } catch (_) {}
+          const sizeKb = Math.max(1, Math.round((b64.length * 3 / 4) / 1024));
+          let thumbB64 = '';
+          try {
+            const thumb = await downscale(dataUrl, 400, 0.8);
+            if (thumb && thumb.startsWith('data:image/jpeg') && thumb.length < small.length) thumbB64 = thumb.split(',')[1];
+          } catch (_) {}
+          const bibs = String(row.bibs || '').split(',').map(x => x.trim()).filter(Boolean);
+          await api('/api/photo-upload', { method: 'POST', body: JSON.stringify({ eventId, filename: row.file.name, mimeType: 'image/jpeg', dataBase64: b64, thumbBase64: thumbB64, bibs, price: (upEv && upEv.isExclusive) ? 0 : Number($('#upPrice').value || 0), widthPx, heightPx, sizeKb }) });
+          row.uploaded = true; row.failed = false; row.error = ''; row.status = '✓ subida';
+          n++;
+        } catch (e) {
+          // Tope del plan (403): se guarda el mensaje para mostrarlo con
+          // el botón "Ver mi plan" junto al resumen de errores.
+          if (e && /tope/i.test(e.message || '')) pendingCapError = e.message;
+          row.failed = true; row.error = upFriendlyError(e); row.status = '';
+          fails++;
+        }
+        const st = stateEl();
+        if (st) { st.textContent = row.error || row.status || ''; st.className = row.error ? 'error' : 'muted'; }
+        $('#upStatus').textContent = 'Subiendo… ' + (n + fails) + '/' + rows.length + (fails ? ' · ' + fails + ' fallaron' : '');
+      });
+    } finally {
+      upBtn.disabled = false; if (retryBtn) retryBtn.disabled = false;
+    }
+    const failedRows = rows.filter(r => r.failed && !r.uploaded);
+    if (failedRows.length) {
+      const detail = failedRows.slice(0, 20).map(r => r.file.name + ' — ' + r.error).join('; ')
+        + (failedRows.length > 20 ? '; y ' + (failedRows.length - 20) + ' más (mira la lista)' : '');
+      $('#upStatus').textContent = n + ' foto(s) subida(s). ' + failedRows.length + ' fallaron: ' + detail;
+      if (pendingCapError) {
+        const capMsg = pendingCapError; pendingCapError = '';
+        $('#upStatus').textContent += ' ' + capMsg + ' ';
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'primary'; b.textContent = 'Ver mi plan';
+        b.onclick = () => goPanelSection('plan');
+        $('#upStatus').appendChild(b);
       }
-      $('#upStatus').textContent = 'Subiendo… ' + (n + fails) + '/' + files.length + (fails ? ' · ' + fails + ' fallaron' : '');
-    });
-    alert(n + ' foto(s) subida(s).' + (fails ? ' ' + fails + ' fallaron, inténtalas de nuevo.' : ''));
-    loadPhotographer();
+      updateUpRetryBtn();
+      const shortDetail = failedRows.slice(0, 3).map(r => r.file.name + ' — ' + r.error).join('; ')
+        + (failedRows.length > 3 ? '; y ' + (failedRows.length - 3) + ' más' : '');
+      alert(n + ' foto(s) subida(s). ' + failedRows.length + ' fallaron: ' + shortDetail + '. El motivo de cada una quedó en la lista; usa "Reintentar solo las que fallaron".');
+    } else {
+      alert(n + ' foto(s) subida(s).');
+      loadPhotographer();
+    }
     // Al terminar de subirse, los dorsales se leen solos con IA, en
     // segundo plano, y se guardan. No se espera: la lectura sigue sola.
     if (n) autoReadBibsAfterUpload(eventId);
     if (n) autoIndexFacesAfterUpload(eventId);
+  }
+  $('#upBtn').onclick = async () => {
+    if (!upRows.length) setUpFiles($('#upFiles').files);
+    const rows = upRows.filter(r => !r.uploaded);
+    if (!rows.length) return alert(upRows.length ? 'Esas fotos ya se subieron. Elige fotos nuevas.' : 'Elige al menos una foto.');
+    await uploadUpRows(rows);
+  };
+  const upRetryBtn = document.getElementById('upRetryBtn');
+  if (upRetryBtn) upRetryBtn.onclick = async () => {
+    const rows = upRows.filter(r => r.failed && !r.uploaded);
+    if (!rows.length) return alert('No hay fotos fallidas por reintentar.');
+    await uploadUpRows(rows);
   };
   document.querySelectorAll('[data-free]').forEach(b => b.onclick = async () => {
     const ev = events.find(e => e.id === Number(b.dataset.free));
