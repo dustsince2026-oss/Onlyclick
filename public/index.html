@@ -303,7 +303,21 @@
      bajo body.carreras-mode, que solo pone app.js en ese subdominio;
      el dominio principal no cambia ni un pixel. ---------- */
   .nav-carreras-only { display: none !important; }
-  body.store-rosa{background:#2a0f1e}body.store-rosa a,body.store-rosa .brand-name b{color:#ff5da2}body.store-azul{background:#071426}body.store-azul a,body.store-azul .brand-name b{color:#4cc9ff}body.store-verde{background:#071a10}body.store-verde a,body.store-verde .brand-name b{color:#3ddc84}body.store-clara{background:#f7f7f5;color:#161616}body.store-clara header{background:#fff}body.store-dorada{background:#0d0d0f}
+  /* Plantillas de tienda (2026-12-16): acento completo, no solo el fondo;
+     con solo background la rosa se veía genérica negra/dorada. */
+  body.store-rosa{background:radial-gradient(900px 420px at 50% -80px,rgba(255,93,162,.28),rgba(42,15,30,0) 70%),#2a0f1e}
+  body.store-rosa header{background:rgba(42,15,30,.97);border-bottom:2px solid #ff5da2}
+  body.store-rosa a,body.store-rosa .brand-name b,body.store-rosa .event-cta,body.store-rosa .nav-bell{color:#ff5da2}
+  body.store-rosa .brand-carreras{background:#ff5da2;color:#2a0f1e}
+  body.store-rosa #topNav button.active,body.store-rosa #bottomNav button.active{color:#ff5da2}
+  body.store-rosa .avatar{background:#ff5da2;color:#2a0f1e}
+  body.store-rosa button.primary{background:linear-gradient(180deg,#ff7eb6,#e83e8c);color:#fff}
+  body.store-rosa .card,body.store-rosa .sec-card{background:#331426;border-color:#5c2743}
+  body.store-rosa #bottomNav{background:rgba(42,15,30,.97);border-top:2px solid #ff5da2}
+  body.store-azul{background:#071426}body.store-azul header{background:rgba(7,20,38,.97);border-bottom:2px solid #4cc9ff}body.store-azul a,body.store-azul .brand-name b,body.store-azul .event-cta{color:#4cc9ff}body.store-azul .brand-carreras{background:#4cc9ff;color:#071426}body.store-azul button.primary{background:linear-gradient(180deg,#6fd3ff,#1f8ac9);color:#06121f}
+  body.store-verde{background:#071a10}body.store-verde header{background:rgba(7,26,16,.97);border-bottom:2px solid #3ddc84}body.store-verde a,body.store-verde .brand-name b,body.store-verde .event-cta{color:#3ddc84}body.store-verde button.primary{background:linear-gradient(180deg,#3ddc84,#1f9d57);color:#06130b}
+  body.store-clara{background:#f7f7f5;color:#161616}body.store-clara header{background:#fff}
+  body.store-dorada{background:#0d0d0f}
   body.carreras-mode { background: #07120c; }
   body.carreras-mode header { background: rgba(7,18,12,.97); border-bottom: 2px solid #2fbf71; }
   body.carreras-mode a { color: #3ddc84; }
@@ -835,6 +849,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261216j"></script>
+<script src="/app.js?v=20261216k"></script>
 </body>
 </html>

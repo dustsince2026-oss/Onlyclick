@@ -4563,8 +4563,12 @@ function bindEventCards() {
 // estático (HTML); el evento más reciente solo se usa como referencia.
 async function loadHome() {
   try {
+    // Tienda de fotógrafo (2026-12-16): el inicio es la primera pantalla
+    // del subdominio; sin esto la tienda abría genérica (sin plantilla ni
+    // nombre) porque initStoreMode solo corría en Explorar eventos.
+    await ensureStoreMode();
     const r = await api('/api/events');
-    const evs = r.events || [];
+    const evs = (r.events || []).filter(eventInStore);
     if (evs.length) {
       // La búsqueda del inicio apunta al evento más reciente CON fotos:
       // los "Próximo evento" (sin fotos todavía) y los ocultos no cuentan.
@@ -4655,8 +4659,12 @@ async function buildPhotoStrip(evs) {
 
 
 let storeInfo=null;
+let storeInitPromise=null;
 function storeSlugFromHost(){const h=String(location.hostname||''); const m=h.match(/^([a-z0-9-]+)\.onlyclick\.com\.mx$/); if(!m||['www','carreras'].includes(m[1])) return ''; return m[1];}
-async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand'); if(brand) brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>';}catch(e){document.body.classList.add('store-mode');}}
+async function initStoreMode(){const slug=storeSlugFromHost(); if(!slug) return; try{const r=await api('/api/store-get?slug='+encodeURIComponent(slug)); storeInfo=r.store; document.body.classList.add('store-mode','store-'+storeInfo.template); document.title=storeInfo.name+' — OnlyClick'; const brand=document.querySelector('.brand-name'); if(brand) brand.innerHTML=esc(storeInfo.name)+' <span class="brand-carreras">OnlyClick</span>'; const brandBtn=document.getElementById('brandHome'); if(brandBtn) brandBtn.setAttribute('aria-label',storeInfo.name+' — Inicio');}catch(e){document.body.classList.add('store-mode');}}
+// Una sola petición store-get compartida entre arranque/inicio/eventos;
+// si falla, la promesa se limpia y la siguiente vista reintenta.
+function ensureStoreMode(){if(storeInfo||!storeSlugFromHost()) return Promise.resolve(); if(!storeInitPromise) storeInitPromise=initStoreMode().finally(()=>{storeInitPromise=null;}); return storeInitPromise;}
 
 let allEventsCache=[];
 function normSearch(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
@@ -4681,7 +4689,7 @@ function renderStoreEventSearch(q){
   bindEventCards();
 }
 async function loadEvents() {
-  if(storeSlugFromHost()&&!storeInfo) await initStoreMode();
+  await ensureStoreMode();
   const r = await api('/api/events'); allEventsCache=r.events||[]; let evs=allEventsCache; if(storeInfo) evs=evs.filter(eventInStore);
   // Buscador en tiendas Y en la página principal (Orlan 2026-12-16):
   // misma lista de álbumes relacionados, oficial primero. En la
@@ -7334,7 +7342,7 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // los links profundos usan el carrito, y el carrito activo depende de
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
 applyCarrerasIdentity();
-if (!isCarrerasHost()) applyCrossLinkTab();
+if (!isCarrerasHost()) { applyCrossLinkTab(); ensureStoreMode(); }
 // En carreras la vista inicial se fija DE INMEDIATO, antes de resolver
 // la sesión: calendario siempre (ver carrerasInitialView). Así ni un
 // ?fbclid= de Facebook ni una sesión guardada dejan el hero de fotos
