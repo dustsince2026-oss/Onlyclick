@@ -1449,7 +1449,7 @@ async function loadRace(raceId) {
   const deadline = r.registrationDeadline ? '<p class="muted">Fecha límite de inscripción: ' + esc(fmtFechaCorta(r.registrationDeadline)) + '</p>' : '';
   const cupo = r.maxRunners ? '<p class="muted">Cupo: ' + Number(r.confirmedCount || 0) + ' / ' + Number(r.maxRunners) + ' inscritos</p>' : '<p class="muted">' + Number(r.confirmedCount || 0) + ' inscrito(s)</p>';
   let myHtml = '';
-  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)} · Talla ${esc(my.shirtSize)}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p>${my.resultsPublished && my.finishTimeMs != null ? `<p><button class="secondary" onclick="showCertificate(${Number(my.id)}, 'certBox')">Ver mi certificado</button> <span class="muted">Lugar ${Number(my.position)}°${my.positionScope === 'category' && my.category ? ' en ' + esc(my.category) : ''} · ${esc(my.finishTime || '')}</span></p><div id="certBox"></div>` : ''}</div>`;
+  if (my && my.status === 'completed') myHtml = `<div class="card" style="border:1px solid #d4af37"><p><strong>¡Ya estás inscrito!</strong></p><p>Tu dorsal es el <strong>${Number(my.bib)}</strong> · ${esc(my.distanceLabel)} · Categoría ${esc(my.category)}${my.shirtSize ? ' · Talla ' + esc(my.shirtSize) : ''}</p>${my.waiverAcceptedAt ? `<p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt).slice(0, 10))} por ${esc(my.waiverName || '')}.</p>` : '<p class="muted">Esta inscripción no tiene deslinde firmado (se creó antes del deslinde digital).</p>'}<p><button class="secondary" onclick="showMyTicket(${Number(my.id)}, 'ticketBox')">Ver mi boleto QR</button></p>${my.resultsPublished && my.finishTimeMs != null ? `<p><button class="secondary" onclick="showCertificate(${Number(my.id)}, 'certBox')">Ver mi certificado</button> <span class="muted">Lugar ${Number(my.position)}°${my.positionScope === 'category' && my.category ? ' en ' + esc(my.category) : ''} · ${esc(my.finishTime || '')}</span></p><div id="certBox"></div>` : ''}</div>`;
   else if (my && my.status === 'pending') {
     if (my.waiverAccepted) {
       myHtml = `<div class="card"><p><strong>Tu inscripción está pendiente de pago.</strong></p><p class="muted">Deslinde firmado el ${esc(String(my.waiverAcceptedAt || '').slice(0, 10))} por ${esc(my.waiverName || '')}.</p><p>Pica "Pagar inscripción" para abrir tu link de Clip. Si ya pagaste, pica "Verificar pago".</p><p><button class="primary" onclick="window.open('${esc(my.paymentUrl || '')}', '_blank', 'noopener')">Pagar inscripción</button> <button class="secondary" onclick="verifyMyRegistration(${Number(r.id)})">Verificar pago</button></p><p class="muted reg-poll-status"></p></div>`;
@@ -1480,8 +1480,8 @@ async function loadRace(raceId) {
       <select id="regGender"><option value="M">Masculino</option><option value="F">Femenino</option></select>
       <label class="muted">Distancia</label>
       <select id="regDistance" onchange="updateRegTotal()">${distOpts}</select>
-      <label class="muted">Talla de playera</label>
-      <select id="regSize">${sizeOpts}</select>
+      ${(r.shirtSizes || []).length ? `<label class="muted">Talla de playera</label>
+      <select id="regSize">${sizeOpts}</select>` : ''}
       <input id="regWhatsapp" placeholder="WhatsApp (10 dígitos)" required>
       <input id="regEmName" placeholder="Contacto de emergencia — nombre" required>
       <input id="regEmPhone" placeholder="Contacto de emergencia — teléfono" required>
@@ -1514,7 +1514,7 @@ async function loadRace(raceId) {
     ${r.infoOnly ? '' : deadline + cupo}
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
     <p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>
-    ${r.infoOnly ? '' : `<p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>`}
+    ${(!r.infoOnly && (r.shirtSizes || []).length) ? `<p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>` : ''}
     ${deleteRaceHtml}
   </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
   regCoupon = null;
@@ -1576,7 +1576,7 @@ async function submitRegistration(e) {
     birthDate: $('#regBirth').value,
     gender: $('#regGender').value,
     distanceLabel: $('#regDistance').value,
-    shirtSize: $('#regSize').value,
+    shirtSize: $('#regSize') ? $('#regSize').value : '',
     whatsapp: $('#regWhatsapp').value.trim(),
     emergencyName: $('#regEmName').value.trim(),
     emergencyPhone: $('#regEmPhone').value.trim(),
@@ -1689,7 +1689,7 @@ async function loadMyRegistrations() {
   if (!regs.length) { box.innerHTML = '<p class="muted">Todavía no tienes inscripciones. Busca tu carrera en el Calendario.</p>'; return; }
   box.innerHTML = regs.map(r => `<div class="sec-subcard">
     <p><strong>${esc(r.raceName || '')}</strong> · ${esc(fmtFechaCorta(r.raceDate || ''))} · ${esc(r.raceLocation || '')}</p>
-    <p class="muted">${esc(r.distanceLabel)} · Categoría ${esc(r.category)} · Talla ${esc(r.shirtSize)}${r.bib != null ? ' · Dorsal ' + Number(r.bib) : ''} · ${r.status === 'completed' ? '<span class="ok">Confirmada</span>' : 'Pendiente de pago'}</p>
+    <p class="muted">${esc(r.distanceLabel)} · Categoría ${esc(r.category)}${r.shirtSize ? ' · Talla ' + esc(r.shirtSize) : ''}${r.bib != null ? ' · Dorsal ' + Number(r.bib) : ''} · ${r.status === 'completed' ? '<span class="ok">Confirmada</span>' : 'Pendiente de pago'}</p>
     ${r.status === 'completed' ? `<button type="button" class="secondary" onclick="showMyTicket(${Number(r.id)}, 'myTicketBox')">Ver mi boleto QR</button>${r.resultsPublished && r.finishTimeMs != null ? ` <button type="button" class="secondary" onclick="showCertificate(${Number(r.id)}, 'myCertBox')">Ver mi certificado</button>` : ''}` : `<button type="button" class="primary" onclick="showView('race'); loadRace(${Number(r.raceId)})">Pagar inscripción</button>`}
   </div>`).join('');
   box.innerHTML += '<div id="myCertBox"></div>';
@@ -1925,6 +1925,8 @@ async function loadOrganizer(onlyRender, boxSel) {
         <textarea id="reDesc-${Number(r.id)}" rows="2">${esc(r.description || '')}</textarea>
         <label class="muted">Fecha límite de inscripción (opcional)</label>
         <input id="reDeadline-${Number(r.id)}" type="date" value="${esc(r.registrationDeadline || '')}">
+        <label class="muted">Tallas de playera, separadas por coma (vacío = sin playera, no se pide talla)</label>
+        <input id="reSizes-${Number(r.id)}" value="${esc((r.shirtSizes || []).join(', '))}" placeholder="CH, M, G, XG">
         <label class="muted">Cupo máximo (vacío = sin límite)</label>
         <input id="reMax-${Number(r.id)}" type="number" min="1" max="100000" value="${r.maxRunners != null ? Number(r.maxRunners) : ''}">
         <label class="muted">Inscripciones</label>
@@ -2033,6 +2035,7 @@ async function saveRaceEdit(raceId) {
     infoOnly: !!($('#reInfoOnly-' + raceId) && $('#reInfoOnly-' + raceId).checked),
     infoText: ($('#reInfoText-' + raceId) ? $('#reInfoText-' + raceId).value.trim() : ''),
     distances,
+    shirtSizes: ($('#reSizes-' + raceId) ? $('#reSizes-' + raceId).value : '').split(',').map(s => s.trim()).filter(Boolean),
   };
   // Con la cuota ya pagada no hace falta elegir zona de nuevo (el
   // servidor no vuelve a cobrar); sin pagar, la zona es obligatoria.
@@ -2177,7 +2180,7 @@ async function loadRaceRegs(raceId) {
   const t = data.totals;
   // Kit (2026-12-09): Pendiente / Entregado + fecha. Boleto: el
   // organizador ve y comparte el QR de cualquier inscrito confirmado.
-  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}${r.origin === 'manual' ? ' <span class="muted">(manual)</span>' : (r.origin === 'onsite' ? ' <span class="muted">(en sitio)</span>' : '')}</td><td>${r.birthDate ? String(new Date(r.birthDate + 'T12:00:00').getFullYear()) : ''} años</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${r.kitDeliveredAt ? 'Entregado ' + esc(String(r.kitDeliveredAt).slice(0, 10)) : (r.status === 'completed' ? 'Pendiente' : '—')}</td><td>${r.status === 'completed' ? `<button type="button" onclick="showMyTicket(${Number(r.id)}, 'raceTicketBox-${Number(raceId)}')">Boleto</button>` : ''}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
+  const rows = (data.registrations || []).map(r => `<tr><td>${r.bib != null ? Number(r.bib) : '—'}</td><td>${esc(r.fullName)}${r.origin === 'manual' ? ' <span class="muted">(manual)</span>' : (r.origin === 'onsite' ? ' <span class="muted">(en sitio)</span>' : '')}</td><td>${r.birthDate ? (new Date().getFullYear() - new Date(r.birthDate + 'T12:00:00').getFullYear()) + ' años' : '—'}</td><td>${esc(r.gender)}</td><td>${esc(r.category)}</td><td>${esc(r.distanceLabel)}</td><td>${esc(r.shirtSize)}</td><td>${esc(r.whatsapp)}</td><td>${esc(r.emergencyName)} ${esc(r.emergencyPhone)}</td><td>${esc(r.status)}</td><td>${r.waiverAccepted ? 'Sí · ' + esc(String(r.waiverAcceptedAt || '').slice(0, 10)) + (r.waiverName ? ' · ' + esc(r.waiverName) : '') : 'Falta'}</td><td>${r.kitDeliveredAt ? 'Entregado ' + esc(String(r.kitDeliveredAt).slice(0, 10)) : (r.status === 'completed' ? 'Pendiente' : '—')}</td><td>${r.status === 'completed' ? `<button type="button" onclick="showMyTicket(${Number(r.id)}, 'raceTicketBox-${Number(raceId)}')">Boleto</button>` : ''}</td><td>${String(r.createdAt || '').slice(0, 10)}</td></tr>`).join('');
   box.innerHTML = `
     <p class="muted">Inscritos: ${Number(t.total || 0)} · Confirmados: ${Number(t.confirmed || 0)} · Pendientes: ${Number(t.pending || 0)} · Cobrado bruto ${fmtMxn(t.grossCollected)} · Clip ${fmtMxn(t.clipFees)} · Neto ${fmtMxn(t.net)} · Pendiente por cobrar ${fmtMxn(t.pendingPayout)} · Ya pagado ${fmtMxn(t.paidOut)}</p>
     <div style="overflow-x:auto"><table class="reg-table"><thead><tr><th>Dorsal</th><th>Nombre</th><th>Edad*</th><th>Género</th><th>Categoría</th><th>Distancia</th><th>Talla</th><th>WhatsApp</th><th>Contacto emergencia</th><th>Pago</th><th>Deslinde</th><th>Kit</th><th>Boleto</th><th>Fecha</th></tr></thead><tbody>${rows || '<tr><td colspan="14" class="muted">Todavía no hay inscritos.</td></tr>'}</tbody></table></div>
@@ -2210,8 +2213,7 @@ async function loadRaceRegs(raceId) {
         <select id="mrGender-${Number(raceId)}"><option value="M">Masculino</option><option value="F">Femenino</option></select>
         <label class="muted">Distancia</label>
         <select id="mrDistance-${Number(raceId)}">${(data.race.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} · $${raceDistPrice(d)}</option>`).join('')}</select>
-        <label class="muted">Talla de playera</label>
-        <select id="mrSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+${(data.race.shirtSizes || []).length ? `<label class="muted">Talla de playera</label><select id="mrSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>` : ''}
         <input id="mrWhatsapp-${Number(raceId)}" placeholder="WhatsApp (opcional)">
         <input id="mrEmName-${Number(raceId)}" placeholder="Contacto de emergencia — nombre">
         <input id="mrEmPhone-${Number(raceId)}" placeholder="Contacto de emergencia — teléfono">
@@ -2220,6 +2222,15 @@ async function loadRaceRegs(raceId) {
         <p><button type="button" class="primary" onclick="submitManualReg(${Number(raceId)})">Agregar corredor</button></p>
       </div>
       <p class="muted" id="manualRegStatus-${Number(raceId)}"></p>
+    </div>
+    <div class="sec-subcard" style="margin-top:10px">
+      <h4>Importar inscritos con dorsal ya asignado</h4>
+      <p class="muted">Para listas que ya existen (dorsales físicos ya entregados). Una línea por corredor: dorsal,nombre,sexo,categoria — sexo F o V. No pide fecha de nacimiento ni talla. Si un dorsal ya es de otra persona, no se carga nada.</p>
+      <label class="muted">Distancia</label>
+      <select id="impDistance-${Number(raceId)}">${(data.race.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)}</option>`).join('')}</select>
+      <textarea id="impCsv-${Number(raceId)}" rows="6" placeholder="dorsal,nombre,sexo,categoria&#10;7,MIA SARELY VILLANUEVA FLORES,F,Discapacidad"></textarea>
+      <p><input type="file" id="impCsvFile-${Number(raceId)}" accept=".csv,text/csv,text/plain"> <button type="button" class="primary" onclick="importRegistrationsCsv(${Number(raceId)})">Importar inscritos</button></p>
+      <p class="muted" id="impStatus-${Number(raceId)}"></p>
     </div>
     ${data.race.onsiteSale ? (data.onsiteFeePayment && data.onsiteFeePayment.status === 'pending' ? onsiteFeeBoxHtml(data.onsiteFeePayment, raceId) : `<div class="sec-subcard" style="margin-top:10px">
       <h4>Venta en sitio</h4>
@@ -2235,8 +2246,7 @@ async function loadRaceRegs(raceId) {
       <select id="osGender-${Number(raceId)}"><option value="M">Masculino</option><option value="F">Femenino</option></select>
       <label class="muted">Distancia</label>
       <select id="osDistance-${Number(raceId)}">${(data.race.distances || []).map(d => `<option value="${esc(d.label)}">${esc(d.label)} · $${raceDistPrice(d)}</option>`).join('')}</select>
-      <label class="muted">Talla de playera</label>
-      <select id="osSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+${(data.race.shirtSizes || []).length ? `<label class="muted">Talla de playera</label><select id="osSize-${Number(raceId)}">${(data.race.shirtSizes || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>` : ''}
       <input id="osEmName-${Number(raceId)}" placeholder="Contacto de emergencia — nombre">
       <input id="osEmPhone-${Number(raceId)}" placeholder="Contacto de emergencia — teléfono">
       <input id="osWaiver-${Number(raceId)}" placeholder="Nombre de quien firmó el deslinde en persona">
@@ -3319,6 +3329,19 @@ function toggleManualReg(raceId) {
   const box = $('#manualReg-' + raceId);
   if (box) box.classList.toggle('hidden');
 }
+async function importRegistrationsCsv(raceId) {
+  const st = $('#impStatus-' + raceId);
+  const fileEl = $('#impCsvFile-' + raceId);
+  let csv = ($('#impCsv-' + raceId) ? $('#impCsv-' + raceId).value : '').trim();
+  if (!csv && fileEl && fileEl.files && fileEl.files[0]) csv = await fileEl.files[0].text();
+  if (!csv) { if (st) st.textContent = 'Pega la lista o elige el archivo CSV.'; return; }
+  if (st) st.textContent = 'Importando…';
+  try {
+    const r = await api('/api/registration-import', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), distanceLabel: $('#impDistance-' + raceId) ? $('#impDistance-' + raceId).value : '', csv }) });
+    if (st) st.textContent = 'Importados: ' + Number(r.imported || 0) + (r.skipped ? ' · ya estaban: ' + Number(r.skipped) : '') + ' · total inscritos: ' + Number(r.total || 0) + '.';
+    loadRaceRegs(raceId);
+  } catch (e) { if (st) st.textContent = e.message || 'No se pudo importar.'; }
+}
 async function submitManualReg(raceId) {
   const st = $('#manualRegStatus-' + raceId);
   const body = {
@@ -3327,7 +3350,7 @@ async function submitManualReg(raceId) {
     birthDate: $('#mrBirth-' + raceId).value,
     gender: $('#mrGender-' + raceId).value,
     distanceLabel: $('#mrDistance-' + raceId).value,
-    shirtSize: $('#mrSize-' + raceId).value,
+    shirtSize: $('#mrSize-' + raceId) ? $('#mrSize-' + raceId).value : '',
     whatsapp: ($('#mrWhatsapp-' + raceId).value || '').trim(),
     emergencyName: ($('#mrEmName-' + raceId).value || '').trim(),
     emergencyPhone: ($('#mrEmPhone-' + raceId).value || '').trim(),
@@ -3356,7 +3379,7 @@ async function submitOnsiteSale(raceId) {
     birthDate: $('#osBirth-' + raceId).value,
     gender: $('#osGender-' + raceId).value,
     distanceLabel: $('#osDistance-' + raceId).value,
-    shirtSize: $('#osSize-' + raceId).value,
+    shirtSize: $('#osSize-' + raceId) ? $('#osSize-' + raceId).value : '',
     whatsapp: ($('#osWhatsapp-' + raceId).value || '').trim(),
     emergencyName: ($('#osEmName-' + raceId).value || '').trim(),
     emergencyPhone: ($('#osEmPhone-' + raceId).value || '').trim(),
