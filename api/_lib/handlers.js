@@ -4947,7 +4947,9 @@ async function createRace(store, user, body) {
   const seen = new Set();
   for (const d of distances) { if (seen.has(d.label.toLowerCase())) throw err(400, 'No repitas la distancia ' + d.label + '.'); seen.add(d.label.toLowerCase()); }
   const rawSizes = Array.isArray(body.shirtSizes) ? body.shirtSizes.map(s => String(s || '').trim()).filter(Boolean) : [];
-  const shirtSizes = rawSizes.length ? rawSizes.slice(0, 10) : ['CH', 'M', 'G', 'XG'];
+  // Sin tallas = sin playera: si el organizador manda la lista vacía
+  // a propósito, se respeta (2026-12-17, CICE sin playeras).
+  const shirtSizes = Array.isArray(body.shirtSizes) ? rawSizes.slice(0, 10) : ['CH', 'M', 'G', 'XG'];
   const maxRunners = body.maxRunners != null && body.maxRunners !== '' ? Number(body.maxRunners) : null;
   if (maxRunners != null && (!Number.isFinite(maxRunners) || maxRunners < 1 || maxRunners > 100000)) throw err(400, 'El cupo debe ser entre 1 y 100,000.');
   const startBib = body.startBib != null && body.startBib !== '' ? Number(body.startBib) : 1;
@@ -5021,6 +5023,11 @@ async function updateRace(store, user, body) {
       }
     }
     patch.distances = next;
+  }
+  if (body.shirtSizes !== undefined) {
+    if (!Array.isArray(body.shirtSizes)) throw err(400, 'Las tallas no son válidas.');
+    // Lista vacía = sin playera: el formulario deja de pedir talla.
+    patch.shirtSizes = body.shirtSizes.map(s => String(s || '').trim()).filter(Boolean).slice(0, 10);
   }
   if (body.maxRunners !== undefined) {
     const m = body.maxRunners === '' || body.maxRunners == null ? null : Number(body.maxRunners);
@@ -5210,7 +5217,7 @@ async function createRegistrationCheckout(store, user, body) {
   if (!birthDate) missing.push('Fecha de nacimiento');
   if (!['M', 'F'].includes(gender)) missing.push('Género');
   if (!distanceLabel) missing.push('Distancia');
-  if (!shirtSize) missing.push('Talla de playera');
+  if (!shirtSize && Array.isArray(race.shirtSizes) && race.shirtSizes.length) missing.push('Talla de playera');
   if (!whatsapp) missing.push('WhatsApp');
   if (!emergencyName) missing.push('Nombre del contacto de emergencia');
   if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
@@ -5555,7 +5562,7 @@ async function createManualRegistration(store, user, body) {
   if (!birthDate) missing.push('Fecha de nacimiento');
   if (!['M', 'F'].includes(gender)) missing.push('Género');
   if (!distanceLabel) missing.push('Distancia');
-  if (!shirtSize) missing.push('Talla de playera');
+  if (!shirtSize && Array.isArray(race.shirtSizes) && race.shirtSizes.length) missing.push('Talla de playera');
   if (!emergencyName) missing.push('Nombre del contacto de emergencia');
   if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
   if (!waiverName) missing.push('Nombre de quien firmó el deslinde en persona');
@@ -5581,6 +5588,87 @@ async function createManualRegistration(store, user, body) {
   const now = new Date().toISOString();
   const reg = await store.createRegistration({ raceId: race.id, userId, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: eff.price, clipFeeMxn: 0, totalMxn: eff.price, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'completed', bib, paidAt: now, waiverAccepted: true, waiverName, waiverAcceptedAt: now, athleteEmail: email, origin: 'manual' });
   return { status: 201, data: { registration: publicRegistration(reg) } };
+}
+
+
+// ---- Importar inscritos con dorsal ya asignado (2026-12-17, Orlan) ----
+// Para listas que ya existen en papel (ej. CICE: dorsales físicos ya
+// pegados e inscritos en el cronometraje QR). CSV pegado por el
+// organizador: dorsal,nombre,sexo,categoria (encabezado opcional).
+// Sexo acepta F/M/V/Femenil/Varonil. NO exige fecha de nacimiento,
+// talla, contacto ni deslinde (quedan vacíos / deslinde en "Falta");
+// precio $0 para no inventar cobro ni pago al organizador. Valida
+// TODO antes de insertar: dorsal duplicado dentro del CSV o contra
+// un inscrito distinto ya existente aborta sin cargar nada. Si el
+// mismo dorsal+nombre ya está cargado, se salta (reintento seguro).
+function parseRegistrationsCsv(text) {
+  const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const rows = []; const errors = [];
+  for (let i = 0; i < lines.length; i++) {
+    // CSV simple con comillas opcionales por campo.
+    const parts = [];
+    let cur = '', inQ = false;
+    for (const ch of lines[i]) {
+      if (ch === '"') { inQ = !inQ; continue; }
+      if ((ch === ',' || ch === ';') && !inQ) { parts.push(cur.trim()); cur = ''; continue; }
+      cur += ch;
+    }
+    parts.push(cur.trim());
+    if (i === 0 && !/^\d+$/.test(parts[0] || '')) continue; // encabezado
+    if (parts.length < 4) { errors.push('línea ' + (i + 1) + ': escribe dorsal,nombre,sexo,categoria'); continue; }
+    const bib = Number(parts[0]);
+    const fullName = String(parts[1] || '').trim().slice(0, 120);
+    const sexRaw = String(parts[2] || '').trim().toUpperCase();
+    const gender = ['F', 'FEMENIL', 'FEMENINO'].includes(sexRaw) ? 'F' : ['M', 'V', 'VARONIL', 'MASCULINO'].includes(sexRaw) ? 'M' : '';
+    const category = String(parts.slice(3).join(',') || '').trim().slice(0, 60);
+    if (!Number.isInteger(bib) || bib < 1 || bib > 99999) { errors.push('línea ' + (i + 1) + ': dorsal no válido'); continue; }
+    if (!fullName) { errors.push('línea ' + (i + 1) + ': falta el nombre'); continue; }
+    if (!gender) { errors.push('línea ' + (i + 1) + ': sexo no válido (usa F o V)'); continue; }
+    if (!category) { errors.push('línea ' + (i + 1) + ': falta la categoría'); continue; }
+    rows.push({ bib, fullName, gender, category });
+  }
+  return { rows, errors };
+}
+async function importRegistrations(store, user, body) {
+  requireOrganizer(user);
+  const race = await store.getRace(Number(body.raceId));
+  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
+  if (race.status === 'closed') throw err(400, 'La carrera está cerrada: no se pueden importar inscritos.');
+  const distLabel = String(body.distanceLabel || '').trim();
+  const dist = distLabel
+    ? (race.distances || []).find(d => String(d.label).toLowerCase() === distLabel.toLowerCase())
+    : (race.distances || [])[0];
+  if (!dist) throw err(400, 'Esa distancia no existe en esta carrera.');
+  const { rows, errors } = parseRegistrationsCsv(body.csv);
+  if (errors.length) throw err(400, 'No se cargó nada. Revisa el CSV: ' + errors.join('; ') + '.');
+  if (!rows.length) throw err(400, 'Pega la lista en formato dorsal,nombre,sexo,categoria.');
+  if (rows.length > 2000) throw err(400, 'Máximo 2,000 inscritos por importación.');
+  const seen = new Set();
+  for (const r of rows) {
+    if (seen.has(r.bib)) throw err(400, 'No se cargó nada: el dorsal ' + r.bib + ' viene repetido en la lista.');
+    seen.add(r.bib);
+  }
+  const regs = await store.listRegistrationsByRace(race.id);
+  const byBib = new Map(regs.filter(r => r.bib != null).map(r => [Number(r.bib), r]));
+  const norm = s => String(s || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const toCreate = []; let skipped = 0;
+  for (const r of rows) {
+    const existing = byBib.get(r.bib);
+    if (existing) {
+      if (norm(existing.fullName) === norm(r.fullName)) { skipped++; continue; }
+      throw err(400, 'No se cargó nada: el dorsal ' + r.bib + ' ya es de ' + existing.fullName + ' en esta carrera.');
+    }
+    toCreate.push(r);
+  }
+  const confirmed = regs.filter(r => r.status === 'completed');
+  if (race.maxRunners != null && confirmed.length + toCreate.length > Number(race.maxRunners)) throw err(400, 'No se cargó nada: la lista rebasa el cupo de la carrera.');
+  const now = new Date().toISOString();
+  const created = [];
+  for (const r of toCreate) {
+    created.push(await store.createRegistration({ raceId: race.id, userId: null, fullName: r.fullName, birthDate: null, gender: r.gender, distanceLabel: dist.label, priceMxn: 0, clipFeeMxn: 0, totalMxn: 0, shirtSize: '', whatsapp: '', emergencyName: '', emergencyPhone: '', category: r.category, status: 'completed', bib: r.bib, paidAt: now, waiverAccepted: false, waiverName: '', waiverAcceptedAt: null, athleteEmail: '', origin: 'manual' }));
+  }
+  return { status: 201, data: { ok: true, imported: created.length, skipped, total: regs.length + created.length, registrations: created.map(publicRegistration) } };
 }
 
 // POST /api/onsite-sale { raceId, fullName, birthDate, gender,
@@ -5623,7 +5711,7 @@ async function createOnsiteSale(store, user, body) {
   if (!birthDate) missing.push('Fecha de nacimiento');
   if (!['M', 'F'].includes(gender)) missing.push('Género');
   if (!distanceLabel) missing.push('Distancia');
-  if (!shirtSize) missing.push('Talla de playera');
+  if (!shirtSize && Array.isArray(race.shirtSizes) && race.shirtSizes.length) missing.push('Talla de playera');
   if (!emergencyName) missing.push('Nombre del contacto de emergencia');
   if (!emergencyPhone) missing.push('Teléfono del contacto de emergencia');
   if (!waiverName) missing.push('Nombre de quien firmó el deslinde en persona');
@@ -6874,6 +6962,7 @@ async function dispatch(route, req) {
     case 'registration-ticket': return registrationTicket(store, user, req.query);
     case 'kit-deliver': return kitDeliver(store, user, b);
     case 'registration-manual': return createManualRegistration(store, user, b);
+    case 'registration-import': return importRegistrations(store, user, b);
     case 'onsite-sale': return createOnsiteSale(store, user, b);
     case 'onsite-fee-status': return onsiteFeeStatus(store, user, b);
     case 'onsite-fee-create': return onsiteFeeCreate(store, user, b);
@@ -6925,4 +7014,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseTimingCode, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseRegistrationsCsv, parseTimingCode, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
