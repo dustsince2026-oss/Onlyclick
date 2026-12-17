@@ -5426,6 +5426,7 @@ async function loadPhotographer() {
     ${panelRow('upload', 'Subir fotos', "goPanelSection('gestion','secSubirFotos')")}
     ${panelRow('grid', 'Mis eventos', "goPanelSection('gestion','secMisEventos')")}
     ${me.isOwner ? panelRow('clock', 'Cronometraje QR', "goPanelSection('gestion','secCronometraje')") : ''}
+    ${me.isOwner ? panelRow('gear', 'Recuperar contraseña de cliente', "goPanelSection('gestion','secResetCliente')") : ''}
     ${panelRow('tag', 'Fotos vendidas', "goPanelSection('ventas')")}
     </div>
     <div class="panel-sec">MI TIENDA</div>
@@ -5731,6 +5732,17 @@ async function loadPhotographer() {
     <p class="muted">Prueba de tiempos con QR: eventos privados, sin inscripción pública ni pagos. Crea el evento, mete los corredores a mano (o genera los dorsales) y escanea los QR en la meta.</p>
     <div id="timingBox"><p class="muted">Cargando…</p></div>
     </div>` : ''}
+    ${me.isOwner ? `<div class="panel-sec" id="secResetCliente">Recuperar contraseña de cliente</div>
+    <div class="sec-card">
+    <p class="muted">Si a un cliente no le llega el correo para recuperar su contraseña, escribe aquí su correo, genera el enlace y pégaselo por WhatsApp. El enlace vale 1 hora; si se le vence, genera otro.</p>
+    <div class="sec-field"><label class="sec-label" for="ownerResetEmail">Correo del cliente</label><input id="ownerResetEmail" type="email" placeholder="cliente@correo.com" autocomplete="off"></div>
+    <div class="row"><button id="ownerResetGen" class="primary sec-btn-gold">Generar enlace</button></div>
+    <p id="ownerResetStatus" class="muted"></p>
+    <div id="ownerResetOut" style="display:none">
+      <div class="sec-field"><label class="sec-label" for="ownerResetLink">Enlace para pegar en WhatsApp</label><input id="ownerResetLink" readonly onclick="this.select()"></div>
+      <div class="row"><button id="ownerResetCopy" class="secondary">Copiar enlace</button></div>
+    </div>
+    </div>` : ''}
     </section>
     <section data-tabpanel="ventas">
     <h2 class="sec-title">Fotos vendidas</h2>
@@ -5865,6 +5877,27 @@ async function loadPhotographer() {
       catch (e) { alert(e.message); b.disabled = false; }
     });
   }
+  const ownerResetBtn = $('#ownerResetGen');
+  if (ownerResetBtn) ownerResetBtn.onclick = async () => {
+    const email = ($('#ownerResetEmail') || {}).value ? $('#ownerResetEmail').value.trim() : '';
+    const st = $('#ownerResetStatus');
+    if (!email.includes('@')) { if (st) st.textContent = 'Escribe el correo del cliente.'; return; }
+    ownerResetBtn.disabled = true;
+    if (st) st.textContent = 'Generando…';
+    try {
+      const r = await api('/api/owner-reset-link', { method: 'POST', body: JSON.stringify({ email }) });
+      $('#ownerResetLink').value = r.link;
+      $('#ownerResetOut').style.display = '';
+      if (st) st.textContent = 'Listo: enlace para ' + r.name + ' (' + r.email + '), vale 1 hora. Pégaselo por WhatsApp.';
+    } catch (e) { if (st) st.textContent = e.message; }
+    ownerResetBtn.disabled = false;
+  };
+  const ownerResetCopyBtn = $('#ownerResetCopy');
+  if (ownerResetCopyBtn) ownerResetCopyBtn.onclick = async () => {
+    const v = ($('#ownerResetLink') || {}).value || '';
+    try { await navigator.clipboard.writeText(v); ownerResetCopyBtn.textContent = 'Copiado ✓'; setTimeout(() => { ownerResetCopyBtn.textContent = 'Copiar enlace'; }, 2000); }
+    catch (_) { const i = $('#ownerResetLink'); if (i) { i.select(); document.execCommand('copy'); } }
+  };
   const dcSel = $('#dcEvent');
   if (dcSel) { dcSel.onchange = loadDcList; loadDcList(); }
   const dcGenBtn = $('#dcGenerate');
