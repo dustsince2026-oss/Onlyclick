@@ -55,7 +55,7 @@ const ROUTES = {
   'race-cover-upload': 'race-cover-upload',
   'registration-checkout-create': 'registration-checkout-create', 'registration-checkout-status': 'registration-checkout-status', 'registration-waiver': 'registration-waiver', 'my-registrations': 'my-registrations',
   'race-coupon-create': 'race-coupon-create', 'list-race-coupons': 'list-race-coupons', 'deactivate-race-coupon': 'deactivate-race-coupon', 'validate-race-coupon': 'validate-race-coupon',
-  'registration-ticket': 'registration-ticket', 'kit-deliver': 'kit-deliver', 'registration-manual': 'registration-manual',
+  'registration-ticket': 'registration-ticket', 'kit-deliver': 'kit-deliver', 'registration-manual': 'registration-manual', 'registration-import': 'registration-import',
   'onsite-sale': 'onsite-sale',
   // Cuota de venta en sitio por Clip (2026-12-09).
   'onsite-fee-status': 'onsite-fee-status', 'onsite-fee-create': 'onsite-fee-create',
