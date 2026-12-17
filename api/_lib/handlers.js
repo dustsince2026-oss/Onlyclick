@@ -923,6 +923,22 @@ async function requestPasswordReset(store, body) {
   return { status: 200, data: { ok: true } };
 }
 
+// Herramienta del dueño (2026-12-17): genera el enlace de recuperación
+// de un cliente para pegarlo por WhatsApp, cuando el correo no le llega
+// (spam). Reutiliza el mismo token firmado de 1 hora del correo; solo
+// el dueño puede generarlo. Ojo: el token no es de un solo uso (igual
+// que el del correo), por eso caduca en 1 hora.
+async function ownerResetLink(store, user, body) {
+  requireOwner(user);
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!email.includes('@')) throw err(400, 'Escribe el correo del cliente.');
+  const target = await store.findUserByEmail(email);
+  if (!target) throw err(404, 'No hay ninguna cuenta con ese correo. Revisa que esté bien escrito.');
+  const token = signResetToken(target.id);
+  const base = (process.env.PUBLIC_URL || 'https://onlyclick.com.mx').replace(/\/$/, '');
+  return { status: 200, data: { ok: true, name: target.name, email: target.email, link: `${base}/?reset=${token}`, expiresMinutes: 60 } };
+}
+
 async function resetPassword(store, body) {
   const userId = verifyResetToken(String(body.token || ''));
   if (!userId) throw err(400, 'El enlace no es válido o ya venció. Pide uno nuevo.');
@@ -6747,6 +6763,7 @@ async function dispatch(route, req) {
     case 'login': return login(store, b);
     case 'password-forgot': return requestPasswordReset(store, b);
     case 'password-reset': return resetPassword(store, b);
+    case 'owner-reset-link': return ownerResetLink(store, user, b);
     case 'auth-status': return authStatus(store, req.token);
     // Recompensas (2026-11-20): referidos + primeros 100 atletas.
     case 'rewards': { requireUser(user); return { status: 200, data: await getRewards(store, user) }; }
