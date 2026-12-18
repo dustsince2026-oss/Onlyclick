@@ -94,8 +94,24 @@ function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&qu
 // por las del álbum (?event=: título, descripción, url e IMAGEN de la
 // portada, con sus dimensiones reales cuando se conocen). Si alguna
 // etiqueta no está en el HTML, se deja como está (no rompe).
+// Vista previa del subdominio de inscripciones (2026-12-17): al mandar
+// el link de carreras.onlyclick.com.mx por WhatsApp salía la tarjeta de
+// fotos ("Encuentra tus fotos por dorsal") porque public/index.html trae
+// esas etiquetas para todos los dominios. Solo ese host cambia; el
+// dominio principal y las tiendas de fotógrafo (*.onlyclick.com.mx)
+// quedan como están.
+const CARRERAS_OG = {
+  siteName: 'OnlyClick Carreras',
+  title: 'OnlyClick Carreras — Inscríbete a tu carrera',
+  description: 'Inscripciones en línea a carreras: aparta tu lugar, recibe tu QR para recoger tu kit y consulta tu dorsal. Inscríbete en minutos.',
+  url: 'https://carreras.onlyclick.com.mx/',
+  image: 'https://carreras.onlyclick.com.mx/fondo-carreras.jpg',
+  imageWidth: 1600,
+  imageHeight: 800,
+};
 function injectOg(html, og) {
   let out = String(html);
+  if (og.siteName) out = out.replace(/(<meta property="og:site_name" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.siteName) + p2);
   out = out.replace(/(<meta property="og:title" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.title) + p2);
   out = out.replace(/(<meta property="og:description" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.description) + p2);
   out = out.replace(/(<meta property="og:url" content=")[^"]*(")/, (m, p1, p2) => p1 + escAttr(og.url) + p2);
@@ -228,9 +244,13 @@ const server = http.createServer(async (req, res) => {
     // de siempre. Sin caché agresiva: cada link tiene sus propias
     // etiquetas y Facebook debe leer las nuevas. Si algo falla, cae al
     // envío normal de abajo (la página nunca se rompe).
-    if (path.basename(file) === 'index.html' && (query.ref || query.event)) {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase().split(':')[0];
+    const esCarreras = host === 'carreras.onlyclick.com.mx';
+    if (path.basename(file) === 'index.html' && (query.ref || query.event || esCarreras)) {
       try {
-        const og = query.event ? await ogMetaForEvent(query.event) : await ogMetaForRef(query.ref, undefined, query.compartir);
+        const og = query.event ? await ogMetaForEvent(query.event)
+          : query.ref ? await ogMetaForRef(query.ref, undefined, query.compartir)
+          : CARRERAS_OG;
         const html = injectOg(fs.readFileSync(file, 'utf8'), og);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=0, no-cache' });
         return res.end(html);
