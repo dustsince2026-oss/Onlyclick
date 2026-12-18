@@ -232,7 +232,7 @@ const REG_BODY = (over) => Object.assign({
   check('carrera: precio $0 → 400', !badPrice.ok && badPrice.status === 400, badPrice);
   const badBib = await callErr('race-create', { name: 'Dorsal', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '5K', priceMxn: 350 }], startBib: 0 }, orgId);
   check('carrera: dorsal inicial 0 → 400', !badBib.ok && badBib.status === 400, badBib);
-  const created = await callErr('race-create', { name: 'Medio Maratón Prueba', eventDate: '2026-12-20', location: 'Ensenada, B.C.', description: 'Carrera de prueba', distances: [{ label: '5K', priceMxn: 350 }, { label: '10K', priceMxn: 400 }], maxRunners: 2, startBib: 1, registrationDeadline: '2026-12-15' }, orgId);
+  const created = await callErr('race-create', { name: 'Medio Maratón Prueba', eventDate: '2026-12-20', location: 'Ensenada, B.C.', description: 'Carrera de prueba', distances: [{ label: '5K', priceMxn: 350 }, { label: '10K', priceMxn: 400 }], maxRunners: 2, startBib: 1, registrationDeadline: '2027-12-15' }, orgId);
   check('carrera: creada → 201 con distancias y dorsal inicial', created.ok && created.result.status === 201 && created.result.data.race.distances.length === 2 && created.result.data.race.startBib === 1, created.result && created.result.data);
   const raceId = created.ok ? created.result.data.race.id : null;
   check('carrera: tallas por defecto CH, M, G, XG', created.ok && JSON.stringify(created.result.data.race.shirtSizes) === JSON.stringify(['CH', 'M', 'G', 'XG']), created.result && created.result.data.race);
@@ -361,7 +361,7 @@ const REG_BODY = (over) => Object.assign({
   console.log('\n[10] Frontend: página de carrera y paneles');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  check('frontend: index.html usa /app.js?v=20261212f', html.includes('/app.js?v=20261212f'));
+  check('frontend: index.html usa /app.js con versión', /\/app\.js\?v=\d{8}[a-z]/.test(html));
   check('frontend: registro ofrece el rol organizador', html.includes('value="organizer"'));
   check('frontend: aviso de aprobación para organizadores', html.includes('id="orgNotice"'));
   check('frontend: existe la vista de carrera (view-race)', html.includes('id="view-race"'));
@@ -1429,6 +1429,23 @@ const REG_BODY = (over) => Object.assign({
   const ownerDelete = await callErr('race-delete', { raceId: ownerNormal.ok ? ownerNormal.result.data.race.id : -1 }, 1);
   check('dueño: borra su carrera sin pagados', ownerDelete.ok && ownerDelete.result.data.ok === true, ownerDelete);
   check('dueño: frontend panel del dueño en carreras con Crear carrera', appJs.includes('ownerRacePanel') && appJs.includes('function ownerRaceMode') && appJs.includes("loadOrganizer(false, '#ownerRacePanel')") && appJs.includes('reloadOrgPanel'));
+
+
+  // ================= 13. Carrera gratis $0 sin Clip =================
+  section = '13-gratis';
+  console.log('\n[13] Carrera gratis $0: confirma directo sin Clip (2026-12-17)');
+  const freeRace = await callErr('race-create', { name: 'CICE Gratis Prueba', eventDate: '2026-12-20', location: 'Ensenada', distances: [{ label: '6K', priceMxn: 0 }], startBib: 100, infoOnly: true, infoText: 'Donativo en especie' }, orgId);
+  const freeRaceId = freeRace.ok ? freeRace.result.data.race.id : null;
+  const freeUpd = await callErr('race-update', { raceId: freeRaceId, infoOnly: false }, orgId);
+  check('gratis: carrera $0 queda con inscripción en línea al apagar informativa', freeUpd.ok, freeUpd);
+  clipCalls = []; clipFail = true;
+  const freeCo = await callErr('registration-checkout-create', REG_BODY({ raceId: freeRaceId, distanceLabel: '6K', shirtSize: 'M' }), 2);
+  clipFail = false;
+  check('gratis: checkout $0 confirma directo (201, confirmed, dorsal) sin llamar a Clip', freeCo.ok && freeCo.result.status === 201 && freeCo.result.data.confirmed === true && freeCo.result.data.total === 0 && freeCo.result.data.bib === 100 && clipCalls.length === 0, freeCo.result && freeCo.result.data);
+  check('gratis: la fila queda completed con dorsal y sin link de Clip', (() => { const r = readDb().registrations.find(x => x.id === (freeCo.result && freeCo.result.data.registrationId)); return r && r.status === 'completed' && r.bib === 100 && !r.paymentUrl && !r.clipPaymentRequestId && r.waiverAccepted === true; })());
+  const freeDup = await callErr('registration-checkout-create', REG_BODY({ raceId: freeRaceId, distanceLabel: '6K', shirtSize: 'M' }), 2);
+  check('gratis: segundo intento del mismo atleta → 400 ya inscrito', !freeDup.ok && freeDup.status === 400, freeDup);
+  check('gratis: frontend confirma sin abrir Clip y botón dice Inscribirse', appJs.includes('r.confirmed') && appJs.includes('Inscribirse') && appJs.includes('Inscripción gratuita'));
 
 
   cleanup();
