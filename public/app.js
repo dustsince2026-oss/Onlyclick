@@ -713,6 +713,35 @@ function showTipModal(clabe, name) {
   };
 }
 
+
+// ---- Elección de método de pago (2026-12-18, cargo Oxxo) ----
+// El cliente elige en NUESTRA página: tarjeta (sin cargo, al instante)
+// u Oxxo/efectivo (+$5 MXN por la comisión fija de Clip en efectivo,
+// confirmación hasta 48 h). El servidor crea el link de Clip
+// restringido a ese método y con el total ya con cargo si es Oxxo.
+// Devuelve 'card' | 'oxxo' | null (canceló).
+const OXXO_SURCHARGE_MXN = 5;
+function fmtMxn(n) { return '$' + Number(n || 0).toFixed(2).replace(/\.00$/, ''); }
+function choosePaymentMethod(totalMxn) {
+  return new Promise((resolve) => {
+    const total = Number(totalMxn || 0);
+    const m = document.createElement('div');
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
+    m.innerHTML = `<div style="background:#17171c;color:#fff;border:1px solid #2a2a30;border-radius:12px;padding:20px;max-width:360px;width:100%">
+      <p style="margin-top:0"><strong>¿Cómo quieres pagar?</strong></p>
+      <button id="payCard" class="primary" style="width:100%;margin-bottom:10px">💳 Tarjeta · ${fmtMxn(total)} MXN<br><span style="font-weight:normal;font-size:13px">Se confirma al instante</span></button>
+      <button id="payOxxo" class="secondary" style="width:100%;margin-bottom:10px">💵 Oxxo / efectivo · ${fmtMxn(total + OXXO_SURCHARGE_MXN)} MXN<br><span style="font-weight:normal;font-size:13px">Cargo por pago en Oxxo: $5 · tarda hasta 48 h en confirmarse</span></button>
+      <button id="payCancel" style="width:100%">Cancelar</button>
+    </div>`;
+    document.body.appendChild(m);
+    const done = (v) => { m.remove(); resolve(v); };
+    m.querySelector('#payCard').onclick = () => done('card');
+    m.querySelector('#payOxxo').onclick = () => done('oxxo');
+    m.querySelector('#payCancel').onclick = () => done(null);
+    m.onclick = (e) => { if (e.target === m) done(null); };
+  });
+}
+
 // ---- Descarga real: un solo botón "Guardar" / "Pagar y descargar" ----
 // Gratis: registra la descarga en el servidor y dispara el <a> de mismo
 // origen con download (Chrome Android guarda en Descargas / galería).
@@ -739,7 +768,9 @@ async function savePhoto(photo, freeMode, priceMxn) {
     if (!photo.owned) {
       if (freeMode) await api('/api/claim', { method: 'POST', body: JSON.stringify({ photoIds: [photo.id] }) });
       else {
-        const r = await api('/api/checkout-create', { method: 'POST', body: JSON.stringify({ photoId: photo.id }) });
+        const paymentMethod = await choosePaymentMethod(price);
+        if (!paymentMethod) { btns.forEach(b => { b.disabled = false; b.textContent = 'Pagar y descargar · $' + price + ' MXN'; }); return; }
+        const r = await api('/api/checkout-create', { method: 'POST', body: JSON.stringify({ photoId: photo.id, paymentMethod }) });
         if (r.paid) { /* ya era tuya: seguir a descargar */ }
         else if (r.checkoutUrl) {
           btns.forEach(b => { b.textContent = 'Abriendo pago seguro…'; });
@@ -1577,8 +1608,22 @@ async function submitRegistration(e) {
     if (btn) btn.disabled = false;
     return;
   }
+  // Método de pago: tarjeta sin cargo u Oxxo +$5 (carrera gratis no
+  // pregunta: no pasa por Clip).
+  let paymentMethod = 'card';
+  const distSel = currentRace && (currentRace.distances || []).find(x => String(x.label) === $('#regDistance').value);
+  if (distSel) {
+    let effPrice = raceDistPrice(distSel);
+    if (regCoupon) effPrice = Math.round(effPrice * (1 - Number(regCoupon.discountPercent) / 100) * 100) / 100;
+    const gross = regGrossUp(effPrice);
+    if (gross.total > 0) {
+      paymentMethod = await choosePaymentMethod(gross.total);
+      if (!paymentMethod) { if (btn) btn.disabled = false; return; }
+    }
+  }
   if (st) st.textContent = 'Generando tu link de pago…';
   const body = {
+    paymentMethod,
     raceId: currentRace.id,
     fullName: $('#regName').value.trim(),
     birthDate: $('#regBirth').value,
@@ -3537,7 +3582,7 @@ function renderCartView() {
     <p class="muted">Pagas una sola vez con Clip.</p>
     <div class="pay-methods">
       <div class="pay-row"><span>💳 Tarjeta de crédito o débito</span><span class="pay-time ok">al instante</span></div>
-      <div class="pay-row"><span>💵 Efectivo en tienda (OXXO, 7-Eleven y más)</span><span class="pay-time">hasta 48 h</span></div>
+      <div class="pay-row"><span>💵 Efectivo en tienda (OXXO, 7-Eleven y más) · cargo por pago en Oxxo: $5</span><span class="pay-time">hasta 48 h</span></div>
     </div></div>`;
   box.querySelectorAll('[data-rmcart]').forEach(b => b.onclick = () => { removeFromCart(Number(b.dataset.rmcart)); renderCartView(); });
   box.querySelectorAll('[data-rmpackage]').forEach(b => b.onclick = () => {
@@ -3565,10 +3610,12 @@ async function checkoutCart() {
   if (!token) { alert('Inicia sesión para pagar tu carrito.'); showView('account'); return; }
   const t = cartTotals(cart, cartCode ? cartCode.percent : 0);
   if (t.total > CART_MAX_TOTAL) { alert('El total supera el límite de $' + CART_MAX_TOTAL + ' MXN por pago de Clip. Divide tu compra en dos.'); return; }
+  const paymentMethod = await choosePaymentMethod(t.total);
+  if (!paymentMethod) return;
   const btn = $('#cartPay');
   if (btn) { btn.disabled = true; btn.textContent = 'Abriendo pago seguro…'; }
   try {
-    const r = await api('/api/checkout-create-cart', { method: 'POST', body: JSON.stringify({ photoIds: cart.map(x => x.id), code: cartCode ? cartCode.code : undefined }) });
+    const r = await api('/api/checkout-create-cart', { method: 'POST', body: JSON.stringify({ photoIds: cart.map(x => x.id), code: cartCode ? cartCode.code : undefined, paymentMethod }) });
     if (r.paid) { clearCart(); alert('¡Listo! Esas fotos ya eran tuyas.'); showView('myphotos'); return; }
     if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
     throw new Error('No se pudo crear el pago con Clip.');
