@@ -1495,7 +1495,7 @@ async function loadRace(raceId) {
         <input id="regWaiverName" placeholder="Nombre completo de quien firma el deslinde" value="${esc(me.name || '')}" required>
       </div>
       <p id="regBreakdown" class="muted"></p>
-      <button class="primary" type="submit">Pagar inscripción</button>
+      <button class="primary" type="submit" id="regSubmitBtn">Pagar inscripción</button>
       <p class="muted" id="regStatus"></p>
     </form>`;
   }
@@ -1529,6 +1529,14 @@ function updateRegTotal() {
   let effPrice = raceDistPrice(d);
   if (regCoupon) effPrice = Math.round(effPrice * (1 - Number(regCoupon.discountPercent) / 100) * 100) / 100;
   const b = regGrossUp(effPrice);
+  // Carrera gratis (2026-12-17): sin Clip, el botón confirma directo.
+  const btn = $('#regSubmitBtn');
+  if (b.total <= 0) {
+    out.textContent = 'Inscripción gratuita: no pagas nada en línea.';
+    if (btn) btn.textContent = 'Inscribirse';
+    return;
+  }
+  if (btn) btn.textContent = 'Pagar inscripción';
   out.textContent = 'Inscripción $' + b.price.toFixed(2) + (regCoupon ? ' (cupón ' + regCoupon.code + ' −' + Number(regCoupon.discountPercent) + '%)' : '') + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
 }
 // Cupón de inscripción (2026-12-09): se valida en el servidor; aquí
@@ -1586,6 +1594,14 @@ async function submitRegistration(e) {
   };
   try {
     const r = await api('/api/registration-checkout-create', { method: 'POST', body: JSON.stringify(body) });
+    // Carrera gratis (2026-12-17): total $0 se confirma directo sin
+    // Clip; el servidor devuelve confirmed + dorsal. Se recarga la
+    // carrera para mostrar "¡Ya estás inscrito!" con su QR.
+    if (r.confirmed) {
+      if (st) st.textContent = '¡Inscripción confirmada! Tu dorsal es el ' + Number(r.bib) + '.';
+      loadRace(currentRace.id);
+      return;
+    }
     if (st) st.textContent = 'Abriendo Clip para pagar $' + Number(r.total).toFixed(2) + ' MXN…';
     window.open(r.checkoutUrl, '_blank', 'noopener');
   } catch (err) {
