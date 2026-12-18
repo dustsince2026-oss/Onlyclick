@@ -96,6 +96,19 @@ async function isPhotoOwner(user, p, ev) {
 // el reparto por foto es una aproximación (diferencia de centavos) que el
 // dueño aceptó. Las descargas gratis ($0) no generan comisión ni pago.
 const CLIP_FEE_RATE = 0.0406;
+// Cargo por pago en Oxxo/efectivo (Orlan, 2026-12-18): Clip cobra en
+// efectivo una comisión FIJA extra ($4 + IVA) además del %, y la
+// confirmación tarda hasta 48 h. El cliente que elige Oxxo paga $5
+// más, con desglose visible antes de pagar; con tarjeta no cambia
+// nada. El cargo NO entra al reparto del fotógrafo/organizador: se
+// guarda baseAmount = monto sin cargo y el reparto se calcula sobre
+// esa base (el extra queda para cubrir la comisión fija de Clip).
+const OXXO_SURCHARGE_MXN = 5;
+// Método elegido por el cliente en NUESTRA página: 'oxxo' (efectivo en
+// tienda) o 'card' (default: clientes viejos sin el campo pagan con
+// tarjeta, nunca efectivo sin cargo).
+function normalizePaymentMethod(v) { return ['oxxo','cash','efectivo'].includes(String(v||'').trim().toLowerCase()) ? 'oxxo' : 'card'; }
+function oxxoSurchargeFor(method) { return method === 'oxxo' ? OXXO_SURCHARGE_MXN : 0; }
 const ORLAN_FEE_RATE = 0.10;
 const PAYOUT_DUE_HOURS = 72;
 
@@ -431,7 +444,7 @@ function splitDownload(d) {
   // OJO: Number(null) es 0 y pasa isFinite, así que NULL no puede
   // evaluarse solo con isFinite — se exige valor no nulo.
   const rate = (d.commissionRate != null && Number.isFinite(Number(d.commissionRate))) ? Number(d.commissionRate) : ORLAN_FEE_RATE;
-  const normal = (d.baseAmount != null && Number(d.baseAmount) > amt)
+  const normal = (d.baseAmount != null && Number(d.baseAmount) !== amt)
     ? splitRewardSale(amt, Number(d.baseAmount), rate)
     : splitSale(amt, rate);
   if (!d.commissionFree) return normal;
@@ -2997,8 +3010,17 @@ function isClip400(e) { return !!e && (e.clipStatus === 400 || /Clip \(400\)/.te
 // cuenta para internacionales; si Clip lo rechazara con 400, el intento 3
 // crea el link sin ese campo y el cobro sale igual que antes.
 async function createClipLink(opts) {
-  const payMethods = { payment_method_types: ['credit', 'debit', 'cash'], international_enabled: true };
-  const payMethodsLegacy = { payment_method_types: ['credit', 'debit', 'cash'] };
+  // Método restringido por link (2026-12-18, cargo Oxxo): el cliente
+  // elige en nuestra página y el link de Clip SOLO acepta ese método,
+  // para que nadie pague en efectivo un link cobrado como tarjeta (ni
+  // al revés). Sin método (planes, cuota de venta en sitio) queda como
+  // antes: tarjeta + efectivo.
+  const method = opts && opts.paymentMethod ? normalizePaymentMethod(opts.paymentMethod) : null;
+  const types = method === 'oxxo' ? ['cash'] : method === 'card' ? ['credit', 'debit'] : ['credit', 'debit', 'cash'];
+  const payMethods = method === 'oxxo'
+    ? { payment_method_types: types }
+    : { payment_method_types: types, international_enabled: true };
+  const payMethodsLegacy = { payment_method_types: types };
   const attempts = [
     { ...opts, custom_payment_options: payMethods, expires_at: clipExpiresAt() },
     { ...opts, custom_payment_options: payMethods },
@@ -3048,6 +3070,9 @@ async function createCheckout(store, user, body) {
     amount = Math.round((price - codeDiscount) * 100) / 100;
     if (amount <= 0) throw err(400, 'Ese código deja la foto en $0 y no se puede cobrar. Pídele a Orlan un código con menos descuento.');
   }
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+  const oxxoSurcharge = oxxoSurchargeFor(paymentMethod);
+  const totalAmount = Math.round((amount + oxxoSurcharge) * 100) / 100;
   // Reutilizar un link pendiente vigente para no crear links de más.
   // Con código: solo si el pendiente ya lleva EL MISMO monto con
   // descuento (si se creó sin código, su monto es otro y se crea un link
@@ -3056,8 +3081,8 @@ async function createCheckout(store, user, body) {
   if (pending && pending.status === 'pending' && pending.clipPaymentRequestId) {
     try {
       const cur = await clip.getCheckout(pending.clipPaymentRequestId);
-      if (cur && (cur.status === 'CHECKOUT_CREATED' || cur.status === 'CHECKOUT_PENDING') && Number(pending.amount) === amount) {
-        return { status: 200, data: { checkoutUrl: cur.payment_request_url, paymentRequestId: cur.payment_request_id, amount: pending.amount, discountCode: discountRow ? discountRow.code : null, codeDiscount } };
+      if (cur && (cur.status === 'CHECKOUT_CREATED' || cur.status === 'CHECKOUT_PENDING') && Number(pending.amount) === totalAmount) {
+        return { status: 200, data: { checkoutUrl: cur.payment_request_url, paymentRequestId: cur.payment_request_id, amount: pending.amount, paymentMethod, oxxoSurcharge, discountCode: discountRow ? discountRow.code : null, codeDiscount } };
       }
       await store.updatePaymentStatus(pending.id, { status: clipStatusToPayment(cur.status) });
     } catch (_) { /* si Clip falla al consultar, se crea un link nuevo */ }
@@ -3065,7 +3090,8 @@ async function createCheckout(store, user, body) {
   const ref = makeExternalRef(photo.id, user.id);
   const base = publicBase();
   const created = await createClipLink({
-    amount,
+    amount: totalAmount,
+    paymentMethod,
     currency: 'MXN',
     purchase_description: ('Foto OnlyClick — ' + ev.name + ' — ' + displayNameFor(await store.findUserById(photoOwnerId(photo, ev))) + ' — dorsal ' + ((photo.bibs || []).join(', ') || 'sin dorsal')).slice(0, 255),
     redirection_url: {
@@ -3081,10 +3107,12 @@ async function createCheckout(store, user, body) {
     clipPaymentRequestId: created.payment_request_id,
     externalReference: ref,
     userId: user.id, photoId: photo.id, eventId: ev.id,
-    amount, currency: 'MXN', status: 'pending',
+    amount: totalAmount, currency: 'MXN', status: 'pending',
     // Cupón de recompensa: se guarda el precio SIN descuento para que
-    // el reparto le pague al fotógrafo como si no hubiera cupón.
-    baseAmount: discountRow && discountRow.eventId == null ? price : null,
+    // el reparto le pague al fotógrafo como si no hubiera cupón. Con
+    // Oxxo se guarda el monto SIN el cargo de $5: el fotógrafo cobra
+    // igual que con tarjeta y el extra cubre la comisión fija de Clip.
+    baseAmount: discountRow && discountRow.eventId == null ? price : (oxxoSurcharge ? amount : null),
     discountCodeId: discountRow ? discountRow.id : null,
   });
   // Atar el checkout al código (sin quemarlo todavía: solo se marca
@@ -3092,7 +3120,7 @@ async function createCheckout(store, user, body) {
   if (discountRow) {
     try { await store.setDiscountCodePaymentRequest(discountRow.id, created.payment_request_id); } catch (_) {}
   }
-  return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentId: payment.id, amount, price, discountCode: discountRow ? discountRow.code : null, codeDiscount } };
+  return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentId: payment.id, amount: totalAmount, price, paymentMethod, oxxoSurcharge, discountCode: discountRow ? discountRow.code : null, codeDiscount } };
 }
 
 // POST /api/checkout-create-cart { photoIds: [...] } — crea UN solo link
@@ -3155,11 +3183,15 @@ async function createCartCheckout(store, user, body) {
   }
   const totals = cartTotals(toPay.map(t => ({ id: t.id, price: t.price })), discountRow ? Number(discountRow.discountPercent) : 0);
   if (totals.total <= 0) throw err(400, 'El total no es válido.');
-  if (totals.total > CART_MAX_TOTAL) throw err(400, 'El total ($' + totals.total + ' MXN) supera el límite de $' + CART_MAX_TOTAL + ' MXN por pago de Clip. Divide tu compra en dos carritos.');
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+  const oxxoSurcharge = oxxoSurchargeFor(paymentMethod);
+  const totalAmount = Math.round((totals.total + oxxoSurcharge) * 100) / 100;
+  if (totalAmount > CART_MAX_TOTAL) throw err(400, 'El total ($' + totalAmount + ' MXN) supera el límite de $' + CART_MAX_TOTAL + ' MXN por pago de Clip. Divide tu compra en dos carritos.');
   const base = publicBase();
   const firstRef = makeCartRef(user.id, 0);
   const created = await createClipLink({
-    amount: totals.total,
+    amount: totalAmount,
+    paymentMethod,
     currency: 'MXN',
     purchase_description: ('OnlyClick: ' + toPay.length + (toPay.length === 1 ? ' foto' : ' fotos')).slice(0, 255),
     redirection_url: {
@@ -3178,16 +3210,20 @@ async function createCartCheckout(store, user, body) {
   let refIndex = 0;
   const addRow = async (photoId, amount, baseAmount) => {
     const it = toPay.find(t => t.id === photoId);
+    // Cargo Oxxo: va completo en la primera fila, con baseAmount sin
+    // cargo para que el fotógrafo de esa foto cobre igual que con
+    // tarjeta (el extra no entra a su reparto).
+    const rowSurcharge = refIndex === 0 ? oxxoSurcharge : 0;
     rows.push(await store.createPayment({
       clipPaymentRequestId: created.payment_request_id,
       // La primera fila lleva la referencia del regreso desde Clip; las
       // demás llevan su propio índice para no chocar entre sí.
       externalReference: refIndex === 0 ? firstRef : makeCartRef(user.id, refIndex),
       userId: user.id, photoId, eventId: it.eventId,
-      amount, currency: 'MXN', status: 'pending',
+      amount: Math.round((amount + rowSurcharge) * 100) / 100, currency: 'MXN', status: 'pending',
       // Cupón de recompensa: se guarda el precio SIN descuento para
       // que el reparto le pague al fotógrafo como si no hubiera cupón.
-      baseAmount: discountRow && discountRow.eventId == null ? baseAmount : null,
+      baseAmount: discountRow && discountRow.eventId == null ? baseAmount : (rowSurcharge ? amount : null),
       discountCodeId: discountRow ? discountRow.id : null,
     }));
     refIndex++;
@@ -3201,7 +3237,7 @@ async function createCartCheckout(store, user, body) {
   if (discountRow) {
     try { await store.setDiscountCodePaymentRequest(discountRow.id, created.payment_request_id); } catch (_) {}
   }
-  return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentIds: rows.map(r => r.id), amount: totals.total, subtotal: totals.subtotal, discount: totals.discount, codeDiscount: totals.codeDiscount, codePercent: totals.codePercent, discountCode: discountRow ? discountRow.code : null, photoIds: toPay.map(t => t.id), alreadyPaid, packages: totals.packages, lines: totals.lines } };
+  return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentIds: rows.map(r => r.id), amount: totalAmount, paymentMethod, oxxoSurcharge, subtotal: totals.subtotal, discount: totals.discount, codeDiscount: totals.codeDiscount, codePercent: totals.codePercent, discountCode: discountRow ? discountRow.code : null, photoIds: toPay.map(t => t.id), alreadyPaid, packages: totals.packages, lines: totals.lines } };
 }
 
 // GET /api/checkout-return?ref=...&photoId=... — Clip redirige aquí
@@ -5270,6 +5306,10 @@ async function createRegistrationCheckout(store, user, body) {
     ? Math.round(Number(eff.price) * (1 - Number(couponRow.discountPercent) / 100) * 100) / 100
     : eff.price;
   const b = grossUpRegTotal(discountedPrice);
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+  // Carrera gratis: no pasa por Clip, no hay cargo Oxxo.
+  const oxxoSurcharge = b.total > 0 ? oxxoSurchargeFor(paymentMethod) : 0;
+  const totalAmount = Math.round((b.total + oxxoSurcharge) * 100) / 100;
   const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
   // Carrera GRATIS (2026-12-17, CICE $0 con donativo en especie): Clip
@@ -5285,7 +5325,8 @@ async function createRegistrationCheckout(store, user, body) {
   let link;
   try {
     link = await createClipLink({
-      amount: b.total,
+      amount: totalAmount,
+      paymentMethod,
       currency: 'MXN',
       purchase_description: ('Inscripción ' + race.name + ' - ' + dist.label + ' (OnlyClick)').slice(0, 255),
       redirection_url: { success: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1', error: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1', default: base + '/api/checkout-return?ref=' + encodeURIComponent(ref) + '&race=1' },
@@ -5297,8 +5338,8 @@ async function createRegistrationCheckout(store, user, body) {
     throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
   }
   if (!link || !link.payment_request_url) throw err(502, 'No se pudo generar el link de pago de Clip. Inténtalo de nuevo.');
-  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: b.total, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString(), raceCouponId: couponRow ? couponRow.id : null, couponCode: couponRow ? couponRow.code : '' });
-  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: eff.earlyActive, couponCode: couponRow ? couponRow.code : null, couponDiscountPercent: couponRow ? Number(couponRow.discountPercent) : 0 } };
+  const reg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: b.price, clipFeeMxn: b.clipFee, totalMxn: totalAmount, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: link.payment_request_id, paymentUrl: link.payment_request_url, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString(), raceCouponId: couponRow ? couponRow.id : null, couponCode: couponRow ? couponRow.code : '' });
+  return { status: 201, data: { registrationId: reg.id, checkoutUrl: link.payment_request_url, price: b.price, clipFee: b.clipFee, total: totalAmount, paymentMethod, oxxoSurcharge, distanceLabel: dist.label, earlyActive: eff.earlyActive, couponCode: couponRow ? couponRow.code : null, couponDiscountPercent: couponRow ? Number(couponRow.discountPercent) : 0 } };
 }
 
 // POST /api/registration-waiver { registrationId, waiverName } —
