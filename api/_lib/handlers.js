@@ -5272,6 +5272,15 @@ async function createRegistrationCheckout(store, user, body) {
   const b = grossUpRegTotal(discountedPrice);
   const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
+  // Carrera GRATIS (2026-12-17, CICE $0 con donativo en especie): Clip
+  // rechaza monto cero, así que total $0 NO pasa por Clip: la
+  // inscripción se crea y se confirma directo (dorsal + QR de
+  // inscripción), igual que si ya hubiera pagado.
+  if (b.total <= 0) {
+    const freeReg = await store.createRegistration({ raceId: race.id, userId: user.id, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: 0, clipFeeMxn: 0, totalMxn: 0, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'pending', clipPaymentRequestId: null, paymentUrl: null, externalReference: ref, waiverAccepted: true, waiverName, waiverAcceptedAt: new Date().toISOString(), raceCouponId: couponRow ? couponRow.id : null, couponCode: couponRow ? couponRow.code : '' });
+    const conf = await confirmRegistration(store, freeReg, null);
+    return { status: 201, data: { registrationId: freeReg.id, free: true, confirmed: true, bib: conf.bib, price: 0, clipFee: 0, total: 0, distanceLabel: dist.label, earlyActive: eff.earlyActive, couponCode: couponRow ? couponRow.code : null, couponDiscountPercent: couponRow ? Number(couponRow.discountPercent) : 0 } };
+  }
   const base = publicBase();
   let link;
   try {
