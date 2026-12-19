@@ -3934,7 +3934,9 @@ function looksLikeUrl(s) {
 }
 
 // ---- Notificaciones: avisos del dueño a los fotógrafos y noticias
-// para los atletas (audience: 'athletes' | 'photographers' | 'all') ----
+// para los atletas (audience: 'athletes' | 'photographers' | 'all';
+// los avisos personales al organizador de una carrera llevan
+// audience: 'organizers' para que la etiqueta diga "Para organizadores") ----
 // Solo el dueño publica; cada grupo lee solo lo suyo. Un anuncio viejo
 // sin audience se trata como solo fotógrafos, como antes. El autor
 // nunca se muestra con nombre personal en la vista: solo título,
@@ -3991,6 +3993,7 @@ async function listAnnouncements(store, user) {
   // para todos. Un anuncio viejo sin audience es solo para fotógrafos.
   const isPhotog = user.role === 'photographer' && user.approved !== false;
   const isAthlete = user.role === 'athlete';
+  const isOrganizer = user.role === 'organizer';
   const visible = (a) => {
     // Aviso para UNA cuenta (pago confirmado): solo esa cuenta lo ve,
     // sin importar el grupo.
@@ -3998,6 +4001,7 @@ async function listAnnouncements(store, user) {
     const aud = a.audience || 'photographers';
     if (aud === 'all') return isPhotog || isAthlete;
     if (aud === 'athletes') return isAthlete;
+    if (aud === 'organizers') return isOrganizer;
     return isPhotog;
   };
   const all = (await store.listAnnouncements()).filter(visible);
@@ -5911,7 +5915,7 @@ async function markOrganizerPayoutPaid(store, user, body) {
     const race = await store.getRace(payout.raceId).catch(() => null);
     const text = 'Recibiste pago de OnlyClick\n\nHola ' + displayNameFor(org) + ',\n\nOnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN ' + clabeTxt + '.\n\nDesglose de este pago:\n• Carrera: ' + (race ? race.name : '') + '\n• Inscripciones pagadas: ' + payout.registrationsCount + '\n• Comisión Clip (4.06%, la pagaron los atletas): $' + Number(payout.clipFeeMxn).toFixed(2) + ' MXN\n• Comisión OnlyClick: $0.00 MXN\n• Te depositamos: $' + Number(payout.amountMxn).toFixed(2) + ' MXN\n\nFecha del pago: ' + now.slice(0, 10) + '\n\nPuedes verlo en tu panel de organizador.';
     await Promise.race([sendEmail({ to: org.email, subject: '¡Te pagamos en OnlyClick! $' + Number(payout.amountMxn).toFixed(2) + ' MXN', text }), new Promise(r => setTimeout(r, 4000))]);
-    await store.createAnnouncement({ title: '¡Tu pago de inscripciones llegó!', body: 'OnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN por ' + payout.registrationsCount + ' inscripción(es)' + (race ? ' de ' + race.name : '') + '.', userId: org.id, createdBy: null });
+    await store.createAnnouncement({ title: '¡Tu pago de inscripciones llegó!', body: 'OnlyClick te depositó $' + Number(payout.amountMxn).toFixed(2) + ' MXN por ' + payout.registrationsCount + ' inscripción(es)' + (race ? ' de ' + race.name : '') + '.', userId: org.id, audience: 'organizers', createdBy: null });
   } catch (e) { console.error('aviso de pago a organizador falló:', e && e.message); }
   return { status: 200, data: { payout: { id: updated.id, organizerId: updated.organizerId, raceId: updated.raceId, amountMxn: updated.amountMxn, clipFeeMxn: updated.clipFeeMxn, registrationsCount: updated.registrationsCount, status: updated.status, receiptPath: updated.receiptPath || '', paidAt: updated.paidAt } } };
 }
@@ -6282,7 +6286,7 @@ async function activateTimingRequest(store, user, body) {
   const ev = await store.createTimingEvent({ ownerId: user.id, name: race.name, eventDate: race.eventDate || '', startAt: null, location: race.location || '', distance: (race.distances || []).map(d => d.label).join(' / ').slice(0, 40), organizer: org ? displayNameFor(org) : '', categories: DEFAULT_TIMING_CATEGORIES.slice(), publicLookup: false });
   const updated = await store.updateRace(race.id, { timingStatus: 'activo', timingEventId: ev.id });
   if (updated.timingStatus !== 'activo' || Number(updated.timingEventId) !== Number(ev.id)) throw err(500, 'El evento de cronometraje se creó pero no se pudo vincular a la carrera. Avísale a OnlyClick.');
-  try { await store.createAnnouncement({ title: 'Cronometraje con QR activado: ' + race.name, body: 'El cronometraje con QR ya quedó activado en tu carrera "' + race.name + '". OnlyClick se encarga de los tiempos el día del evento.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  try { await store.createAnnouncement({ title: 'Cronometraje con QR activado: ' + race.name, body: 'El cronometraje con QR ya quedó activado en tu carrera "' + race.name + '". OnlyClick se encarga de los tiempos el día del evento.', userId: race.organizerId, audience: 'organizers', createdBy: null }); } catch (_) {}
   return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) }, event: publicTimingEvent(ev) } };
 }
 // POST /api/timing-request-reject { raceId } — solo el dueño.
@@ -6292,7 +6296,7 @@ async function rejectTimingRequest(store, user, body) {
   if (!race) throw err(404, 'Carrera no encontrada.');
   if (race.timingStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cronometraje pendiente.');
   const updated = await store.updateRace(race.id, { timingStatus: 'none', timingEventId: null });
-  try { await store.createAnnouncement({ title: 'Cronometraje con QR: ' + race.name, body: 'Tu solicitud de cronometraje con QR para "' + race.name + '" quedó cancelada. Si lo necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  try { await store.createAnnouncement({ title: 'Cronometraje con QR: ' + race.name, body: 'Tu solicitud de cronometraje con QR para "' + race.name + '" quedó cancelada. Si lo necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, audience: 'organizers', createdBy: null }); } catch (_) {}
   return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
 }
 
@@ -6321,7 +6325,7 @@ async function activatePhotoRequest(store, user, body) {
   if (race.photoStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cobertura de fotos pendiente.');
   const updated = await store.updateRace(race.id, { photoStatus: 'activo' });
   if (updated.photoStatus !== 'activo') throw err(500, 'La cobertura de fotos no se pudo activar. Avísale a OnlyClick.');
-  try { await store.createAnnouncement({ title: 'Cobertura de fotos activada: ' + race.name, body: 'La cobertura de fotos gratis para corredores ya quedó activada en tu carrera "' + race.name + '" (paquete hasta 1,000 fotos, $2,000 MXN). OnlyClick cubre el evento y los corredores buscan sus fotos por dorsal o con una selfie.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  try { await store.createAnnouncement({ title: 'Cobertura de fotos activada: ' + race.name, body: 'La cobertura de fotos gratis para corredores ya quedó activada en tu carrera "' + race.name + '" (paquete hasta 1,000 fotos, $2,000 MXN). OnlyClick cubre el evento y los corredores buscan sus fotos por dorsal o con una selfie.', userId: race.organizerId, audience: 'organizers', createdBy: null }); } catch (_) {}
   return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
 }
 async function rejectPhotoRequest(store, user, body) {
@@ -6330,7 +6334,7 @@ async function rejectPhotoRequest(store, user, body) {
   if (!race) throw err(404, 'Carrera no encontrada.');
   if (race.photoStatus !== 'pendiente') throw err(400, 'Esa carrera no tiene una solicitud de cobertura de fotos pendiente.');
   const updated = await store.updateRace(race.id, { photoStatus: 'none' });
-  try { await store.createAnnouncement({ title: 'Cobertura de fotos: ' + race.name, body: 'Tu solicitud de cobertura de fotos para "' + race.name + '" quedó cancelada. Si la necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, createdBy: null }); } catch (_) {}
+  try { await store.createAnnouncement({ title: 'Cobertura de fotos: ' + race.name, body: 'Tu solicitud de cobertura de fotos para "' + race.name + '" quedó cancelada. Si la necesitas, vuelve a marcar la casilla en tu carrera y nos ponemos en contacto.', userId: race.organizerId, audience: 'organizers', createdBy: null }); } catch (_) {}
   return { status: 200, data: { race: { id: race.id, ...raceTimingFields(updated) } } };
 }
 
@@ -6856,7 +6860,7 @@ async function confirmRegistration(store, reg, clipData) {
   }
   // Avisos (nunca rompen el pago): al organizador y al atleta.
   try {
-    await store.createAnnouncement({ title: 'Nueva inscripción: ' + reg.fullName, body: 'Se inscribió ' + reg.fullName + ' (' + reg.distanceLabel + ', dorsal ' + bib + ') a ' + (race ? race.name : 'tu carrera') + '. Ya pagó $' + Number(reg.priceMxn).toFixed(2) + ' MXN.', userId: race ? race.organizerId : null, createdBy: null });
+    await store.createAnnouncement({ title: 'Nueva inscripción: ' + reg.fullName, body: 'Se inscribió ' + reg.fullName + ' (' + reg.distanceLabel + ', dorsal ' + bib + ') a ' + (race ? race.name : 'tu carrera') + '. Ya pagó $' + Number(reg.priceMxn).toFixed(2) + ' MXN.', userId: race ? race.organizerId : null, audience: 'organizers', createdBy: null });
   } catch (_) {}
   try {
     await store.createAnnouncement({ title: '¡Tu inscripción está confirmada!', body: 'Ya estás inscrito en ' + (race ? race.name : 'la carrera') + ' (' + reg.distanceLabel + '). Tu dorsal es el ' + bib + '.', userId: reg.userId, createdBy: null });

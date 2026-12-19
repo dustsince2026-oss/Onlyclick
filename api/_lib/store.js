@@ -1543,7 +1543,12 @@ const supabaseStore = {
       throw new Error('Falta la columna announcements.user_id: corre sql/aviso-pago-confirmado.sql');
     }
     if (a.audience && /audience/i.test(error.message || '')) {
-      const retry = await supabase().from('announcements').insert({ title: a.title, body: a.body, created_by: a.createdBy || null }).select().single();
+      // Reintento sin audience (columna ausente o valor no aceptado),
+      // pero CONSERVANDO user_id: un aviso personal nunca debe
+      // convertirse en aviso de grupo que vean los fotógrafos.
+      const retryRow = { title: a.title, body: a.body, created_by: a.createdBy || null };
+      if (a.userId != null) retryRow.user_id = Number(a.userId);
+      const retry = await supabase().from('announcements').insert(retryRow).select().single();
       if (retry.error) throw new Error(retry.error.message);
       return mapAnnouncement(retry.data);
     }
