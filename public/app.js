@@ -2586,6 +2586,7 @@ let timingCurrent = null;
 let timingCurrentId = null;
 let timingTab = 'runners';
 let timingScanStream = null;
+let timingScanZoom = null; // {min,max,step,value} si la cámara soporta zoom
 let timingEditId = null;
 // Última categoría que puso el autollenado por edad. Sirve para no
 // pisar una categoría escrita a mano (CICE, Discapacidad): solo se
@@ -3265,7 +3266,7 @@ function timingScanHtml(ev) {
   ${!ev.startedAt && ev.disabilityStartedAt ? '<p class="muted">♿ Discapacidad en curso · inició ' + esc(timingStartTimeLocal(ev.disabilityStartedAt)) + ' h. La general todavía no inicia: ahorita solo se registran llegadas de Discapacidad. Cuando salga la general, pica "Iniciar general" arriba.</p>' : ''}
   <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal. Cada llegada pita y vibra; si se cae la señal, el escaneo se guarda en el teléfono y se sube solo.</p>
   <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
-  <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button></div>
+  <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button><span id="tmZoomBtns" style="display:none"><button class="secondary" onclick="timingScanZoomStep(-1)" aria-label="Alejar">−</button><button class="secondary" onclick="timingScanZoomStep(1)" aria-label="Acercar">+</button></span></div>
   <div class="sec-row3">
     <div class="sec-field"><label class="sec-label">Código QR</label><input id="tmCode" placeholder="OC-T-123" autocomplete="off"></div>
     <div class="sec-field"><label class="sec-label">o dorsal</label><input id="tmScanBib" type="number" inputmode="numeric" placeholder="Ej. 123"></div>
@@ -3327,8 +3328,28 @@ function timingShowScanResult(r) {
 }
 function stopTimingScan() {
   if (timingScanStream) { timingScanStream.getTracks().forEach(t => t.stop()); timingScanStream = null; }
+  timingScanZoom = null;
+  const zb = document.getElementById('tmZoomBtns');
+  if (zb) zb.style.display = 'none';
   const v = document.getElementById('tmVideo');
   if (v) { v.style.display = 'none'; v.srcObject = null; }
+}
+// Zoom de la cámara de escaneo (Orlan 2026-12-19: tenía que acercar
+// mucho el teléfono). Si el track soporta zoom se arranca con un
+// acercamiento moderado para leer el QR de más lejos y los botones
+// − / + lo ajustan dentro del rango que aguante el teléfono. Si no
+// soporta zoom, los botones ni se muestran.
+async function timingScanApplyZoom(value) {
+  if (!timingScanStream || !timingScanZoom) return;
+  const track = timingScanStream.getVideoTracks()[0];
+  if (!track) return;
+  const v = Math.min(timingScanZoom.max, Math.max(timingScanZoom.min, value));
+  try { await track.applyConstraints({ advanced: [{ zoom: v }] }); timingScanZoom.value = v; } catch (_) {}
+}
+function timingScanZoomStep(dir) {
+  if (!timingScanZoom) return;
+  const step = timingScanZoom.step || 0.5;
+  timingScanApplyZoom(timingScanZoom.value + dir * Math.max(step, 0.5));
 }
 async function scanTimingQr() {
   // Gesto del usuario: aquí nace/reactiva el audio de confirmación.
@@ -3340,7 +3361,29 @@ async function scanTimingQr() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (st) st.textContent = 'No se puede usar la cámara: escribe el código a mano.'; return; }
   try {
     stopTimingScan();
-    timingScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    // Resolución alta para leer el QR de más lejos (Orlan 2026-12-19:
+    // la cámara abría con poca calidad). Si el teléfono no aguanta
+    // esas constraints, se reintenta con las simples de antes.
+    try {
+      timingScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    } catch (_) {
+      timingScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    }
+    // Enfoque continuo y zoom moderado inicial, si el teléfono los
+    // soporta; cualquier error se ignora y se escanea como antes.
+    try {
+      const track = timingScanStream.getVideoTracks()[0];
+      const caps = track && track.getCapabilities ? track.getCapabilities() : null;
+      if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+        try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (_) {}
+      }
+      if (caps && caps.zoom && caps.zoom.max > (caps.zoom.min || 1)) {
+        timingScanZoom = { min: caps.zoom.min || 1, max: caps.zoom.max, step: caps.zoom.step || 0.5, value: caps.zoom.min || 1 };
+        await timingScanApplyZoom(Math.min(2, caps.zoom.max));
+        const zb = document.getElementById('tmZoomBtns');
+        if (zb) zb.style.display = '';
+      }
+    } catch (_) {}
     if (!video) return;
     video.srcObject = timingScanStream;
     video.style.display = '';
@@ -3360,7 +3403,7 @@ async function scanTimingQr() {
           }
         }
       } catch (_) {}
-      if (timingScanStream) setTimeout(tick, 400);
+      if (timingScanStream) setTimeout(tick, 150);
     };
     tick();
   } catch (e) {
