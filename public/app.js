@@ -1507,6 +1507,30 @@ function startRaceCountdown(r) {
   tick();
   raceCountdownTimer = setInterval(tick, 1000);
 }
+// Información del evento en cajitas (2026-12-18, Orlan, acomodo estilo
+// SudorTime pero con la identidad verde de OnlyClick Carreras): fecha,
+// lugar, salida y distancias en orden, cada una con etiqueta chica
+// arriba y dato grande abajo. Solo se crea la cajita si el dato existe.
+function raceEventInfoHtml(r) {
+  const info = raceStartInfo(r);
+  const boxes = [];
+  if (r && r.eventDate) boxes.push(['Fecha', fmtFechaCorta(r.eventDate)]);
+  if (r && String(r.location || '').trim()) boxes.push(['Lugar', String(r.location).trim()]);
+  if (info && info.hasTime) {
+    const h24 = info.target.getHours();
+    const h12 = h24 % 12 || 12;
+    const hora = String(h12).padStart(2, '0') + ':' + String(info.target.getMinutes()).padStart(2, '0') + ' ' + (h24 < 12 ? 'AM' : 'PM');
+    boxes.push(['Salida', hora]);
+  }
+  const distancias = ((r && r.distances) || []).filter(d => d && String(d.label || '').trim());
+  if (distancias.length) boxes.push(['Distancias', distancias.map(d => String(d.label).trim()).join(' · ')]);
+  if (!boxes.length && !(r && r.description)) return '';
+  return '<section class="race-info" aria-label="Información del evento">'
+    + '<p class="race-info-kicker">Detalles</p><h4>Información del evento</h4>'
+    + (boxes.length ? '<div class="race-info-grid">' + boxes.map(b => '<div class="race-info-box"><span>' + esc(b[0]) + '</span><strong>' + esc(b[1]) + '</strong></div>').join('') + '</div>' : '')
+    + (r && r.description ? '<p class="race-info-desc">' + esc(r.description) + '</p>' : '')
+    + '</section>';
+}
 function raceCard(r) {
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
@@ -1560,7 +1584,7 @@ async function loadRace(raceId) {
       ? '<p class="muted">Las inscripciones de esta carrera están en pausa por el momento. Vuelve a intentarlo más tarde.</p>'
       : '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
   } else if (!me) {
-    formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick. Inicia sesión o crea tu cuenta (es gratis) y vuelve aquí.</p><button class="primary" onclick="showView(\'account\')">Iniciar sesión / Crear cuenta</button>';
+    formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick. Inicia sesión o crea tu cuenta (es gratis) y vuelve aquí.</p><button class="primary race-submit-fixed" onclick="showView(\'account\')">Iniciar sesión / Crear cuenta</button>';
   } else if (!(my && my.status === 'completed')) {
     formHtml = `<form id="regForm" onsubmit="submitRegistration(event)">
       <p class="muted">Inscríbete con tu cuenta (${esc(me.email)}). La comisión de Clip (4.06%) la pagas tú: el organizador recibe el precio íntegro.</p>
@@ -1586,7 +1610,7 @@ async function loadRace(raceId) {
         <input id="regWaiverName" placeholder="Nombre completo de quien firma el deslinde" value="${esc(me.name || '')}" required>
       </div>
       <p id="regBreakdown" class="muted"></p>
-      <button class="primary" type="submit" id="regSubmitBtn">Pagar inscripción</button>
+      <button class="primary race-submit-fixed" type="submit" id="regSubmitBtn">Pagar inscripción</button>
       <p class="muted" id="regStatus"></p>
     </form>`;
   }
@@ -1597,18 +1621,18 @@ async function loadRace(raceId) {
   const deleteRaceHtml = !canDeleteRace ? '' : (Number(r.confirmedCount || 0) > 0
     ? '<p><button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button> <span class="muted">Tiene inscripciones pagadas: no se puede eliminar.</span></p>'
     : `<p><button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmedCount || 0)})">Eliminar carrera</button></p>`);
-  box.innerHTML = `<div class="card">
+  box.innerHTML = `<div class="card race-detail-card">
     ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <h3>${esc(r.name)}</h3>
-    <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
+    ${r.organizerName ? `<p class="muted">Organiza: ${esc(r.organizerName)}</p>` : ''}
     ${raceCountdownHtml(r)}
-    ${r.description ? `<p>${esc(r.description)}</p>` : ''}
+    ${raceEventInfoHtml(r)}
     ${r.infoOnly ? '' : deadline + cupo}
-    <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
-    <p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>
+    ${(r.distances || []).length ? `<p class="muted">Precios: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>` : ''}
+    ${(r.distances || []).length ? `<p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>` : ''}
     ${(!r.infoOnly && (r.shirtSizes || []).length) ? `<p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>` : ''}
     ${deleteRaceHtml}
-  </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
+  </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card race-form-card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
   regCoupon = null;
   updateRegTotal();
   startRaceCountdown(r);
