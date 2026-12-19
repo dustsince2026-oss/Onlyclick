@@ -3265,8 +3265,23 @@ function timingScanHtml(ev) {
   return `
   ${!ev.startedAt && ev.disabilityStartedAt ? '<p class="muted">♿ Discapacidad en curso · inició ' + esc(timingStartTimeLocal(ev.disabilityStartedAt)) + ' h. La general todavía no inicia: ahorita solo se registran llegadas de Discapacidad. Cuando salga la general, pica "Iniciar general" arriba.</p>' : ''}
   <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal. Cada llegada pita y vibra; si se cae la señal, el escaneo se guarda en el teléfono y se sube solo.</p>
-  <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
-  <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button><span id="tmZoomBtns" style="display:none"><button class="secondary" onclick="timingScanZoomStep(-1)" aria-label="Alejar">−</button><button class="secondary" onclick="timingScanZoomStep(1)" aria-label="Acercar">+</button></span></div>
+  <div id="tmScanOverlay">
+    <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
+    <div id="tmScanControls" style="display:none">
+      <div style="position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:14px;gap:10px">
+        <button class="secondary" style="font-size:18px;padding:12px 18px" onclick="stopTimingScan()">← Regresar</button>
+        <span id="tmZoomBtns" style="display:none"><button class="secondary" style="font-size:22px;padding:10px 18px" onclick="timingScanZoomStep(-1)" aria-label="Alejar">−</button> <button class="secondary" style="font-size:22px;padding:10px 18px" onclick="timingScanZoomStep(1)" aria-label="Acercar">+</button></span>
+      </div>
+      <div style="position:absolute;left:0;right:0;bottom:0;padding:14px">
+        <div id="tmScanLast" style="display:none;background:rgba(0,0,0,.65);color:#fff;border-radius:10px;padding:10px 14px;margin-bottom:10px;text-align:center;font-size:18px"></div>
+        <div style="display:flex;gap:10px">
+          <button class="secondary" style="flex:1;font-size:17px;padding:14px 8px" onclick="shareTimingWhatsApp()">WhatsApp avance</button>
+          <button class="primary sec-btn-gold" style="flex:1;font-size:17px;padding:14px 8px" onclick="timingFinishFromScan()">Finalizar carrera</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button></div>
   <div class="sec-row3">
     <div class="sec-field"><label class="sec-label">Código QR</label><input id="tmCode" placeholder="OC-T-123" autocomplete="off"></div>
     <div class="sec-field"><label class="sec-label">o dorsal</label><input id="tmScanBib" type="number" inputmode="numeric" placeholder="Ej. 123"></div>
@@ -3313,6 +3328,8 @@ async function refreshTimingScanList() {
   } catch (_) {}
 }
 function timingShowScanResult(r) {
+  const last = typeof document !== 'undefined' ? document.getElementById('tmScanLast') : null;
+  if (last) { last.style.display = ''; last.innerHTML = '<strong>#' + Number(r.bib) + ' ' + esc(r.name || '(sin nombre)') + '</strong> · ' + esc(r.finishTime || 'sin hora de inicio') + (r.position != null ? ' · Lugar ' + r.position : ''); }
   const box = $('#tmScanResult');
   const st = $('#tmScanStatus');
   if (st) st.textContent = '';
@@ -3326,13 +3343,50 @@ function timingShowScanResult(r) {
     <div class="muted">Llegadas registradas: ${r.totalScanned}</div>
   </div>`;
 }
+// Pantalla completa de escaneo (Orlan 2026-12-19): la cámara ocupa
+// todo el teléfono, con Regresar, zoom, última llegada, WhatsApp de
+// avance y Finalizar carrera encima del video. Se usa
+// requestFullscreen si el navegador lo permite y, de todos modos,
+// un overlay fijo a pantalla completa, así funciona aunque el
+// fullscreen falle. Salir del fullscreen con el gesto del sistema
+// no rompe nada: el overlay fijo sigue y el escaneo continúa.
+let timingScanFsHook = false;
+function timingOpenScanOverlay() {
+  const ov = document.getElementById('tmScanOverlay');
+  const controls = document.getElementById('tmScanControls');
+  const v = document.getElementById('tmVideo');
+  if (!ov || !controls || !v) return;
+  ov.style.cssText = 'position:fixed;inset:0;background:#000;z-index:9999';
+  v.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover';
+  controls.style.display = '';
+  if (!timingScanFsHook && document.addEventListener) {
+    timingScanFsHook = true;
+    document.addEventListener('fullscreenchange', function () { /* el overlay fijo sigue aunque salga el fullscreen */ });
+  }
+  try { if (ov.requestFullscreen) { const pr = ov.requestFullscreen(); if (pr && pr.catch) pr.catch(function () {}); } } catch (_) {}
+}
+function timingCloseScanOverlay() {
+  const ov = document.getElementById('tmScanOverlay');
+  const controls = document.getElementById('tmScanControls');
+  const v = document.getElementById('tmVideo');
+  if (controls) controls.style.display = 'none';
+  if (v) { v.style.cssText = 'display:none;width:100%;max-width:480px;border-radius:8px'; v.srcObject = null; }
+  if (ov) ov.style.cssText = '';
+  try { if (document.fullscreenElement && document.exitFullscreen) { const pr = document.exitFullscreen(); if (pr && pr.catch) pr.catch(function () {}); } } catch (_) {}
+}
 function stopTimingScan() {
   if (timingScanStream) { timingScanStream.getTracks().forEach(t => t.stop()); timingScanStream = null; }
   timingScanZoom = null;
   const zb = document.getElementById('tmZoomBtns');
   if (zb) zb.style.display = 'none';
-  const v = document.getElementById('tmVideo');
-  if (v) { v.style.display = 'none'; v.srcObject = null; }
+  timingCloseScanOverlay();
+}
+// Finalizar desde la pantalla de escaneo: usa la función de siempre
+// (confirma y avisa si hay escaneos en cola); si sí finaliza, se
+// cierra la cámara y el overlay.
+async function timingFinishFromScan() {
+  const ok = await finishTimingEvent();
+  if (ok) stopTimingScan();
 }
 // Zoom de la cámara de escaneo (Orlan 2026-12-19: tenía que acercar
 // mucho el teléfono). Si el track soporta zoom se arranca con un
@@ -3361,6 +3415,7 @@ async function scanTimingQr() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if (st) st.textContent = 'No se puede usar la cámara: escribe el código a mano.'; return; }
   try {
     stopTimingScan();
+    timingOpenScanOverlay();
     // Resolución alta para leer el QR de más lejos (Orlan 2026-12-19:
     // la cámara abría con poca calidad). Si el teléfono no aguanta
     // esas constraints, se reintenta con las simples de antes.
@@ -3384,9 +3439,8 @@ async function scanTimingQr() {
         if (zb) zb.style.display = '';
       }
     } catch (_) {}
-    if (!video) return;
+    if (!video) { stopTimingScan(); return; }
     video.srcObject = timingScanStream;
-    video.style.display = '';
     await video.play();
     if (st) st.textContent = 'Apunta la cámara al QR de la calcomanía…';
     const detector = new BarcodeDetector({ formats: ['qr_code'] });
@@ -3471,13 +3525,14 @@ async function toggleTimingPublicLookup(cb) {
   }
 }
 async function finishTimingEvent() {
-  if (!timingConfirmPendingScans('finalizas la carrera')) return;
-  if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return;
+  if (!timingConfirmPendingScans('finalizas la carrera')) return false;
+  if (!confirm('¿Finalizar la carrera? Se cierra el escaneo y ya no se registran más llegadas. Se puede reabrir si fue por error.')) return false;
   try {
     await api('/api/timing-event-finish', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, finished: true }) });
     timingTab = 'results';
     refreshTimingEvent();
-  } catch (e) { alert(e.message); }
+    return true;
+  } catch (e) { alert(e.message); return false; }
 }
 async function reopenTimingEvent() {
   if (!confirm('¿Reabrir la carrera? El escaneo vuelve a aceptar llegadas.')) return;
