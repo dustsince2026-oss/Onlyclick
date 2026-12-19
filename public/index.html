@@ -161,6 +161,16 @@
   .badge.owned { background: #7a5a1d; }
   .badge.warn { background: #d4af37; color: #111; font-weight: 700; }
   .badge.official { background: #d4af37; color: #111; font-weight: 700; }
+  .badge.race-soon { background: #2fbf71; color: #06130b; font-weight: 800; }
+  .badge.race-falta { background: #123524; color: #3ddc84; border: 1px solid #2fbf71; font-weight: 800; }
+  .race-countdown { background: #07120c; border: 1px solid #2fbf71; border-radius: 14px; padding: 14px; margin: 12px 0; text-align: center; }
+  .race-countdown-kicker { color: #3ddc84; font-size: 12px; letter-spacing: 2px; font-weight: 900; text-transform: uppercase; margin: 0 0 4px; }
+  .race-countdown-title { font-size: 20px; font-weight: 900; margin: 0 0 10px; }
+  .race-countdown-today { font-size: 28px; font-weight: 900; color: #3ddc84; margin: 4px 0; }
+  .race-countdown-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .race-countdown-cell { background: #0d2417; border: 1px solid rgba(47,191,113,.45); border-radius: 10px; padding: 10px 2px; }
+  .race-countdown-cell strong { display: block; font-size: 34px; line-height: 1; color: #fff; }
+  .race-countdown-cell span { display: block; font-size: 12px; color: #3ddc84; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; }
   .pay-methods { margin: 10px 0 4px; }
   .pay-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #2a2a30; border-radius: 8px; margin-bottom: 6px; }
   .pay-row.pay-disabled { opacity: .55; }
@@ -1149,6 +1159,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261218a"></script>
+<script src="/app.js?v=20261218b"></script>
 </body>
 </html>

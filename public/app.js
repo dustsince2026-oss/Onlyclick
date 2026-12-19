@@ -1447,12 +1447,72 @@ function toggleRaceCatEdit(raceId, idx) {
   const box = document.getElementById('reCat-' + raceId + '-' + idx);
   if (box) box.classList.toggle('hidden');
 }
+
+// Cuenta regresiva de carrera próxima (2026-12-18, Orlan, estilo
+// SudorTime): letrero "Evento próximo / Faltan X días" en la tarjeta y
+// reloj grande al abrir la carrera. La hora de salida se toma de
+// startTime si el servidor la manda, o de la descripción cuando el
+// organizador la escribió ("Hora de salida: 08:30", como la CICE);
+// sin hora conocida, cuenta al inicio del día del evento.
+let raceCountdownTimer = null;
+function raceStartInfo(r) {
+  const m = String((r && r.eventDate) || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  let hh = 0, mm = 0, hasTime = false;
+  const raw = String((r && (r.startTime || r.start_time)) || '');
+  const desc = String((r && r.description) || '') + ' ' + String((r && r.infoText) || '');
+  const tm = raw.match(/(\d{1,2}):(\d{2})/) || desc.match(/hora de salida[^0-9]{0,12}(\d{1,2}):(\d{2})/i) || desc.match(/salida[^0-9]{0,20}(\d{1,2}):(\d{2})/i);
+  if (tm) { hh = Math.min(23, Number(tm[1])); mm = Math.min(59, Number(tm[2])); hasTime = true; }
+  const target = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hh, mm, 0, 0);
+  const now = new Date();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const calDays = Math.round((new Date(target.getFullYear(), target.getMonth(), target.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / dayMs);
+  return { target, hasTime, calDays };
+}
+function raceCountdownBadgeHtml(r) {
+  const info = raceStartInfo(r);
+  if (!info || info.calDays < 0) return '';
+  const falta = info.calDays === 0 ? '¡Hoy es el evento!' : info.calDays === 1 ? 'Falta 1 día' : 'Faltan ' + info.calDays + ' días';
+  return '<span class="badge race-soon">Evento próximo</span> <span class="badge race-falta">' + falta + '</span>';
+}
+function raceCountdownHtml(r) {
+  const info = raceStartInfo(r);
+  if (!info || info.calDays < 0) return '';
+  if (info.calDays === 0 && info.target.getTime() <= Date.now()) {
+    return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento próximo</p><p class="race-countdown-today">¡Hoy es el evento!</p></div>';
+  }
+  const falta = info.calDays === 0 ? '¡Hoy es el evento!' : info.calDays === 1 ? 'Falta 1 día' : 'Faltan ' + info.calDays + ' días';
+  return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento próximo · ' + falta + '</p>'
+    + '<p class="race-countdown-title">' + (info.hasTime ? 'Falta para la salida' : 'Falta para el evento') + '</p>'
+    + '<div class="race-countdown-grid">'
+    + ['días', 'horas', 'minutos', 'segundos'].map((u, i) => '<div class="race-countdown-cell"><strong data-cd="' + i + '">--</strong><span>' + u + '</span></div>').join('')
+    + '</div></div>';
+}
+function startRaceCountdown(r) {
+  if (raceCountdownTimer) { clearInterval(raceCountdownTimer); raceCountdownTimer = null; }
+  const info = raceStartInfo(r);
+  const box = document.getElementById('raceCountdown');
+  if (!info || !box || info.calDays < 0) return;
+  const tick = () => {
+    const el = document.getElementById('raceCountdown');
+    if (!el) { clearInterval(raceCountdownTimer); raceCountdownTimer = null; return; }
+    let diff = Math.max(0, info.target.getTime() - Date.now());
+    const d = Math.floor(diff / 86400000); diff -= d * 86400000;
+    const h = Math.floor(diff / 3600000); diff -= h * 3600000;
+    const mi = Math.floor(diff / 60000); diff -= mi * 60000;
+    const se = Math.floor(diff / 1000);
+    [d, h, mi, se].forEach((v, i) => { const c = el.querySelector('[data-cd="' + i + '"]'); if (c) c.textContent = String(v).padStart(2, '0'); });
+    if (info.target.getTime() <= Date.now()) { clearInterval(raceCountdownTimer); raceCountdownTimer = null; }
+  };
+  tick();
+  raceCountdownTimer = setInterval(tick, 1000);
+}
 function raceCard(r) {
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
     ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
-      <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Inscripción presencial' : 'Inscripciones'}</span>
+      <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Inscripción presencial' : 'Inscripciones'}</span> ${raceCountdownBadgeHtml(r)}
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
       <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${!r.infoOnly && minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
       ${r.infoOnly ? `<span class="muted">${esc(r.infoText || 'Inscripción presencial.')}</span>` : `<span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>`}
@@ -1541,6 +1601,7 @@ async function loadRace(raceId) {
     ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <h3>${esc(r.name)}</h3>
     <p class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}${r.organizerName ? ' · Organiza: ' + esc(r.organizerName) : ''}</p>
+    ${raceCountdownHtml(r)}
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}
     ${r.infoOnly ? '' : deadline + cupo}
     <p class="muted">Distancias: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>
@@ -1550,6 +1611,7 @@ async function loadRace(raceId) {
   </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
   regCoupon = null;
   updateRegTotal();
+  startRaceCountdown(r);
   loadRaceResults(raceId);
 }
 function updateRegTotal() {
@@ -4911,7 +4973,7 @@ async function loadCalendar() {
     box.innerHTML = '<p class="error">No se pudieron cargar las carreras. Intenta de nuevo.</p>';
     return;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const _nowCal = new Date(); const today = _nowCal.getFullYear() + '-' + String(_nowCal.getMonth() + 1).padStart(2, '0') + '-' + String(_nowCal.getDate()).padStart(2, '0'); // fecha local: con UTC la carrera de hoy desaparecía en la tarde
   const upcoming = races.filter(x => String(x.eventDate || '') >= today).sort((a, b) => String(a.eventDate || '').localeCompare(String(b.eventDate || '')));
   const past = races.filter(x => String(x.eventDate || '') < today).sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
   let html = '';
