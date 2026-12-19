@@ -684,7 +684,7 @@ const fileStore = {
     const db = loadDb();
     if (!db.timingEvents) db.timingEvents = [];
     if (!db.seq.timingEvent) db.seq.timingEvent = 1;
-    const row = { id: nextId(db, 'timingEvent'), ownerId: Number(e.ownerId), name: String(e.name || ''), eventDate: String(e.eventDate || ''), startAt: e.startAt || null, startedAt: e.startedAt || null, location: String(e.location || ''), distance: String(e.distance || ''), organizer: String(e.organizer || ''), categories: Array.isArray(e.categories) ? e.categories.map(c => String(c)) : [], finishedAt: e.finishedAt || null, publicLookup: !!e.publicLookup, createdAt: new Date().toISOString() };
+    const row = { id: nextId(db, 'timingEvent'), ownerId: Number(e.ownerId), name: String(e.name || ''), eventDate: String(e.eventDate || ''), startAt: e.startAt || null, startedAt: e.startedAt || null, disabilityStartedAt: e.disabilityStartedAt || null, location: String(e.location || ''), distance: String(e.distance || ''), organizer: String(e.organizer || ''), categories: Array.isArray(e.categories) ? e.categories.map(c => String(c)) : [], finishedAt: e.finishedAt || null, publicLookup: !!e.publicLookup, createdAt: new Date().toISOString() };
     db.timingEvents.push(row); saveDb(db); return row;
   },
   async getTimingEvent(id) { return (loadDb().timingEvents || []).find(x => x.id === Number(id)) || null; },
@@ -805,7 +805,7 @@ function mapRace(r) { return r ? { id: r.id, organizerId: r.organizer_id, name: 
 function mapRegistration(r) { return r ? { id: r.id, raceId: r.race_id, userId: r.user_id != null ? Number(r.user_id) : null, fullName: r.full_name, birthDate: r.birth_date, gender: r.gender, distanceLabel: r.distance_label, priceMxn: Number(r.price_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), shirtSize: r.shirt_size || '', whatsapp: r.whatsapp || '', emergencyName: r.emergency_name || '', emergencyPhone: r.emergency_phone || '', category: r.category || '', bib: r.bib != null ? Number(r.bib) : null, status: r.status, clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, externalReference: r.external_reference || null, payoutId: r.payout_id != null ? Number(r.payout_id) : null, paidAt: r.paid_at || null, waiverAccepted: !!r.waiver_accepted, waiverName: r.waiver_name || '', waiverAcceptedAt: r.waiver_accepted_at || null, createdAt: r.created_at,
     // Boleto QR / kits / cupones / registro manual (2026-12-09).
     kitDeliveredAt: r.kit_delivered_at || null, kitDeliveredBy: r.kit_delivered_by != null ? Number(r.kit_delivered_by) : null, raceCouponId: r.race_coupon_id != null ? Number(r.race_coupon_id) : null, couponCode: r.coupon_code || '', athleteEmail: r.athlete_email || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null } : null; }
-function mapTimingEvent(r) { return r ? { id: r.id, ownerId: r.owner_id, name: r.name, eventDate: r.event_date || '', startAt: r.start_at || null, startedAt: r.started_at || null, location: r.location || '', distance: r.distance || '', organizer: r.organizer || '', categories: Array.isArray(r.categories) ? r.categories.map(c => String(c)) : [], finishedAt: r.finished_at || null, publicLookup: !!r.public_lookup, createdAt: r.created_at } : null; }
+function mapTimingEvent(r) { return r ? { id: r.id, ownerId: r.owner_id, name: r.name, eventDate: r.event_date || '', startAt: r.start_at || null, startedAt: r.started_at || null, disabilityStartedAt: r.disability_started_at || null, location: r.location || '', distance: r.distance || '', organizer: r.organizer || '', categories: Array.isArray(r.categories) ? r.categories.map(c => String(c)) : [], finishedAt: r.finished_at || null, publicLookup: !!r.public_lookup, createdAt: r.created_at } : null; }
 function mapTimingRunner(r) { return r ? { id: r.id, eventId: r.event_id, bib: Number(r.bib), name: r.name || '', gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.created_at } : null; }
 function mapTimingScan(r) { return r ? { id: r.id, eventId: r.event_id, runnerId: r.runner_id != null ? Number(r.runner_id) : null, bib: Number(r.bib), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null, scannedAt: r.scanned_at || null, scannedBy: r.scanned_by != null ? Number(r.scanned_by) : null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
@@ -2239,6 +2239,10 @@ const supabaseStore = {
     // migración; solo se manda si viene encendida, para que crear
     // eventos no truene si el código llega antes que el SQL.
     if (e.publicLookup) row.public_lookup = true;
+    // Salida escalonada (2026-12-19): igual que public_lookup, solo
+    // se manda si viene puesta, para no tronar si el código llega
+    // antes que la migración de disability_started_at.
+    if (e.disabilityStartedAt) row.disability_started_at = e.disabilityStartedAt;
     const { data, error } = await supabase().from('timing_events').insert(row).select().single();
     if (error) throw new Error(error.message);
     return mapTimingEvent(data);
@@ -2252,6 +2256,7 @@ const supabaseStore = {
     if (patch.eventDate !== undefined) p.event_date = patch.eventDate || null;
     if (patch.startAt !== undefined) p.start_at = patch.startAt || null;
     if (patch.startedAt !== undefined) p.started_at = patch.startedAt || null;
+    if (patch.disabilityStartedAt !== undefined) p.disability_started_at = patch.disabilityStartedAt || null;
     if (patch.location !== undefined) p.location = patch.location;
     if (patch.distance !== undefined) p.distance = patch.distance;
     if (patch.organizer !== undefined) p.organizer = patch.organizer;
