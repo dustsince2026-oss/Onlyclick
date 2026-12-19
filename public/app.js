@@ -2645,12 +2645,20 @@ function timingStartTimeLocal(iso) {
   }
 }
 // Estado del evento: Programada (sin iniciar) → En curso (iniciada,
-// sin terminar) → Terminada.
+// sin terminar) → Terminada. Salida escalonada (2026-12-19): con
+// que haya iniciado Discapacidad ya está En curso, aunque la
+// general todavía no salga.
 function timingState(ev) {
   if (!ev) return 'Programada';
   if (ev.finishedAt) return 'Terminada';
-  if (ev.startedAt) return 'En curso';
+  if (ev.startedAt || ev.disabilityStartedAt) return 'En curso';
   return 'Programada';
+}
+// ¿La categoría es Discapacidad? Sin importar mayúsculas/acentos,
+// igual que en el servidor.
+function timingIsDisabilityCategory(category) {
+  const norm = String(category || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return norm.indexOf('discapacidad') !== -1;
 }
 
 async function loadTiming() {
@@ -2756,17 +2764,34 @@ function renderTimingDetail() {
   // nombre del organizador ya viene dentro del lugar, no se repite.
   const orgLine = (ev.organizer && String(ev.location || '').indexOf(ev.organizer) === -1) ? '<br>Organiza: ' + esc(ev.organizer) : '';
   const arrivals = results.filter(r => !r.dnf).length;
+  // Salida escalonada: Discapacidad sale primero, la general 2-3
+  // min después. Botones según qué oleada ya inició.
+  const timingStatusHtml = state === 'Terminada'
+    ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>'
+    : ev.startedAt
+      ? '<p class="muted">⏳ Carrera en curso · general inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' + (ev.disabilityStartedAt ? ' · discapacidad inició ' + esc(timingStartTimeLocal(ev.disabilityStartedAt)) + ' h' : '') + '</p>'
+      : ev.disabilityStartedAt
+        ? '<p class="muted">♿ Discapacidad en curso · inició ' + esc(timingStartTimeLocal(ev.disabilityStartedAt)) + ' h · la general todavía no inicia</p>'
+        : '<p class="muted">📅 Carrera programada · todavía no inicia</p>';
+  const timingStartButtonsHtml = state === 'Terminada'
+    ? '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'
+    : ev.startedAt
+      ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>'
+      : ev.disabilityStartedAt
+        ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this, \'general\')">Iniciar general</button>'
+        : '<button class="secondary" onclick="startTimingEvent(this, \'discapacidad\')">Iniciar discapacidad</button>'
+          + '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>';
   const dnfCount = results.filter(r => r.dnf).length;
   box.innerHTML = `
   <button class="secondary" onclick="timingCurrentId=null;timingCurrent=null;loadTiming()">‹ Todos los eventos</button>
   <h3>${esc(ev.name)}</h3>
   <p class="muted">${esc(ev.eventDate || 'sin fecha')}${ev.startAt ? ' · salida ' + esc(timingStartTimeLocal(ev.startAt)) + ' h' : ' · sin hora de inicio'} · ${esc(ev.distance || '')}<br>Lugar: ${esc(ev.location || 'sin lugar')}${orgLine}</p>
   <p class="muted">${runners.length} corredores · ${arrivals} llegadas registradas${dnfCount ? ' · ' + dnfCount + ' DNF' : ''}</p>
-  ${state === 'Terminada' ? '<p><span class="sec-pill">✅ Carrera terminada</span></p>' : state === 'En curso' ? '<p class="muted">⏳ Carrera en curso' + (ev.startedAt ? ' · inició ' + esc(timingStartTimeLocal(ev.startedAt)) + ' h' : '') + '</p>' : '<p class="muted">📅 Carrera programada · todavía no inicia</p>'}
+  ${timingStatusHtml}
   <label class="row" style="align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" id="tmPublicLookup" ${ev.publicLookup ? 'checked' : ''} onchange="toggleTimingPublicLookup(this)" style="width:22px;height:22px;margin-top:2px"><span><strong>Consulta pública de tiempos</strong><br><span class="muted">Si está encendida, los corredores pueden ver su tiempo por dorsal en onlyclick.com.mx/?tiempos=1 (el QR de la meta), sin cuenta.</span></span></label>
   <p id="tmPublicLookupStatus" class="muted"></p>
   <div class="row">
-    ${state === 'Programada' ? '<button class="primary sec-btn-gold" onclick="startTimingEvent(this)">Iniciar carrera</button>' : state === 'En curso' ? '<button class="primary sec-btn-gold" onclick="finishTimingEvent()">Finalizar carrera</button>' : '<button class="secondary" onclick="reopenTimingEvent()">Reabrir carrera</button>'}
+    ${timingStartButtonsHtml}
     <button class="secondary" onclick="shareTimingWhatsApp()">Compartir por WhatsApp</button>
   </div>
   <p id="tmScanQueueBanner" class="muted" style="display:none"></p>
@@ -3116,8 +3141,17 @@ async function timingSubmitScan(entry, fromQueue) {
   }
   if (!fromQueue && timingCurrent && Number(entry.eventId) === Number(timingCurrentId)) {
     const ev = timingCurrent.event || {};
-    if (!ev.startedAt || ev.finishedAt) {
-      const msg = ev.finishedAt ? 'Esta carrera ya terminó: el escaneo está cerrado.' : 'Primero inicia la carrera: pica "Iniciar carrera" para arrancar el reloj.';
+    // Salida escalonada: cada oleada se bloquea por separado. El
+    // corredor se busca por dorsal para saber su categoría; si no
+    // se conoce, decide el servidor.
+    const runner = (timingCurrent.runners || []).find(r => Number(r.bib) === Number(bib));
+    const disabilityWave = runner ? timingIsDisabilityCategory(runner.category) : null;
+    let msg = '';
+    if (ev.finishedAt) msg = 'Esta carrera ya terminó: el escaneo está cerrado.';
+    else if (disabilityWave === true && !ev.disabilityStartedAt) msg = 'Primero inicia discapacidad: pica "Iniciar discapacidad" para arrancar su reloj.';
+    else if (disabilityWave === false && !ev.startedAt) msg = 'La general todavía no inicia: pica "Iniciar general" cuando salga. Ahorita solo se registran llegadas de Discapacidad.';
+    else if (disabilityWave === null && !ev.startedAt && !ev.disabilityStartedAt) msg = 'Primero inicia la carrera: pica "Iniciar discapacidad" o "Iniciar carrera" para arrancar el reloj.';
+    if (msg) {
       timingScanFeedback(false);
       if (st) st.textContent = msg;
       return { ok: false, error: new Error(msg) };
@@ -3226,8 +3260,9 @@ function timingConfirmPendingScans(action) {
 
 function timingScanHtml(ev) {
   if (ev.finishedAt) return `<p><span class="sec-pill">✅ Carrera terminada</span></p><p class="muted">El escaneo está cerrado: ya no se registran más llegadas. Si fue por error, reabre la carrera con el botón de arriba. Los resultados están en la pestaña Resultados.</p>`;
-  if (!ev.startedAt) return `<p class="muted">📅 La carrera todavía no inicia.</p><p class="muted">Primero inicia la carrera: pica "Iniciar carrera" arriba para arrancar el reloj; después de eso se pueden registrar las llegadas.</p>`;
+  if (!ev.startedAt && !ev.disabilityStartedAt) return `<p class="muted">📅 La carrera todavía no inicia.</p><p class="muted">Primero inicia la salida: pica "Iniciar discapacidad" cuando salga esa categoría, o "Iniciar carrera" para la general; después de eso se pueden registrar las llegadas.</p>`;
   return `
+  ${!ev.startedAt && ev.disabilityStartedAt ? '<p class="muted">♿ Discapacidad en curso · inició ' + esc(timingStartTimeLocal(ev.disabilityStartedAt)) + ' h. La general todavía no inicia: ahorita solo se registran llegadas de Discapacidad. Cuando salga la general, pica "Iniciar general" arriba.</p>' : ''}
   <p class="muted">Apunta la cámara al QR de la calcomanía del dorsal. La cámara sigue escaneando: cada QR nuevo registra su llegada. También puedes escribir el código (OC-T-123) o el dorsal a mano. Un solo registro por dorsal. Cada llegada pita y vibra; si se cae la señal, el escaneo se guarda en el teléfono y se sube solo.</p>
   <video id="tmVideo" playsinline style="display:none;width:100%;max-width:480px;border-radius:8px"></video>
   <div class="row"><button class="primary" onclick="scanTimingQr()">Escanear con cámara</button><button class="secondary" onclick="stopTimingScan()">Parar cámara</button></div>
@@ -3356,16 +3391,18 @@ async function timingDeleteScan(scanId) {
   try { await api('/api/timing-scan-delete', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, scanId }) }); refreshTimingEvent(); }
   catch (e) { alert(e.message); }
 }
-// Inicia la carrera de inmediato con la hora actual, sin diálogo
+// Inicia una oleada de inmediato con la hora actual, sin diálogo
 // de elección (decisión de Orlan 2026-12-10): al picar "Iniciar
-// carrera" el reloj oficial arranca en ese momento. La hora
-// programada (08:30) queda solo como referencia en la pantalla y
-// editable en el formulario. Después de iniciar, la pestaña de
-// escaneo ya acepta llegadas.
-async function startTimingEvent(btn) {
+// discapacidad" o "Iniciar carrera"/"Iniciar general" el reloj de
+// esa oleada arranca en ese momento (salida escalonada,
+// 2026-12-19). La hora programada (08:30) queda solo como
+// referencia en la pantalla y editable en el formulario. Después
+// de iniciar, la pestaña de escaneo ya acepta llegadas de esa
+// oleada.
+async function startTimingEvent(btn, wave) {
   if (btn) btn.disabled = true;
   try {
-    await api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId }) });
+    await api('/api/timing-event-start', { method: 'POST', body: JSON.stringify({ eventId: timingCurrentId, wave: wave || 'general' }) });
     timingTab = 'scan';
     refreshTimingEvent();
   } catch (e) { if (btn) btn.disabled = false; alert(e.message); }
