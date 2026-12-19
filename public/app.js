@@ -7005,6 +7005,7 @@ async function loadNotifications() {
 function audienceLabel(aud) {
   if (aud === 'athletes') return 'Para atletas';
   if (aud === 'photographers') return 'Para fotógrafos';
+  if (aud === 'organizers') return 'Para organizadores';
   if (aud === 'all') return 'Para todos';
   return 'Para fotógrafos';
 }
