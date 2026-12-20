@@ -6770,25 +6770,8 @@ function buildTimingWhatsAppText(event, results, runnersCount) {
   if (!withTime.length) {
     lines.push('Todavía no hay llegadas registradas.');
   } else {
-    // Ganadores generales: 3 primeros de cada rama. Se derivan del
-    // orden por tiempo para que el texto sea correcto aunque una
-    // fila vieja no traiga generalWinner/genderPosition.
-    const branchCount = new Map();
+    // Sin podio general: todos cuentan en su categoría (Orlan, 2026-12-20).
     const generalRows = new Set();
-    for (const r of withTime) {
-      const gender = String(r.gender || '').trim().toUpperCase();
-      if (gender !== 'V' && gender !== 'F') continue;
-      branchCount.set(gender, (branchCount.get(gender) || 0) + 1);
-      if (branchCount.get(gender) <= 3) generalRows.add(r);
-    }
-    for (const [gender, label] of [['V', 'varonil'], ['F', 'femenil']]) {
-      const podium = withTime.filter(r => String(r.gender || '').trim().toUpperCase() === gender && generalRows.has(r));
-      if (!podium.length) continue;
-      lines.push('🥇 Podio general ' + label + ':');
-      podium.forEach((r, i) => lines.push((i + 1) + '. ' + (r.name || '(sin nombre)') + ' (#' + r.bib + ') — ' + r.finishTime));
-      lines.push('');
-    }
-    if (lines[lines.length - 1] === '') lines.pop();
     // Podio por categoría y rama, ya sin ganadores generales, en el
     // orden de la lista del evento y luego las categorías que
     // aparezcan fuera de la lista. Sin sexo registrado va en la
