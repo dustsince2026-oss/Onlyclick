@@ -1471,15 +1471,19 @@ function raceStartInfo(r) {
 }
 function raceCountdownBadgeHtml(r) {
   const info = raceStartInfo(r);
-  if (!info || info.calDays < 0) return '';
+  if (!info) return '';
+  if (info.calDays < 0 || (info.calDays === 0 && info.target.getTime() <= Date.now() - 3 * 60 * 60 * 1000)) return '<span class="badge race-soon">Evento finalizado</span> <span class="badge race-falta">Consulta tus resultados aquí</span>';
   const falta = info.calDays === 0 ? '¡Hoy es el evento!' : info.calDays === 1 ? 'Falta 1 día' : 'Faltan ' + info.calDays + ' días';
   return '<span class="badge race-soon">Evento próximo</span> <span class="badge race-falta">' + falta + '</span>';
 }
 function raceCountdownHtml(r) {
   const info = raceStartInfo(r);
-  if (!info || info.calDays < 0) return '';
+  if (!info) return '';
+  if (info.calDays < 0 || (info.calDays === 0 && info.target.getTime() <= Date.now() - 3 * 60 * 60 * 1000)) {
+    return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento finalizado</p><p class="race-countdown-today">Consulta tus resultados aquí</p><p><a class="primary" style="display:inline-block;text-decoration:none;padding:12px 20px;border-radius:10px" href="https://onlyclick.com.mx/?tiempos=1">Ver mis resultados y certificado</a></p></div>';
+  }
   if (info.calDays === 0 && info.target.getTime() <= Date.now()) {
-    return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento próximo</p><p class="race-countdown-today">¡Hoy es el evento!</p></div>';
+    return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento en curso</p><p class="race-countdown-today">¡Hoy es el evento!</p><p><a class="primary" style="display:inline-block;text-decoration:none;padding:12px 20px;border-radius:10px" href="https://onlyclick.com.mx/?tiempos=1">Consulta tus resultados aquí</a></p></div>';
   }
   const falta = info.calDays === 0 ? '¡Hoy es el evento!' : info.calDays === 1 ? 'Falta 1 día' : 'Faltan ' + info.calDays + ' días';
   return '<div class="race-countdown" id="raceCountdown"><p class="race-countdown-kicker">Evento próximo · ' + falta + '</p>'
@@ -1540,7 +1544,7 @@ function raceCard(r) {
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
       <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${!r.infoOnly && minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
       ${r.infoOnly ? `<span class="muted">${esc(r.infoText || 'Inscripción presencial.')}</span>` : `<span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>`}
-      <span class="event-cta">${r.infoOnly ? 'Ver información →' : 'Inscribirme →'}</span>
+      <span class="event-cta">${(function(){ const i = raceStartInfo(r); return i && (i.calDays < 0 || (i.calDays === 0 && i.target.getTime() <= Date.now() - 3 * 60 * 60 * 1000)) ? 'Consulta tus resultados aquí →' : (r.infoOnly ? 'Ver información →' : 'Inscribirme →'); })()}</span>
     </div></div>`;
 }
 function bindRaceCards() {
