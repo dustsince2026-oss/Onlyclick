@@ -6990,7 +6990,21 @@ function publicTimingCardHtml(d) {
     + '<p style="font-size:18px;margin:4px 0">Lugar general: <strong>' + Number(d.position) + '</strong></p>'
     + (catLine ? '<p style="font-size:18px;margin:4px 0">' + catLine + '</p>' : '')
     + (d.shirt ? '<p style="font-size:18px;margin:4px 0">👕 ¡Te tocó camiseta! (primeros 100 en cruzar)</p>' : '')
-    + '<p class="muted" style="margin-top:12px">' + esc(d.event ? d.event.name : '') + (d.event && d.event.state === 'En curso' ? ' · carrera en curso, tu lugar ya no cambia' : '') + '</p>';
+    + '<p class="muted" style="margin-top:12px">' + esc(d.event ? d.event.name : '') + (d.event && d.event.state === 'En curso' ? ' · carrera en curso, tu lugar ya no cambia' : '') + '</p>'
+    + '<canvas id="ptCertCanvas" width="1200" height="850" style="width:100%;max-width:600px;border-radius:8px;margin-top:12px"></canvas>'
+    + '<p><button type="button" class="primary" onclick="downloadPublicCertificate(' + Number(d.bib) + ')">Descargar certificado (PNG)</button></p>';
+}
+function downloadPublicCertificate(bib) {
+  const canvas = document.getElementById('ptCertCanvas');
+  if (!canvas) return;
+  canvas.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'certificado-dorsal-' + Number(bib) + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
 }
 async function searchPublicTiming() {
   const sel = $('#ptEvent');
@@ -7004,6 +7018,8 @@ async function searchPublicTiming() {
   try {
     const data = await api('/api/timing-public-result?eventId=' + eventId + '&bib=' + bib);
     if (box) box.innerHTML = publicTimingCardHtml(data);
+    const canvas = document.getElementById('ptCertCanvas');
+    if (canvas && data && data.hasTime) drawCertificate(canvas, { fullName: data.name, raceName: data.event ? data.event.name : '', distanceLabel: data.event && data.event.distance ? data.event.distance : '', category: data.category || '', finishTime: data.finishTime, position: data.categoryGenderPosition != null ? data.categoryGenderPosition : data.position, positionScope: data.categoryGenderPosition != null ? 'category' : '', raceLocation: data.event ? (data.event.location || '') : '', raceDate: data.event ? (data.event.eventDate || '') : '' });
   } catch (e) {
     if (box) box.innerHTML = '<p class="error">' + esc(e.message || 'No se pudo consultar. Inténtalo otra vez.') + '</p>';
   }
