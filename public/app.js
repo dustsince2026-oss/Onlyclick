@@ -1897,6 +1897,9 @@ function drawCertificate(canvas, c) {
   const x = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   x.fillStyle = '#fffdf5'; x.fillRect(0, 0, W, H);
+  x.save(); x.globalAlpha = 0.07; x.fillStyle = '#14532d'; x.textAlign = 'center'; x.font = 'bold 120px Arial, sans-serif';
+  [[300, 250], [900, 250], [600, 500], [300, 750], [900, 750]].forEach(p => { x.save(); x.translate(p[0], p[1]); x.rotate(-0.35); x.fillText('ONLY CLICK', 0, 0); x.restore(); });
+  x.restore();
   x.strokeStyle = '#b8860b'; x.lineWidth = 6; x.strokeRect(18, 18, W - 36, H - 36);
   x.strokeStyle = '#14532d'; x.lineWidth = 2; x.strokeRect(34, 34, W - 68, H - 68);
   x.fillStyle = '#14532d'; x.textAlign = 'center';
@@ -1910,7 +1913,9 @@ function drawCertificate(canvas, c) {
   x.fillText('Distancia: ' + c.distanceLabel + (c.category ? '  ·  Categoría: ' + c.category : ''), W / 2, 480);
   x.fillText('Tiempo: ' + c.finishTime + '  ·  Lugar: ' + c.position + '° en ' + c.distanceLabel + ((c.positionScope === 'category' && c.category) ? ' · ' + c.category : ''), W / 2, 530);
   x.fillStyle = '#666'; x.font = '22px Arial, sans-serif';
-  x.fillText((c.raceLocation ? c.raceLocation + ', ' : '') + fmtFechaCorta(c.raceDate || ''), W / 2, 600);
+  const loc = String(c.raceLocation || '');
+  if (loc.length > 55) { const cut = loc.lastIndexOf(' ', 55); x.fillText(loc.slice(0, cut > 0 ? cut : 55), W / 2, 590); x.fillText(loc.slice((cut > 0 ? cut : 55) + 1) + ' · ' + fmtFechaCorta(c.raceDate || ''), W / 2, 622); }
+  else x.fillText((loc ? loc + ' · ' : '') + fmtFechaCorta(c.raceDate || ''), W / 2, 600);
   x.fillStyle = '#999'; x.font = '18px Arial, sans-serif'; x.fillText('onlyclick.com.mx', W / 2, H - 60);
 }
 async function showCertificate(registrationId, boxId) {
