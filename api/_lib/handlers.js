@@ -6177,7 +6177,7 @@ function computeTimingResults(event, runners, scans) {
     if (r.finishTimeMs != null && (gender === 'V' || gender === 'F')) {
       genderCount.set(gender, (genderCount.get(gender) || 0) + 1);
       r.genderPosition = genderCount.get(gender);
-      r.generalWinner = r.genderPosition <= 3;
+      r.generalWinner = false; // Sin generales: todos cuentan en su categoría (Orlan, 2026-12-20).
     }
     r.categoryPosition = null;
     r.categoryGenderPosition = null;
