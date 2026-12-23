@@ -2157,9 +2157,9 @@ async function faceSearchInstant(store, user, body) {
   const ev = await faceSearchEvent(store, user, eventId);
   const { buf: selfieBuf } = parseFaceSelfie(body);
   if (!rekognition.isConfigured()) return { status: 200, data: { ok: false, reason: 'no-key' } };
-  // Sin tabla photo_faces (falta correr el SQL) la lectura devuelve [] y
-  // se cae a la Fase 1, igual que si el evento no tuviera índice.
-  const index = await store.listFaceIndex(eventId).catch(() => []);
+  // listAllFaceIndex lee TODO el índice paginando de 1000 en 1000 (una lectura
+  // simple se corta en 1000); sin tabla photo_faces devuelve [] -> Fase 1.
+  const index = await store.listAllFaceIndex(eventId).catch(() => []);
   if (!index.length) return { status: 200, data: { ok: false, reason: 'no-index' } };
   const collectionId = rekognition.collectionIdFor(eventId);
   let res;
