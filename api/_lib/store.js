@@ -1316,10 +1316,10 @@ const supabaseStore = {
     await supabase().from('events').delete().eq('id', id);
     return { photos: photos.length };
   },
-  async listPhotos(eventId) { const { data } = await supabase().from('photos').select().eq('event_id', eventId).order('id'); return (data || []).map(mapPhoto); },
+  async listPhotos(eventId) { /* Paginado con .range() por tandas de 1,000: PostgREST topa en 1,000 filas por consulta (el maratón tiene >2,000 fotos) y hay que traer todas las del evento. */ const rows = []; const PAGE = 1000; for (let from = 0; ; from += PAGE) { const { data } = await supabase().from('photos').select().eq('event_id', eventId).order('id').range(from, from + PAGE - 1); if (!data || !data.length) break; rows.push(...data); if (data.length < PAGE) break; } return rows.map(mapPhoto); },
   // Lista TODOS los ids de fotos de un evento, paginando con .range():
-  // PostgREST limita a 1,000 filas por defecto y listPhotos() se queda
-  // en las primeras 1,000 (el maratón pasó de 2,000 fotos el 2026-12-07).
+  // PostgREST limita a 1,000 filas por defecto (listPhotos() ya pagina igual)
+  // en tandas de 1,000; el maratón pasó de 2,000 fotos el 2026-12-07.
   // El backfill de caras lo usa para recorrer el evento completo.
   async listAllPhotoIds(eventId) {
     const ids = [];
@@ -1338,7 +1338,7 @@ const supabaseStore = {
   async listPhotosByEventIds(ids) {
     const list = (ids || []).map(Number).filter(Boolean);
     if (!list.length) return [];
-    const { data } = await supabase().from('photos').select().in('event_id', list).order('id');
+    /* Paginado con .range() por tandas de 1,000: varios eventos juntos pueden pasar el tope de 1,000 filas de PostgREST. */ const rows = []; const PAGE = 1000; for (let from = 0; ; from += PAGE) { const { data: page } = await supabase().from('photos').select().in('event_id', list).order('id').range(from, from + PAGE - 1); if (!page || !page.length) break; rows.push(...page); if (page.length < PAGE) break; } const data = rows;
     return (data || []).map(mapPhoto);
   },
   async listPhotosByIds(ids) {
