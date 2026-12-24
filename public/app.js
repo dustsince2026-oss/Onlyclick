@@ -2017,7 +2017,12 @@ async function loadOrganizer(onlyRender, boxSel) {
       </div>
       <p class="muted">Categorías por distancia (opcional: toca "Modificar categorías" en la distancia que quieras cambiar; si no tocas nada, quedan las de siempre).</p>
       ${[1, 2, 3, 4].map(i => raceCatCreateBlockHtml(i)).join('')}
-      <input id="rcSizes" placeholder="Tallas de playera, separadas por coma" value="CH, M, G, XG">
+      <label><input id="rcShirt" type="checkbox" checked onchange="document.getElementById('rcSizesWrap').classList.toggle('hidden', !this.checked); if(!this.checked) document.getElementById('rcSizes').value=''; else if(!document.getElementById('rcSizes').value) document.getElementById('rcSizes').value='CH, M, G, XG';"> ¿Incluye playera?</label>
+      <p class="muted">Si lo apagas, la inscripción no pide talla.</p>
+      <div id="rcSizesWrap">
+        <label class="muted">Tallas de playera, separadas por coma</label>
+        <input id="rcSizes" placeholder="CH, M, G, XG" value="CH, M, G, XG">
+      </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
         <input id="rcMax" type="number" min="1" max="100000" placeholder="Cupo máximo (opcional)">
         <input id="rcStartBib" type="number" min="1" max="99999" placeholder="Dorsal inicial" value="1">
@@ -2081,8 +2086,12 @@ async function loadOrganizer(onlyRender, boxSel) {
         <textarea id="reDesc-${Number(r.id)}" rows="2">${esc(r.description || '')}</textarea>
         <label class="muted">Fecha límite de inscripción (opcional)</label>
         <input id="reDeadline-${Number(r.id)}" type="date" value="${esc(r.registrationDeadline || '')}">
-        <label class="muted">Tallas de playera, separadas por coma (vacío = sin playera, no se pide talla)</label>
-        <input id="reSizes-${Number(r.id)}" value="${esc((r.shirtSizes || []).join(', '))}" placeholder="CH, M, G, XG">
+        <label><input id="reShirt-${Number(r.id)}" type="checkbox"${(r.shirtSizes || []).length ? ' checked' : ''} onchange="document.getElementById('reSizesWrap-${Number(r.id)}').classList.toggle('hidden', !this.checked); if(!this.checked) document.getElementById('reSizes-${Number(r.id)}').value=''; else if(!document.getElementById('reSizes-${Number(r.id)}').value) document.getElementById('reSizes-${Number(r.id)}').value='CH, M, G, XG';"> ¿Incluye playera?</label>
+        <p class="muted">Si lo apagas, la inscripción no pide talla.</p>
+        <div id="reSizesWrap-${Number(r.id)}" class="${(r.shirtSizes || []).length ? '' : 'hidden'}">
+          <label class="muted">Tallas de playera, separadas por coma</label>
+          <input id="reSizes-${Number(r.id)}" value="${esc((r.shirtSizes || []).join(', '))}" placeholder="CH, M, G, XG">
+        </div>
         <label class="muted">Cupo máximo (vacío = sin límite)</label>
         <input id="reMax-${Number(r.id)}" type="number" min="1" max="100000" value="${r.maxRunners != null ? Number(r.maxRunners) : ''}">
         <label class="muted">Inscripciones</label>
