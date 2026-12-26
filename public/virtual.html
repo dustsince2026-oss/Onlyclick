@@ -46,6 +46,13 @@ tr.me{background:#123524;font-weight:800}
 <label><input type="checkbox" id="voice" checked style="width:auto"> Voz que anuncia tu posición</label>
 </div>
 
+<div id="finishCard" class="card hidden" style="text-align:center">
+<div style="font-size:54px">🏅</div>
+<h2 id="finishTitle">¡Meta!</h2>
+<p id="finishMsg" class="sub"></p>
+<button id="certBtn">Descargar certificado</button>
+</div>
+
 <div id="tableCard" class="card hidden"><h2>Tabla en vivo</h2><div id="table"></div></div>
 <p class="muted">Ajuste de bajada: los primeros 15 m de desnivel neto son gratis; después se suman 0.4 s por metro extra.</p>
 </div>
@@ -54,6 +61,7 @@ const $=id=>document.getElementById(id);
 const GOAL=5000;
 let me={id:'',name:'',code:''};
 let startAt=null,dist=0,anchor=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false;
+let finishMsValue=null,finishPlace=null;
 let lastAcc=null,lastPointAt=0;
 // Salida fija: domingo 27 dic 2026 8:00 a.m. hora de Ensenada. El servidor manda la hora oficial al entrar.
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j;}
@@ -101,7 +109,7 @@ function onGps(p){
  // Incluye el regreso de pantalla apagada: si el salto es plausible por el
  // tiempo transcurrido (speed<=12), se suma el tramo completo.
  dist+=d;anchor=cur;
- if(dist>=GOAL&&!finished){finished=true;speak('¡Meta! Terminaste los 5 kilómetros.');push();}
+ if(dist>=GOAL&&!finished){finished=true;finishMsValue=Date.now()-startAt+adjSeconds()*1000;speak('¡Meta! Terminaste los 5 kilómetros.');showFinish();push();}
 }
 function startGps(){
  if(watchId!=null||!navigator.geolocation)return;
@@ -109,9 +117,57 @@ function startGps(){
  e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';},
  {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 }
-async function push(){try{render(await api('/api/virtual-update',{code:me.code,dist,adj:adjSeconds(),finished,finishMs:finished?Date.now()-startAt:null}));}catch(e){}}
+async function push(){try{render(await api('/api/virtual-update',{code:me.code,dist,adj:adjSeconds(),finished,finishMs:finished?finishMsValue:null}));}catch(e){}}
 async function poll(){try{render(await api('/api/virtual-state'));}catch(e){}}
 let lastState=null;
+const ORDINALES=['primer','segundo','tercer','cuarto','quinto'];
+function certMessage(place){
+ if(place>=1&&place<=5)return '¡Felicidades! Quedaste en '+ORDINALES[place-1]+' lugar';
+ return 'Gracias por tu participación';
+}
+function showFinish(){
+ if(!finished)return;
+ $('finishCard').classList.remove('hidden');
+ $('finishTitle').textContent='🏁 ¡Meta, '+me.name+'!';
+ $('finishMsg').textContent=certMessage(finishPlace||lastPlace||99)+' · Tiempo '+fmt(finishMsValue||0)+' · 5.00 km';
+}
+function downloadCert(){
+ const place=finishPlace||lastPlace||99;
+ const c=document.createElement('canvas');c.width=1080;c.height=1920;
+ const x=c.getContext('2d');
+ const g=x.createLinearGradient(0,0,0,1920);g.addColorStop(0,'#0d2016');g.addColorStop(1,'#07120c');
+ x.fillStyle=g;x.fillRect(0,0,1080,1920);
+ x.strokeStyle='#3ddc84';x.lineWidth=10;x.strokeRect(48,48,984,1824);
+ x.strokeStyle='rgba(61,220,132,.35)';x.lineWidth=3;x.strokeRect(78,78,924,1764);
+ x.textAlign='center';x.fillStyle='#fff';
+ x.font='150px system-ui';x.fillText(place<=5?'🏆':'🏅',540,330);
+ x.fillStyle='#3ddc84';x.font='800 58px system-ui';
+ x.fillText('CERTIFICADO',540,470);
+ x.fillStyle='#fff';x.font='900 76px system-ui';
+ x.fillText('5 kilómetros',540,590);x.fillText('virtuales',540,680);
+ x.fillStyle='#b9e7cd';x.font='700 52px system-ui';x.fillText('— Only Dust —',540,765);
+ x.fillStyle='#fff';x.font='900 92px system-ui';
+ let name=me.name||'Corredor';
+ while(x.measureText(name).width>880&&name.length>3)name=name.slice(0,-1);
+ x.fillText(name,540,960);
+ x.fillStyle='#3ddc84';x.font='800 64px system-ui';
+ const msg=certMessage(place);
+ if(place<=5){x.fillText('¡Felicidades!',540,1090);x.font='800 72px system-ui';x.fillText('Quedaste en '+ORDINALES[place-1]+' lugar',540,1185);}
+ else{x.fillText('Gracias por tu',540,1090);x.fillText('participación',540,1185);}
+ x.fillStyle='#fff';x.font='700 60px system-ui';
+ x.fillText('Tiempo: '+fmt(finishMsValue||0),540,1340);
+ x.fillText('Distancia: 5.00 km',540,1430);
+ x.fillStyle='#b9e7cd';x.font='600 46px system-ui';
+ x.fillText('Domingo 27 de diciembre de 2026',540,1560);
+ x.fillStyle='#3ddc84';x.font='900 64px system-ui';x.fillText('ONLY DUST',540,1740);
+ c.toBlob(b=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(b);
+  a.download='certificado-5km-virtuales-only-dust.png';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+ },'image/png');
+}
 function render(st){
  lastState=st;
  if(st.startAt)startAt=st.startAt;
@@ -122,6 +178,7 @@ function render(st){
  if(mine){$('place').textContent='#'+mine.place;
    if(started&&lastPlace&&mine.place!==lastPlace)speak('Vas en lugar '+mine.place+' de '+rows.length);
    lastPlace=mine.place;
+   if(finished){if(finishPlace==null)finishPlace=mine.place;showFinish();}
    const ahead=rows[mine.place-2],behind=rows[mine.place];
    $('gap').textContent=(ahead?('El de adelante te lleva '+Math.max(0,ahead.dist-Math.round(dist))+' m. '):'¡Vas en primer lugar! ')+(behind?('Le llevas '+Math.max(0,Math.round(dist)-behind.dist)+' m al de atrás.'):'');
  }
@@ -150,4 +207,5 @@ async function join(){
  }catch(e){alert(e.message);}
 }
 $('joinBtn').onclick=()=>join();
+$('certBtn').onclick=()=>downloadCert();
 </script></body></html>
