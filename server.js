@@ -67,6 +67,7 @@ const ROUTES = {
   'timing-scan': 'timing-scan', 'timing-scan-delete': 'timing-scan-delete', 'timing-event-finish': 'timing-event-finish', 'timing-event-start': 'timing-event-start', 'timing-share': 'timing-share', 'timing-results': 'timing-results',
   // Consulta pública de tiempos (2026-12-11): página ?tiempos=1.
   'timing-public-events': 'timing-public-events', 'timing-public-result': 'timing-public-result',
+  'virtual-join': 'virtual-join', 'virtual-update': 'virtual-update', 'virtual-state': 'virtual-state',
   // Solicitud de cronometraje QR desde carreras (2026-12-11).
   'timing-requests': 'timing-requests', 'timing-request-activate': 'timing-request-activate', 'timing-request-reject': 'timing-request-reject',
   'photo-requests': 'photo-requests', 'photo-request-activate': 'photo-request-activate', 'photo-request-reject': 'photo-request-reject',
@@ -231,7 +232,7 @@ const server = http.createServer(async (req, res) => {
     // subdominio carreras.onlyclick.com.mx, 2026-12-11) sirve
     // public/index.html y la app abre la vista que toca; sin esto el
     // enlace bonito daría 404 en producción.
-    let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    let file = url.pathname === '/' ? 'index.html' : url.pathname === '/virtual' ? 'virtual.html' : url.pathname.slice(1);
     file = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
     // Vista previa Open Graph con ?ref= o ?event= (2026-11-20 / 2026-11-28):
