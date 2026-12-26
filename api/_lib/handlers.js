@@ -6912,6 +6912,43 @@ async function storePhotoFile(store,query){const id=Number(query.photographerId)
 async function getPhotoStore(store,query){const slug=storeSlugify(query.slug); if(!slug||STORE_RESERVED.includes(slug)) throw err(404,'Tienda no encontrada.'); const ph=(await store.listPhotographers()).find(u=>u.approved!==false&&effectiveStoreSlug(u)===slug); if(!ph) throw err(404,'Tienda no encontrada.'); return {status:200,data:{store:{photographerId:ph.id,name:displayNameFor(ph),slug,template:STORE_TEMPLATES.includes(ph.storeTemplate)?ph.storeTemplate:'dorada',subtitle:ph.storeSubtitle||'',photoUrl:storePhotoUrlFor(ph),url:'https://'+slug+'.onlyclick.com.mx'}}}; }
 async function updateStore(store,user,body){requirePhotographer(user); const prevSlug=user.storeSlug||''; const requestedSlug=storeSlugify(body.slug); const slug=prevSlug||requestedSlug; const template=String(body.template||'dorada'); const subtitle=String(body.subtitle||'').trim().slice(0,60); if(prevSlug&&requestedSlug&&requestedSlug!==prevSlug) throw err(409,'El nombre de tu tienda ya quedó fijo ('+prevSlug+'.onlyclick.com.mx) y no se puede cambiar. Tu foto, subtítulo y plantilla sí puedes cambiarlos.'); if(slug.length<3||STORE_RESERVED.includes(slug)) throw err(400,'Nombre de tienda no válido.'); if(!STORE_TEMPLATES.includes(template)) throw err(400,'Plantilla no válida.'); if(!prevSlug){const clash=(await store.listPhotographers()).find(u=>u.id!==user.id&&effectiveStoreSlug(u)===slug); if(clash) throw err(409,'Ese nombre de tienda ya está ocupado.');} await store.updateUser(user.id,{storeSlug:slug,storeTemplate:template,storeSubtitle:subtitle}); const url='https://'+slug+'.onlyclick.com.mx'; const firstChoice=!prevSlug; if(firstChoice&&!user.isOwner) await notifyOwner(store,'Activar tienda de fotógrafo: '+slug,displayNameFor(user)+' eligió el nombre fijo de su tienda '+url+' (plantilla '+template+'). Activa su dominio individual en Vercel para que su página abra.'); const activationPending=firstChoice&&!user.isOwner; return {status:200,data:{ok:true,slug,slugLocked:true,template,subtitle,url,activationPending,message:activationPending?'Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+url:'Tu tienda se guardó.'}}; }
 
+// Carrera virtual en vivo (2026-12-26): salas en memoria del proceso.
+// Para calar con probadores; si la instancia se reinicia, la sala se
+// recrea al volver a entrar con el mismo código.
+const VIRTUAL_ROOMS = global.__ocVirtualRooms || (global.__ocVirtualRooms = new Map());
+function virtualRoom(code){
+  code=String(code||'').trim().toUpperCase().slice(0,12)||'ONLYCLICK';
+  let r=VIRTUAL_ROOMS.get(code);
+  if(!r){ r={code,startAt:null,createdAt:Date.now(),runners:new Map()}; VIRTUAL_ROOMS.set(code,r); }
+  return r;
+}
+function virtualState(r){
+  const now=Date.now();
+  const runners=[...r.runners.values()].map(x=>({id:x.id,name:x.name,dist:Math.round(x.dist||0),adj:Math.round((x.adj||0)*10)/10,finished:!!x.finished,finishMs:x.finishMs||null,updatedAt:x.updatedAt}))
+    .sort((a,b)=> (b.dist-a.dist)||((a.adj||0)-(b.adj||0)));
+  runners.forEach((x,i)=>x.place=i+1);
+  return {ok:true,code:r.code,startAt:r.startAt,now,distanceM:5000,runners};
+}
+function virtualJoin(b){
+  const r=virtualRoom(b.code);
+  const name=String(b.name||'').trim().slice(0,40); if(!name) throw err(400,'Escribe tu nombre.');
+  const id=String(b.id||'').slice(0,64)||('r'+Math.random().toString(36).slice(2,10));
+  if(b.startAt && Number.isFinite(Number(b.startAt))) r.startAt=Number(b.startAt);
+  const prev=r.runners.get(id);
+  r.runners.set(id,{id,name,dist:prev?prev.dist:0,adj:prev?prev.adj:0,finished:prev?prev.finished:false,finishMs:prev?prev.finishMs:null,updatedAt:Date.now()});
+  return {status:200,data:{...virtualState(r),id}};
+}
+function virtualUpdate(b){
+  const r=virtualRoom(b.code); const id=String(b.id||'').slice(0,64);
+  const x=r.runners.get(id); if(!x) throw err(404,'No estás en la sala. Vuelve a entrar.');
+  x.dist=Math.max(0,Math.min(6000,Number(b.dist)||0));
+  x.adj=Math.max(0,Number(b.adj)||0);
+  if(b.finished && !x.finished){ x.finished=true; x.finishMs=Number(b.finishMs)||null; }
+  x.updatedAt=Date.now();
+  return {status:200,data:virtualState(r)};
+}
+function virtualGet(q){ return {status:200,data:virtualState(virtualRoom(q.code))}; }
+
 async function dispatch(route, req) {
   const store = getStore();
   const user = await currentUser(store, req.token);
@@ -7079,6 +7116,9 @@ async function dispatch(route, req) {
     case 'organizer-payout-mark-paid': return markOrganizerPayoutPaid(store, user, b);
     case 'organizer-payout-receipt-upload': return uploadOrganizerPayoutReceipt(store, user, b);
     case 'organizer-payout-receipt-file': return organizerPayoutReceiptFile(store, user, req.query.payoutId);
+    case 'virtual-join': return virtualJoin(b);
+    case 'virtual-update': return virtualUpdate(b);
+    case 'virtual-state': return virtualGet(req.query);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
