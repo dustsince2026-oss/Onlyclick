@@ -44,6 +44,7 @@ tr.me{background:#123524;font-weight:800}
 <div><b id="pace">—</b><span>ritmo /km</span></div>
 </div>
 <p id="gap" style="text-align:center;font-weight:700"></p>
+<p id="gpsInfo" style="text-align:center;font-size:13px;color:#b9e7cd">GPS: buscando señal…</p>
 <div class="warn">⚠️ No apagues la pantalla. Déjala encendida y guarda el celular en el brazo o la bolsa con la pantalla prendida.</div>
 <label><input type="checkbox" id="voice" checked style="width:auto"> Voz que anuncia tu posición</label>
 </div>
@@ -56,7 +57,8 @@ const $=id=>document.getElementById(id);
 const GOAL=5000;
 let me={id:localStorage.getItem('ocVirtualId')||('r'+Math.random().toString(36).slice(2,10)),name:'',code:''};
 localStorage.setItem('ocVirtualId',me.id);
-let startAt=null,dist=0,last=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false,botsOn=true;
+let startAt=null,dist=0,anchor=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false,botsOn=true;
+let lastAcc=null,lastPointAt=0;
 // 19 rivales simulados: ritmo base 4:00–7:00 min/km, con variación durante la carrera.
 const BOTS=['Valentina R.','Diego M.','Camila T.','Andrés L.','Sofía P.','Mateo G.','Lucía H.','Santiago V.','Isabella C.','Sebastián R.','Mariana F.','Alejandro D.','Fernanda S.','Ricardo N.','Daniela A.','Jorge B.','Paola E.','Hugo Z.','Renata Q.']
  .map((name,i)=>({id:'bot'+i,name,pace:Math.min(420,Math.max(240,240+i*(180/18)+((i*37)%23)-11)),phase:(i*1.37)%6.28,amp:0.03+((i*13)%5)*0.012}));
@@ -81,18 +83,50 @@ async function lockScreen(){try{if('wakeLock' in navigator){wakeLock=await navig
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&started)lockScreen();});
 function hav(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lon-a.lon)*Math.PI/180;
 const x=Math.sin(dLa/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x));}
+function gpsInfo(){
+ const el=$('gpsInfo');if(!el)return;
+ if(lastAcc==null){el.textContent='GPS: buscando señal…';return;}
+ const age=Math.round((Date.now()-lastPointAt)/1000);
+ const q=lastAcc<=20?'buena':lastAcc<=50?'regular':'mala';
+ el.textContent='GPS ±'+Math.round(lastAcc)+' m ('+q+')'+(age>10?' · sin señal hace '+age+' s':'');
+ el.style.color=lastAcc<=50?'#b9e7cd':'#f5c542';
+}
+function onGps(p){
+ const acc=p.coords.accuracy==null?999:p.coords.accuracy;
+ const t=p.timestamp||Date.now();
+ lastAcc=acc;lastPointAt=Date.now();gpsInfo();
+ if(p.coords.altitude!=null&&acc<=50){alt=p.coords.altitude;if(startAlt==null&&started)startAlt=alt;}
+ if(!started||finished)return;
+ const cur={lat:p.coords.latitude,lon:p.coords.longitude,t};
+ if(!anchor){if(acc<=100)anchor=cur;return;}
+ const dt=(t-anchor.t)/1000;
+ if(dt<=0)return;
+ const d=hav(anchor,cur);
+ // Precisión mala: NO mover el ancla. El tramo se sigue acumulando desde el
+ // último punto bueno y se suma completo cuando llegue un punto aceptable.
+ // Si la precisión nunca baja de 50, tras 15 s se acepta hasta ±100 m
+ // (el tramo ya es largo y el error pesa poco) para no congelar la distancia.
+ const accOk=acc<=50||(acc<=100&&dt>=15);
+ if(!accOk){
+   if(dt>90)anchor=cur; // señal pésima sostenida: re-anclar sin sumar, no congelar para siempre
+   return;
+ }
+ if(d<3)return; // paso chico: no mover el ancla, se acumula con los siguientes
+ const speed=d/dt;
+ if(speed>12){ // salto imposible: descartar el punto, conservar el ancla
+   if(dt>90)anchor=cur; // hueco larguísimo e implausible: re-anclar sin sumar
+   return;
+ }
+ // Incluye el regreso de pantalla apagada: si el salto es plausible por el
+ // tiempo transcurrido (speed<=12), se suma el tramo completo.
+ dist+=d;anchor=cur;
+ if(dist>=GOAL&&!finished){finished=true;speak('¡Meta! Terminaste los 5 kilómetros.');push();}
+}
 function startGps(){
  if(watchId!=null||!navigator.geolocation)return;
- watchId=navigator.geolocation.watchPosition(p=>{
-   const cur={lat:p.coords.latitude,lon:p.coords.longitude};
-   if(p.coords.altitude!=null){alt=p.coords.altitude;if(startAlt==null&&started)startAlt=alt;}
-   if(started&&!finished&&last&&(p.coords.accuracy==null||p.coords.accuracy<40)){
-     const d=hav(last,cur); if(d>2&&d<100)dist+=d;
-   }
-   last=cur;
-   if(started&&dist>=GOAL&&!finished){finished=true;speak('¡Meta! Terminaste los 5 kilómetros.');push();}
- },e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';},
- {enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+ watchId=navigator.geolocation.watchPosition(onGps,
+ e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';},
+ {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 }
 async function push(){try{render(await api('/api/virtual-update',{code:me.code,id:me.id,dist,adj:adjSeconds(),finished,finishMs:finished?Date.now()-startAt:null}));}catch(e){}}
 async function poll(){try{render(await api('/api/virtual-state?code='+encodeURIComponent(me.code)));}catch(e){}}
@@ -114,11 +148,12 @@ function render(st){
 function tick(){
  const now=Date.now();
  if(startAt&&now<startAt){$('status').textContent='⏳ '+fmt(startAt-now);$('statusSub').textContent='La carrera arranca sola a la hora de salida. Deja la app abierta con GPS.';}
- else if(startAt&&!started){started=true;startAlt=alt;dist=0;last=null;lockScreen();startGps();speak('¡Salida! Arrancó la carrera virtual 5K.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
+ else if(startAt&&!started){started=true;startAlt=alt;dist=0;anchor=null;lockScreen();startGps();speak('¡Salida! Arrancó la carrera virtual 5K.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
  if(started){$('status').textContent=finished?'🏁 ¡Meta!':'🔴 EN VIVO';
    $('dist').textContent=(dist/1000).toFixed(2);
-   const el=now-startAt;$('time').textContent=fmt(el+adjSeconds()*1000);
-   $('pace').textContent=dist>100?fmt(el/(dist/1000)):'—';
+   const el=now-startAt+adjSeconds()*1000;$('time').textContent=fmt(el);
+   $('pace').textContent=dist>=50?fmt(el/(dist/1000)):'—';
+   gpsInfo();
    if(botsOn&&lastState)render(lastState);}
 }
 async function join(test){
