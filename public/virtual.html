@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Carrera Virtual 5K en vivo — OnlyClick</title>
+<title>5 kilómetros virtuales — Only Dust</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#07120c;color:#fff}
 .wrap{max-width:560px;margin:0 auto;padding:18px 16px 40px}
@@ -20,15 +20,14 @@ tr.me{background:#123524;font-weight:800}
 .warn{background:#3a2b00;border:1px solid #f5c542;color:#ffe9a8;border-radius:12px;padding:12px;font-weight:700}
 .hidden{display:none}.muted{color:#b9e7cd}
 </style></head><body><div class="wrap">
-<h1>🏃 Carrera Virtual 5K en vivo</h1>
+<h1>🏃 5 kilómetros virtuales — Only Dust</h1>
 <p class="sub">Todos arrancan al mismo tiempo, cada quien desde donde esté. La app te dice tu lugar en vivo.</p>
 
 <div id="joinCard" class="card">
 <label>Tu nombre</label><input id="name" autocomplete="name" placeholder="Ej. Orlan">
-<label>Código de sala</label><input id="code" value="PROBADORES" style="text-transform:uppercase">
-<label>Hora de salida</label><input id="startAt" type="datetime-local">
-<button id="joinBtn">Entrar a la sala</button>
-<p class="muted">Para la carrera de probadores: domingo 8:00 a.m., entra 7:50. La carrera arranca sola, no le des iniciar.</p>
+<label>Tu código</label><input id="code" placeholder="Ej. OD-XXXX" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase">
+<button id="joinBtn">Entrar a la carrera</button>
+<p class="muted">Salida: <b>domingo 27 de diciembre, 8:00 a.m.</b> Entra desde las 7:50 con tu código, deja la app abierta con GPS y la carrera arranca sola, no le des iniciar.</p>
 </div>
 
 <div id="raceCard" class="card hidden">
@@ -53,13 +52,10 @@ tr.me{background:#123524;font-weight:800}
 <script>
 const $=id=>document.getElementById(id);
 const GOAL=5000;
-let me={id:localStorage.getItem('ocVirtualId')||('r'+Math.random().toString(36).slice(2,10)),name:'',code:''};
-localStorage.setItem('ocVirtualId',me.id);
+let me={id:'',name:'',code:''};
 let startAt=null,dist=0,anchor=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false;
 let lastAcc=null,lastPointAt=0;
-// Domingo 27 dic 2026 8:00 local por defecto; si ya pasó, mañana 8:00.
-(function(){const d=new Date();let t=new Date(d.getFullYear(),d.getMonth(),d.getDate(),8,0);if(t<=d)t.setDate(t.getDate()+1);
-const p=n=>String(n).padStart(2,'0');$('startAt').value=t.getFullYear()+'-'+p(t.getMonth()+1)+'-'+p(t.getDate())+'T08:00';})();
+// Salida fija: domingo 27 dic 2026 8:00 a.m. hora de Ensenada. El servidor manda la hora oficial al entrar.
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j;}
 function adjSeconds(){if(startAlt==null||alt==null)return 0;const drop=startAlt-alt;return Math.max(0,drop-15)*0.4;}
 function fmt(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
@@ -113,8 +109,8 @@ function startGps(){
  e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';},
  {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 }
-async function push(){try{render(await api('/api/virtual-update',{code:me.code,id:me.id,dist,adj:adjSeconds(),finished,finishMs:finished?Date.now()-startAt:null}));}catch(e){}}
-async function poll(){try{render(await api('/api/virtual-state?code='+encodeURIComponent(me.code)));}catch(e){}}
+async function push(){try{render(await api('/api/virtual-update',{code:me.code,dist,adj:adjSeconds(),finished,finishMs:finished?Date.now()-startAt:null}));}catch(e){}}
+async function poll(){try{render(await api('/api/virtual-state'));}catch(e){}}
 let lastState=null;
 function render(st){
  lastState=st;
@@ -133,7 +129,7 @@ function render(st){
 function tick(){
  const now=Date.now();
  if(startAt&&now<startAt){$('status').textContent='⏳ '+fmt(startAt-now);$('statusSub').textContent='La carrera arranca sola a la hora de salida. Deja la app abierta con GPS.';}
- else if(startAt&&!started){started=true;startAlt=alt;dist=0;anchor=null;lockScreen();startGps();speak('¡Salida! Arrancó la carrera virtual 5K.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
+ else if(startAt&&!started){started=true;startAlt=alt;dist=0;anchor=null;lockScreen();startGps();speak('¡Salida! Arrancaron los 5 kilómetros virtuales.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
  if(started){$('status').textContent=finished?'🏁 ¡Meta!':'🔴 EN VIVO';
    $('dist').textContent=(dist/1000).toFixed(2);
    const el=now-startAt+adjSeconds()*1000;$('time').textContent=fmt(el);
@@ -142,11 +138,12 @@ function tick(){
 }
 }
 async function join(){
- me.name=$('name').value.trim();me.code=$('code').value.trim().toUpperCase()||'PROBADORES';
+ me.name=$('name').value.trim();me.code=$('code').value.trim().toUpperCase();
  if(!me.name){alert('Escribe tu nombre.');return;}
- const when=new Date($('startAt').value).getTime();
- try{const st=await api('/api/virtual-join',{code:me.code,id:me.id,name:me.name,startAt:when});
-  startAt=st.startAt||when;
+ if(!me.code){alert('Escribe tu código, el que te mandaron por WhatsApp.');return;}
+ try{const st=await api('/api/virtual-join',{code:me.code,name:me.name});
+  me.id=st.id;me.code=st.id;
+  startAt=st.startAt;
   $('joinCard').classList.add('hidden');$('raceCard').classList.remove('hidden');$('tableCard').classList.remove('hidden');
   lockScreen();startGps();render(st);
   setInterval(tick,500);setInterval(poll,3000);setInterval(()=>{if(started)push();},4000);tick();
