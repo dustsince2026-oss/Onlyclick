@@ -27,6 +27,7 @@ tr.me{background:#123524;font-weight:800}
 <label>Tu nombre</label><input id="name" autocomplete="name" placeholder="Ej. Orlan">
 <label>Código de sala</label><input id="code" value="PROBADORES" style="text-transform:uppercase">
 <label>Hora de salida</label><input id="startAt" type="datetime-local">
+<label><input type="checkbox" id="bots" checked style="width:auto"> Rivales simulados (para calar; apágalo en la carrera real)</label>
 <button id="joinBtn">Entrar a la sala</button>
 <button id="testBtn" class="sec">Modo prueba: salir en 10 segundos</button>
 <p class="muted">Para la carrera de probadores: domingo 8:00 a.m., entra 7:50. La carrera arranca sola, no le des iniciar.</p>
@@ -55,7 +56,20 @@ const $=id=>document.getElementById(id);
 const GOAL=5000;
 let me={id:localStorage.getItem('ocVirtualId')||('r'+Math.random().toString(36).slice(2,10)),name:'',code:''};
 localStorage.setItem('ocVirtualId',me.id);
-let startAt=null,dist=0,last=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false;
+let startAt=null,dist=0,last=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false,botsOn=true;
+// 19 rivales simulados: ritmo base 4:00–7:00 min/km, con variación durante la carrera.
+const BOTS=['Valentina R.','Diego M.','Camila T.','Andrés L.','Sofía P.','Mateo G.','Lucía H.','Santiago V.','Isabella C.','Sebastián R.','Mariana F.','Alejandro D.','Fernanda S.','Ricardo N.','Daniela A.','Jorge B.','Paola E.','Hugo Z.','Renata Q.']
+ .map((name,i)=>({id:'bot'+i,name,pace:Math.min(420,Math.max(240,240+i*(180/18)+((i*37)%23)-11)),phase:(i*1.37)%6.28,amp:0.03+((i*13)%5)*0.012}));
+function botRows(){
+ if(!botsOn||!startAt)return[];
+ const el=Math.max(0,(Date.now()-startAt)/1000);
+ return BOTS.map(b=>{
+  // Variación suave de ritmo: arranca un poco rápido, se asienta y cierra fuerte.
+  const f=1+b.amp*Math.sin(el/75+b.phase)+(el>900?0.02:0);
+  const d=Math.min(GOAL,el/(b.pace*f)*1000);
+  return{id:b.id,name:b.name,dist:Math.round(d),finished:d>=GOAL,bot:true};
+ });
+}
 // Domingo 27 dic 2026 8:00 local por defecto; si ya pasó, mañana 8:00.
 (function(){const d=new Date();let t=new Date(d.getFullYear(),d.getMonth(),d.getDate(),8,0);if(t<=d)t.setDate(t.getDate()+1);
 const p=n=>String(n).padStart(2,'0');$('startAt').value=t.getFullYear()+'-'+p(t.getMonth()+1)+'-'+p(t.getDate())+'T08:00';})();
@@ -82,11 +96,13 @@ function startGps(){
 }
 async function push(){try{render(await api('/api/virtual-update',{code:me.code,id:me.id,dist,adj:adjSeconds(),finished,finishMs:finished?Date.now()-startAt:null}));}catch(e){}}
 async function poll(){try{render(await api('/api/virtual-state?code='+encodeURIComponent(me.code)));}catch(e){}}
+let lastState=null;
 function render(st){
+ lastState=st;
  if(st.startAt)startAt=st.startAt;
- const rows=st.runners||[];
+ const rows=(st.runners||[]).map(r=>r.id===me.id?Object.assign({},r,{dist:Math.max(r.dist,Math.round(dist)),finished:finished||r.finished}):r).concat(botRows()).sort((a,b)=>b.dist-a.dist).map((r,i)=>Object.assign({},r,{place:i+1}));
  $('table').innerHTML='<table><tr><th>#</th><th>Corredor</th><th>Distancia</th></tr>'+
-  rows.map(r=>'<tr class="'+(r.id===me.id?'me':'')+'"><td>'+r.place+'</td><td>'+r.name.replace(/</g,'&lt;')+(r.finished?' 🏁':'')+'</td><td>'+(r.dist/1000).toFixed(2)+' km</td></tr>').join('')+'</table>';
+  rows.map(r=>'<tr class="'+(r.id===me.id?'me':'')+'"><td>'+r.place+'</td><td>'+r.name.replace(/</g,'&lt;')+(r.bot?' 🤖':'')+(r.finished?' 🏁':'')+'</td><td>'+(r.dist/1000).toFixed(2)+' km</td></tr>').join('')+'</table>';
  const mine=rows.find(r=>r.id===me.id);
  if(mine){$('place').textContent='#'+mine.place;
    if(started&&lastPlace&&mine.place!==lastPlace)speak('Vas en lugar '+mine.place+' de '+rows.length);
@@ -102,10 +118,12 @@ function tick(){
  if(started){$('status').textContent=finished?'🏁 ¡Meta!':'🔴 EN VIVO';
    $('dist').textContent=(dist/1000).toFixed(2);
    const el=now-startAt;$('time').textContent=fmt(el+adjSeconds()*1000);
-   $('pace').textContent=dist>100?fmt(el/(dist/1000)):'—';}
+   $('pace').textContent=dist>100?fmt(el/(dist/1000)):'—';
+   if(botsOn&&lastState)render(lastState);}
 }
 async function join(test){
  me.name=$('name').value.trim();me.code=$('code').value.trim().toUpperCase()||'PROBADORES';
+ botsOn=$('bots').checked;
  if(!me.name){alert('Escribe tu nombre.');return;}
  const when=test?Date.now()+10000:new Date($('startAt').value).getTime();
  try{const st=await api('/api/virtual-join',{code:me.code,id:me.id,name:me.name,startAt:when});
