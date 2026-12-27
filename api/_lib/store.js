@@ -773,6 +773,27 @@ const fileStore = {
     if (!photo || !photo.thumbPath) return null;
     try { return fs.readFileSync(photo.thumbPath); } catch (_) { return null; }
   },
+  // ---- Carrera virtual (2026-12-27): sala compartida. En producción
+  // vive en Supabase (tabla virtual_race_runners); este adaptador de
+  // archivo es solo para probar en local con varios clientes a la vez.
+  async virtualListRunners(raceKey) {
+    return (loadDb().virtualRunners || []).filter(r => r.raceKey === raceKey);
+  },
+  async virtualJoinRunner(raceKey, code, name) {
+    const db = loadDb(); if (!db.virtualRunners) db.virtualRunners = [];
+    let r = db.virtualRunners.find(x => x.raceKey === raceKey && x.code === code);
+    if (r) { r.name = name; r.updatedAt = Date.now(); }
+    else { r = { raceKey, code, name, dist: 0, adj: 0, finished: false, finishMs: null, updatedAt: Date.now() }; db.virtualRunners.push(r); }
+    saveDb(db); return r;
+  },
+  async virtualUpdateRunner(raceKey, code, patch) {
+    const db = loadDb(); if (!db.virtualRunners) db.virtualRunners = [];
+    const r = db.virtualRunners.find(x => x.raceKey === raceKey && x.code === code);
+    if (!r) return null;
+    r.dist = patch.dist; r.adj = patch.adj;
+    if (patch.finished && !r.finished) { r.finished = true; r.finishMs = patch.finishMs; }
+    r.updatedAt = Date.now(); saveDb(db); return r;
+  },
 };
 
 // ---------------- Adaptador Supabase ----------------
@@ -2343,6 +2364,38 @@ const supabaseStore = {
     const { data, error } = await supabase().storage.from('photos').download(photo.thumbPath);
     if (error) return null;
     return Buffer.from(await data.arrayBuffer());
+  },
+  // ---- Carrera virtual (2026-12-27): sala en Supabase, tabla
+  // virtual_race_runners. Todos los celulares y todas las instancias
+  // de Vercel leen/escriben la MISMA tabla (antes la sala vivía en la
+  // memoria de cada instancia y el ranking se partía entre servidores).
+  async virtualListRunners(raceKey) {
+    const { data, error } = await supabase().from('virtual_race_runners').select().eq('race_key', raceKey);
+    if (error) throw new Error(error.message);
+    return (data || []).map(r => ({ raceKey: r.race_key, code: r.code, name: r.name, dist: Number(r.dist_m || 0), adj: Number(r.adj_seconds || 0), finished: !!r.finished, finishMs: r.finish_ms != null ? Number(r.finish_ms) : null, updatedAt: r.updated_at ? Date.parse(r.updated_at) : null }));
+  },
+  async virtualJoinRunner(raceKey, code, name) {
+    const { data: prev, error: selErr } = await supabase().from('virtual_race_runners').select().eq('race_key', raceKey).eq('code', code).maybeSingle();
+    if (selErr) throw new Error(selErr.message);
+    const now = new Date().toISOString();
+    if (prev) {
+      const { error } = await supabase().from('virtual_race_runners').update({ name, updated_at: now }).eq('race_key', raceKey).eq('code', code);
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await supabase().from('virtual_race_runners').insert({ race_key: raceKey, code, name, dist_m: 0, adj_seconds: 0, finished: false, finish_ms: null, updated_at: now });
+      if (error && !/duplicate|unique/i.test(error.message)) throw new Error(error.message);
+    }
+    return { raceKey, code, name };
+  },
+  async virtualUpdateRunner(raceKey, code, patch) {
+    const { data: prev, error: selErr } = await supabase().from('virtual_race_runners').select().eq('race_key', raceKey).eq('code', code).maybeSingle();
+    if (selErr) throw new Error(selErr.message);
+    if (!prev) return null;
+    const row = { dist_m: patch.dist, adj_seconds: patch.adj, updated_at: new Date().toISOString() };
+    if (patch.finished && !prev.finished) { row.finished = true; row.finish_ms = patch.finishMs; }
+    const { error } = await supabase().from('virtual_race_runners').update(row).eq('race_key', raceKey).eq('code', code);
+    if (error) throw new Error(error.message);
+    return { raceKey, code };
   },
 };
 

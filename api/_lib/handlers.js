@@ -6912,13 +6912,25 @@ async function storePhotoFile(store,query){const id=Number(query.photographerId)
 async function getPhotoStore(store,query){const slug=storeSlugify(query.slug); if(!slug||STORE_RESERVED.includes(slug)) throw err(404,'Tienda no encontrada.'); const ph=(await store.listPhotographers()).find(u=>u.approved!==false&&effectiveStoreSlug(u)===slug); if(!ph) throw err(404,'Tienda no encontrada.'); return {status:200,data:{store:{photographerId:ph.id,name:displayNameFor(ph),slug,template:STORE_TEMPLATES.includes(ph.storeTemplate)?ph.storeTemplate:'dorada',subtitle:ph.storeSubtitle||'',photoUrl:storePhotoUrlFor(ph),url:'https://'+slug+'.onlyclick.com.mx'}}}; }
 async function updateStore(store,user,body){requirePhotographer(user); const prevSlug=user.storeSlug||''; const requestedSlug=storeSlugify(body.slug); const slug=prevSlug||requestedSlug; const template=String(body.template||'dorada'); const subtitle=String(body.subtitle||'').trim().slice(0,60); if(prevSlug&&requestedSlug&&requestedSlug!==prevSlug) throw err(409,'El nombre de tu tienda ya quedó fijo ('+prevSlug+'.onlyclick.com.mx) y no se puede cambiar. Tu foto, subtítulo y plantilla sí puedes cambiarlos.'); if(slug.length<3||STORE_RESERVED.includes(slug)) throw err(400,'Nombre de tienda no válido.'); if(!STORE_TEMPLATES.includes(template)) throw err(400,'Plantilla no válida.'); if(!prevSlug){const clash=(await store.listPhotographers()).find(u=>u.id!==user.id&&effectiveStoreSlug(u)===slug); if(clash) throw err(409,'Ese nombre de tienda ya está ocupado.');} await store.updateUser(user.id,{storeSlug:slug,storeTemplate:template,storeSubtitle:subtitle}); const url='https://'+slug+'.onlyclick.com.mx'; const firstChoice=!prevSlug; if(firstChoice&&!user.isOwner) await notifyOwner(store,'Activar tienda de fotógrafo: '+slug,displayNameFor(user)+' eligió el nombre fijo de su tienda '+url+' (plantilla '+template+'). Activa su dominio individual en Vercel para que su página abra.'); const activationPending=firstChoice&&!user.isOwner; return {status:200,data:{ok:true,slug,slugLocked:true,template,subtitle,url,activationPending,message:activationPending?'Tu tienda se guardó. En los próximos minutos se va a activar tu página: '+url:'Tu tienda se guardó.'}}; }
 
-// 5 kilómetros virtuales — Only Dust (2026-12-26): una sola carrera,
-// domingo 27 dic 2026 8:00 a.m. hora de Ensenada (America/Tijuana).
+// 5 kilómetros virtuales — Only Dust.
 // Cada corredor entra con un código individual que Orlan manda por
-// WhatsApp; no hay código de sala compartido. Estado en memoria del
-// proceso; si la instancia se reinicia, se recrea al volver a entrar
-// con el mismo código (mismo corredor, sin duplicar).
-const VIRTUAL_START_AT = 1798387200000; // 2026-12-27T08:00 America/Tijuana
+// WhatsApp; no hay código de sala compartido.
+//
+// ARREGLO 2026-12-27: la sala ya NO vive en la memoria del proceso.
+// El 27 dic 2026 corrieron 14 personas y Vercel repartió la carrera
+// entre varias instancias: cada celular vio una tabla distinta. Ahora
+// los corredores se guardan en Supabase (tabla virtual_race_runners,
+// ver supabase/virtual_race.sql) y todas las instancias leen/escriben
+// la misma tabla. En local sin Supabase usa el adaptador de archivo.
+//
+// >>> FECHA DE LA PRÓXIMA CARRERA: se cambia AQUÍ, en VIRTUAL_START_AT.
+// Pon el timestamp en milisegundos de la salida (hora de Ensenada,
+// America/Tijuana). Ejemplo: Date.parse('2027-01-03T08:00:00-08:00').
+// En null no hay carrera programada: la página avisa "fecha por
+// anunciar" y nada arranca solo. Al cambiar la fecha, la sala arranca
+// vacía sola (la llave de la sala se deriva de la fecha).
+const VIRTUAL_START_AT = null; // sin fecha: la del 27 dic 2026 ya pasó
+const VIRTUAL_RACE_KEY = VIRTUAL_START_AT ? 'virtual-' + VIRTUAL_START_AT : 'virtual-sin-fecha';
 const VIRTUAL_CODES = new Set([
   'OD-3U2J',
   'OD-424H',
@@ -6951,36 +6963,34 @@ const VIRTUAL_CODES = new Set([
   'OD-VMS2',
   'OD-YFWN'
 ]);
-const VIRTUAL_RACE = global.__ocVirtualRace || (global.__ocVirtualRace = {runners:new Map()});
 function virtualNormCode(c){
   c=String(c||'').trim().toUpperCase().replace(/\s+/g,'');
   if(/^[A-Z0-9]{4}$/.test(c)) c='OD-'+c; // acepta teclear solo los 4 caracteres
   return c;
 }
-function virtualState(){
-  const runners=[...VIRTUAL_RACE.runners.values()].map(x=>({id:x.id,name:x.name,dist:Math.round(x.dist||0),adj:Math.round((x.adj||0)*10)/10,finished:!!x.finished,finishMs:x.finishMs||null,updatedAt:x.updatedAt}))
-    .sort((a,b)=> (b.dist-a.dist)||((a.adj||0)-(b.adj||0)));
+async function virtualState(store){
+  const rows=await store.virtualListRunners(VIRTUAL_RACE_KEY);
+  const runners=rows.map(x=>({id:x.code,name:x.name,dist:Math.round(x.dist||0),adj:Math.round((x.adj||0)*10)/10,finished:!!x.finished,finishMs:x.finishMs||null,updatedAt:x.updatedAt||null}))
+    .sort((a,b)=> (b.dist-a.dist)||(((a.finishMs==null?Infinity:a.finishMs)-(b.finishMs==null?Infinity:b.finishMs)))||((a.adj||0)-(b.adj||0)));
   runners.forEach((x,i)=>x.place=i+1);
   return {ok:true,name:'5 kilómetros virtuales — Only Dust',startAt:VIRTUAL_START_AT,now:Date.now(),distanceM:5000,runners};
 }
-function virtualJoin(b){
+async function virtualJoin(store,b){
   const code=virtualNormCode(b.code);
   if(!VIRTUAL_CODES.has(code)) throw err(403,'Ese código no es válido. Revisa el código que te mandaron por WhatsApp e inténtalo de nuevo.');
   const name=String(b.name||'').trim().slice(0,40); if(!name) throw err(400,'Escribe tu nombre.');
-  const prev=VIRTUAL_RACE.runners.get(code);
-  VIRTUAL_RACE.runners.set(code,{id:code,name,dist:prev?prev.dist:0,adj:prev?prev.adj:0,finished:prev?prev.finished:false,finishMs:prev?prev.finishMs:null,updatedAt:Date.now()});
-  return {status:200,data:{...virtualState(),id:code}};
+  await store.virtualJoinRunner(VIRTUAL_RACE_KEY,code,name);
+  return {status:200,data:{...(await virtualState(store)),id:code}};
 }
-function virtualUpdate(b){
+async function virtualUpdate(store,b){
   const code=virtualNormCode(b.code);
-  const x=VIRTUAL_RACE.runners.get(code); if(!x) throw err(404,'No estás en la carrera. Vuelve a entrar con tu código.');
-  x.dist=Math.max(0,Math.min(6000,Number(b.dist)||0));
-  x.adj=Math.max(0,Number(b.adj)||0);
-  if(b.finished && !x.finished){ x.finished=true; x.finishMs=Number(b.finishMs)||null; }
-  x.updatedAt=Date.now();
-  return {status:200,data:virtualState()};
+  if(!VIRTUAL_CODES.has(code)) throw err(403,'Ese código no es válido. Revisa el código que te mandaron por WhatsApp e inténtalo de nuevo.');
+  const patch={dist:Math.max(0,Math.min(6000,Number(b.dist)||0)),adj:Math.max(0,Number(b.adj)||0),finished:!!b.finished,finishMs:b.finished?(Number(b.finishMs)||null):null};
+  const r=await store.virtualUpdateRunner(VIRTUAL_RACE_KEY,code,patch);
+  if(!r) throw err(404,'No estás en la carrera. Vuelve a entrar con tu código.');
+  return {status:200,data:await virtualState(store)};
 }
-function virtualGet(){ return {status:200,data:virtualState()}; }
+async function virtualGet(store){ return {status:200,data:await virtualState(store)}; }
 
 async function dispatch(route, req) {
   const store = getStore();
@@ -7149,9 +7159,9 @@ async function dispatch(route, req) {
     case 'organizer-payout-mark-paid': return markOrganizerPayoutPaid(store, user, b);
     case 'organizer-payout-receipt-upload': return uploadOrganizerPayoutReceipt(store, user, b);
     case 'organizer-payout-receipt-file': return organizerPayoutReceiptFile(store, user, req.query.payoutId);
-    case 'virtual-join': return virtualJoin(b);
-    case 'virtual-update': return virtualUpdate(b);
-    case 'virtual-state': return virtualGet(req.query);
+    case 'virtual-join': return virtualJoin(store,b);
+    case 'virtual-update': return virtualUpdate(store,b);
+    case 'virtual-state': return virtualGet(store);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
