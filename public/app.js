@@ -1546,6 +1546,7 @@ function raceEventInfoHtml(r) {
     + '</section>';
 }
 function raceCard(r) {
+  if (r && r.isVirtual) return virtualRaceCard(r);
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
     ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
@@ -5132,6 +5133,59 @@ async function loadEvents() {
 // finalizadas". Por defecto activa "Próximas carreras"; se recuerda la
 // última pestaña al recargar la lista (p. ej. tras eliminar una carrera).
 let calendarTab = 'list';
+
+// Carreras virtuales en el calendario (2026-12-27, Orlan): el reto se
+// marca en TODOS sus días y sale en Próximas/Finalizadas como las demás,
+// pero NO es una carrera de inscripción del servidor: se inyecta solo en
+// el cliente (aquí) para no crear una carrera duplicada con pagos ni
+// dorsales y para no tocar /api/races, que también usan el enlace bonito
+// por slug y otros paneles. La inscripción real vive en /virtuales.html.
+// Para un reto futuro basta agregar otra entrada a esta lista con sus
+// fechas (eventDate = primer día, endDate = último día, inclusive).
+const VIRTUAL_CALENDAR_EVENTS = [{
+  id: 'virtual-reto-25k-2026-12-28',
+  isVirtual: true,
+  name: 'Reto Virtual 25K — Only Dust',
+  eventDate: '2026-12-28',
+  endDate: '2027-01-02',
+  url: '/virtuales.html',
+  location: 'Virtual — corre desde donde estés',
+  summary: '25 km acumulados, del 28 de diciembre al 2 de enero. Corre lo que quieras cada día, por partes o los 25 km en un solo día, desde donde estés.',
+  detail: 'Inscripción gratis con tu cuenta de OnlyClick. Cada tramo se guarda y se suma a tu acumulado.',
+}];
+// Todos los días que abarca un evento virtual (inclusive), como
+// 'YYYY-MM-DD'. Se calcula en UTC para que la zona horaria no corra días.
+function virtualCalendarDays(ev) {
+  const days = [];
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String((ev && ev.eventDate) || ''));
+  const b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String((ev && (ev.endDate || ev.eventDate)) || ''));
+  if (!a || !b) return days;
+  let t = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
+  const end = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
+  while (t <= end && days.length < 62) {
+    const d = new Date(t);
+    days.push(d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'));
+    t += 24 * 60 * 60 * 1000;
+  }
+  return days;
+}
+// Último día de una entrada del calendario: en carreras normales es su
+// fecha; en virtuales, el día de cierre (así el reto sigue en Próximas
+// durante toda su ventana y pasa a Finalizadas al día siguiente del
+// cierre, 2 ene 23:59 Ensenada).
+function calendarEntryEndDate(r) {
+  return String((r && (r.endDate || r.eventDate)) || '').slice(0, 10);
+}
+function virtualRaceCard(r) {
+  return `<a class="event-card" href="${esc(r.url || '/virtuales.html')}" style="text-decoration:none;color:inherit">
+    <div class="event-body">
+      <strong>${esc(r.name)}</strong> <span class="badge official">Carrera virtual</span>
+      <span class="muted">Del ${esc(fmtFechaCorta(r.eventDate))} al ${esc(fmtFechaCorta(calendarEntryEndDate(r)))} · ${esc(r.location || 'Virtual')}</span>
+      <span class="event-meta">${esc(r.summary || '')}</span>
+      <span class="muted">${esc(r.detail || 'Inscripción gratis.')}</span>
+      <span class="event-cta">Inscribirme gratis →</span>
+    </div></a>`;
+}
 function setCalendarTab(tab) {
   calendarTab = tab;
   document.querySelectorAll('.cal-tab').forEach(b => b.classList.toggle('active', b.dataset.calTab === tab));
@@ -5155,14 +5209,15 @@ async function loadCalendar() {
   let races = [];
   try {
     const r = await api('/api/races');
-    races = r.races || [];
+    // + retos virtuales (solo cliente, ver VIRTUAL_CALENDAR_EVENTS).
+    races = (r.races || []).concat(VIRTUAL_CALENDAR_EVENTS);
   } catch (e) {
     box.innerHTML = '<p class="error">No se pudieron cargar las carreras. Intenta de nuevo.</p>';
     return;
   }
   const _nowCal = new Date(); const today = _nowCal.getFullYear() + '-' + String(_nowCal.getMonth() + 1).padStart(2, '0') + '-' + String(_nowCal.getDate()).padStart(2, '0'); // fecha local: con UTC la carrera de hoy desaparecía en la tarde
-  const upcoming = races.filter(x => String(x.eventDate || '') >= today).sort((a, b) => String(a.eventDate || '').localeCompare(String(b.eventDate || '')));
-  const past = races.filter(x => String(x.eventDate || '') < today).sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
+  const upcoming = races.filter(x => calendarEntryEndDate(x) >= today).sort((a, b) => String(a.eventDate || '').localeCompare(String(b.eventDate || '')));
+  const past = races.filter(x => calendarEntryEndDate(x) < today).sort((a, b) => calendarEntryEndDate(b).localeCompare(calendarEntryEndDate(a)));
   let html = '';
   if (upcoming.length) html += '<h3>Próximas carreras</h3><div class="events-grid">' + upcoming.map(r => raceCard(r)).join('') + '</div>';
   else html += '<p class="muted">No hay carreras próximas con inscripciones por el momento.</p>';
@@ -5194,9 +5249,12 @@ function renderMonthCalendar() {
   const { y, m } = calendarMonth;
   const byDay = {};
   calendarRaces.forEach(r => {
-    const d = String(r.eventDate || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
-    (byDay[d] = byDay[d] || []).push(r);
+    // Virtuales: marcados en todos los días de su ventana (Orlan).
+    const days = r.isVirtual ? virtualCalendarDays(r) : [String(r.eventDate || '').slice(0, 10)];
+    days.forEach(d => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      (byDay[d] = byDay[d] || []).push(r);
+    });
   });
   // Día de semana con UTC (evita que la zona horaria corra el día) y
   // semana Lun-Dom como en el resto de la página.
@@ -5236,9 +5294,11 @@ function changeCalendarMonth(delta) {
   renderMonthCalendar();
 }
 function openMonthDay(dateStr) {
-  const dayRaces = (calendarRaces || []).filter(r => String(r.eventDate || '').slice(0, 10) === dateStr);
-  if (dayRaces.length === 1) { showView('race'); loadRace(Number(dayRaces[0].id)); return; }
-  if (dayRaces.length > 1) {
+  const dayRaces = (calendarRaces || []).filter(r => r.isVirtual
+    ? virtualCalendarDays(r).includes(dateStr)
+    : String(r.eventDate || '').slice(0, 10) === dateStr);
+  if (dayRaces.length === 1 && !dayRaces[0].isVirtual) { showView('race'); loadRace(Number(dayRaces[0].id)); return; }
+  if (dayRaces.length >= 1) {
     const box = $('#monthDayRaces');
     if (!box) return;
     box.innerHTML = '<h3>Carreras el ' + esc(fmtFechaCorta(dateStr)) + '</h3><div class="events-grid">' + dayRaces.map(r => raceCard(r)).join('') + '</div>';
