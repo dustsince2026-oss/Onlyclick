@@ -6992,6 +6992,129 @@ async function virtualUpdate(store,b){
 }
 async function virtualGet(store){ return {status:200,data:await virtualState(store)}; }
 
+// ---- Reto Virtual 25K — Only Dust (modalidad acumulada, 2026-12-27) ----
+// Distinta a la carrera simultánea de arriba: cada quien corre por
+// partes cuando quiera dentro de la ventana y cada tramo se guarda y
+// se suma a su acumulado. Entrada SOLO con cuenta OnlyClick (sesión);
+// quien no tenga cuenta crea una gratis desde la misma página
+// (public/virtuales.html) con el registro existente. Sin códigos.
+//
+// Reglas (Orlan, 27 dic 2026):
+// - 25 km acumulados, lunes 28 dic 2026 00:00 a sábado 2 ene 2027
+//   23:59 hora de Ensenada (America/Tijuana, UTC-8 en esas fechas).
+// - Cada kilómetro cuenta una sola vez: los tramos son de solo
+//   agregar (no hay editar/borrar/repetir para mejorar) y el acumulado
+//   solo crece hasta 25 km.
+// - El tramo que pasa de 25 km se RECORTA a lo que falta, con tiempo
+//   y ajuste proporcionales (ej. faltan 15 y corre 16: cuentan 15 km
+//   y 15/16 del tiempo). Ya completado, no se aceptan más tramos.
+// - Bajada por tramo: desnivel neto, 15 m gratis, +0.4 s por metro
+//   extra. El ajuste lo calcula el SERVIDOR desde el desnivel que
+//   manda el celular (dropM), no se acepta un ajuste ya calculado.
+// - Nadie ve resultados ajenos hasta que cierra la ventana: antes del
+//   cierre el estado solo trae el avance propio; al cerrar se revela
+//   la tabla (completados por tiempo total ajustado; no completados
+//   al final con sus km).
+const CHALLENGE_KEY = 'reto-virtual-25k-2026-12-28';
+const CHALLENGE_NAME = 'Reto Virtual 25K — Only Dust';
+const CHALLENGE_GOAL_M = 25000;
+const CHALLENGE_START_AT = Date.parse('2026-12-28T00:00:00-08:00');
+const CHALLENGE_END_AT = Date.parse('2027-01-02T23:59:59.999-08:00');
+
+function challengeProgress(segments) {
+  const distM = segments.reduce((a, x) => a + Number(x.distM || 0), 0);
+  const timeMs = segments.reduce((a, x) => a + Number(x.timeMs || 0) + Number(x.adjSeconds || 0) * 1000, 0);
+  return {
+    distM: Math.round(distM),
+    totalTimeMs: Math.round(timeMs),
+    paceMsPerKm: distM > 0 ? Math.round(timeMs / (distM / 1000)) : null,
+    remainingM: Math.max(0, CHALLENGE_GOAL_M - Math.round(distM)),
+    completed: distM >= CHALLENGE_GOAL_M,
+    segments: segments.map(x => ({ distM: Math.round(x.distM), rawDistM: Math.round(x.rawDistM || x.distM),
+      timeMs: Math.round(Number(x.timeMs || 0) + Number(x.adjSeconds || 0) * 1000),
+      adjSeconds: Math.round(Number(x.adjSeconds || 0) * 10) / 10,
+      startedAt: x.startedAt || null, endedAt: x.endedAt || null, createdAt: x.createdAt || null })),
+  };
+}
+
+async function challengeResults(store, segments) {
+  const byUser = new Map();
+  for (const seg of segments) {
+    if (!byUser.has(seg.userId)) byUser.set(seg.userId, []);
+    byUser.get(seg.userId).push(seg);
+  }
+  const users = await store.findUsersByIds([...byUser.keys()]);
+  const nameById = new Map(users.map(u => [Number(u.id), u.name]));
+  const rows = [...byUser.entries()].map(([userId, segs]) => {
+    const pr = challengeProgress(segs);
+    return { userId, name: nameById.get(Number(userId)) || 'Corredor', distM: pr.distM,
+      totalTimeMs: pr.totalTimeMs, paceMsPerKm: pr.paceMsPerKm, completed: pr.completed, place: null };
+  });
+  const done = rows.filter(r => r.completed).sort((a, b) => a.totalTimeMs - b.totalTimeMs);
+  done.forEach((r, i) => { r.place = i + 1; });
+  const notDone = rows.filter(r => !r.completed).sort((a, b) => b.distM - a.distM);
+  return [...done, ...notDone];
+}
+
+async function virtualChallengeState(store, user) {
+  const now = Date.now();
+  const closed = now > CHALLENGE_END_AT;
+  const segments = await store.challengeListSegments(CHALLENGE_KEY);
+  const data = { ok: true, name: CHALLENGE_NAME, goalM: CHALLENGE_GOAL_M,
+    startAt: CHALLENGE_START_AT, endAt: CHALLENGE_END_AT, now,
+    open: now >= CHALLENGE_START_AT && now <= CHALLENGE_END_AT, closed,
+    // La carrera simultánea se lista como próxima/por anunciar, sin
+    // entrada desde esta página (su fecha sigue en VIRTUAL_START_AT).
+    liveRace: { name: '5 kilómetros virtuales — Only Dust', startAt: VIRTUAL_START_AT },
+    mine: null, results: null };
+  if (user) {
+    data.mine = challengeProgress(segments.filter(x => Number(x.userId) === Number(user.id)));
+    data.me = { id: user.id, name: user.name };
+  }
+  // Antes del cierre NO viaja ningún resultado ajeno en la respuesta.
+  if (closed) {
+    data.results = await challengeResults(store, segments);
+    if (user) {
+      const row = data.results.find(r => Number(r.userId) === Number(user.id));
+      if (data.mine) data.mine.place = row ? row.place : null;
+    }
+  }
+  return { status: 200, data };
+}
+
+async function virtualChallengeSegment(store, user, b) {
+  requireUser(user);
+  const now = Date.now();
+  if (now < CHALLENGE_START_AT) throw err(403, 'El reto todavía no arranca. Empieza el lunes 28 de diciembre a las 12:00 a.m. hora de Ensenada.');
+  if (now > CHALLENGE_END_AT) throw err(403, 'El reto ya cerró (sábado 2 de enero, 11:59 p.m. hora de Ensenada). Ya no se pueden guardar tramos.');
+  const distM = Number(b.distM);
+  const timeMs = Number(b.timeMs);
+  const dropM = Math.max(0, Math.min(2000, Number(b.dropM) || 0));
+  if (!Number.isFinite(distM) || distM < 100) throw err(400, 'El tramo es muy corto: mínimo 100 m para guardarlo.');
+  if (distM > 30000) throw err(400, 'Ese tramo pasa de 30 km. Guárdalo en partes más chicas.');
+  if (!Number.isFinite(timeMs) || timeMs <= 0) throw err(400, 'No llegó el tiempo del tramo.');
+  const speed = distM / (timeMs / 1000); // m/s
+  if (speed > 12) throw err(400, 'Ese tramo marca una velocidad imposible. Revisa tu GPS e inténtalo de nuevo.');
+  if (speed < 0.3) throw err(400, 'Ese tramo tardó demasiado para la distancia. Si te detuviste, guarda tramos más cortos.');
+  const mine = (await store.challengeListSegments(CHALLENGE_KEY)).filter(x => Number(x.userId) === Number(user.id));
+  const alreadyM = mine.reduce((a, x) => a + Number(x.distM || 0), 0);
+  const remainingM = CHALLENGE_GOAL_M - alreadyM;
+  if (remainingM <= 0) throw err(409, 'Ya completaste los 25 km. Tu acumulado quedó cerrado.');
+  // Recorte a lo que falta, con tiempo y ajuste proporcionales.
+  const countedM = Math.min(distM, remainingM);
+  const ratio = countedM / distM;
+  const adjSeconds = Math.max(0, dropM - 15) * 0.4 * ratio;
+  const seg = { distM: Math.round(countedM), rawDistM: Math.round(distM),
+    timeMs: Math.round(timeMs * ratio), adjSeconds: Math.round(adjSeconds * 10) / 10,
+    startedAt: b.startedAt ? new Date(Number(b.startedAt)).toISOString() : null,
+    endedAt: b.endedAt ? new Date(Number(b.endedAt)).toISOString() : null };
+  await store.challengeAddSegment(CHALLENGE_KEY, user.id, seg);
+  const st = await virtualChallengeState(store, user);
+  st.data.saved = { ...seg, trimmed: countedM < distM };
+  return st;
+}
+
+
 async function dispatch(route, req) {
   const store = getStore();
   const user = await currentUser(store, req.token);
@@ -7162,6 +7285,8 @@ async function dispatch(route, req) {
     case 'virtual-join': return virtualJoin(store,b);
     case 'virtual-update': return virtualUpdate(store,b);
     case 'virtual-state': return virtualGet(store);
+    case 'virtual-challenge-state': return virtualChallengeState(store, user);
+    case 'virtual-challenge-segment': return virtualChallengeSegment(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }

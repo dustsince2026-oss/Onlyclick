@@ -794,6 +794,21 @@ const fileStore = {
     if (patch.finished && !r.finished) { r.finished = true; r.finishMs = patch.finishMs; }
     r.updatedAt = Date.now(); saveDb(db); return r;
   },
+  // ---- Reto virtual acumulado 25K (2026-12-27): tramos guardados por
+  // usuario. En producción vive en Supabase (tabla
+  // virtual_challenge_segments); este adaptador de archivo es solo local.
+  // Los tramos son de solo agregar: no hay editar ni borrar, así cada
+  // kilómetro cuenta una sola vez y el acumulado solo crece.
+  async challengeListSegments(challengeKey) {
+    return (loadDb().virtualChallengeSegments || []).filter(r => r.challengeKey === challengeKey);
+  },
+  async challengeAddSegment(challengeKey, userId, seg) {
+    const db = loadDb(); if (!db.virtualChallengeSegments) db.virtualChallengeSegments = [];
+    const row = { id: nextId(db, 'challengeSegment'), challengeKey, userId: Number(userId),
+      distM: seg.distM, rawDistM: seg.rawDistM, timeMs: seg.timeMs, adjSeconds: seg.adjSeconds,
+      startedAt: seg.startedAt || null, endedAt: seg.endedAt || null, createdAt: new Date().toISOString() };
+    db.virtualChallengeSegments.push(row); saveDb(db); return row;
+  },
 };
 
 // ---------------- Adaptador Supabase ----------------
@@ -2396,6 +2411,25 @@ const supabaseStore = {
     const { error } = await supabase().from('virtual_race_runners').update(row).eq('race_key', raceKey).eq('code', code);
     if (error) throw new Error(error.message);
     return { raceKey, code };
+  },
+  // ---- Reto virtual acumulado 25K (2026-12-27): tramos en Supabase,
+  // tabla virtual_challenge_segments (ver supabase/virtual_challenge.sql).
+  // Solo agregar: sin update ni delete, cada kilómetro cuenta una vez.
+  async challengeListSegments(challengeKey) {
+    const { data, error } = await supabase().from('virtual_challenge_segments').select().eq('challenge_key', challengeKey);
+    if (error) throw new Error(error.message);
+    return (data || []).map(r => ({ id: r.id, challengeKey: r.challenge_key, userId: Number(r.user_id),
+      distM: Number(r.dist_m || 0), rawDistM: Number(r.raw_dist_m || 0), timeMs: Number(r.time_ms || 0),
+      adjSeconds: Number(r.adj_seconds || 0), startedAt: r.started_at || null, endedAt: r.ended_at || null,
+      createdAt: r.created_at || null }));
+  },
+  async challengeAddSegment(challengeKey, userId, seg) {
+    const row = { challenge_key: challengeKey, user_id: Number(userId), dist_m: seg.distM,
+      raw_dist_m: seg.rawDistM, time_ms: Math.round(seg.timeMs), adj_seconds: seg.adjSeconds,
+      started_at: seg.startedAt || null, ended_at: seg.endedAt || null };
+    const { error } = await supabase().from('virtual_challenge_segments').insert(row);
+    if (error) throw new Error(error.message);
+    return { challengeKey, userId: Number(userId), ...seg };
   },
 };
 
