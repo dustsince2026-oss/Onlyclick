@@ -34,8 +34,18 @@ a{color:#3ddc84;font-weight:700}
 <div class="card">
 <h2>Reto Virtual 25K — Only Dust</h2>
 <p><b>25 km acumulados</b> del <b>lunes 28 de diciembre</b> al <b>sábado 2 de enero</b> (hora de Ensenada). Corre lo que quieras cada día, por partes o los 25 km en un solo día: cada tramo se guarda y se suma a tu acumulado.</p>
-<p class="muted">Cada kilómetro cuenta una sola vez. Nadie ve los resultados de los demás hasta que cierre el reto el sábado 2 de enero a las 11:59 p.m.; ahí se revelan las posiciones. Ajuste de bajada por tramo: los primeros 15 m de desnivel neto son gratis; después se suman 0.4 s por metro extra.</p>
+<p class="muted">La inscripción es gratis con tu cuenta de OnlyClick. Cada kilómetro cuenta una sola vez. Nadie ve los resultados de los demás hasta que cierre el reto el sábado 2 de enero a las 11:59 p.m.; ahí se revelan las posiciones. Ajuste de bajada por tramo: los primeros 15 m de desnivel neto son gratis; después se suman 0.4 s por metro extra.</p>
 <p id="windowMsg" style="font-weight:800"></p>
+</div>
+
+<div id="entryCard" class="card">
+<h2>Inscripción al reto</h2>
+<p class="muted">Inscríbete gratis con tu cuenta de OnlyClick. Solo los inscritos pueden guardar tramos. La lista de inscritos se ve aquí; tus avances y los de los demás siguen ocultos hasta el cierre.</p>
+<div id="entryNameRow" class="hidden"><label>Tu nombre para la lista de inscritos</label><input id="entryName" autocomplete="name" placeholder="Ej. Orlan Velázquez"></div>
+<button id="enrollBtn">Inscribirme gratis</button>
+<p id="entryMsg" style="font-weight:700"></p>
+<h3 style="margin:18px 0 6px">Inscritos (<span id="entriesCount">0</span>)</h3>
+<div id="entriesList"><p class="muted">Todavía no hay inscritos. ¡Sé el primero!</p></div>
 </div>
 
 <div id="authCard" class="card hidden">
@@ -116,10 +126,27 @@ async function load(){
 }
 function render(){
  const now=Date.now();
- if(now<state.startAt)$('windowMsg').textContent='⏳ El reto arranca el lunes 28 de diciembre a las 12:00 a.m. (Ensenada). Crea tu cuenta de una vez.';
+ if(now<state.startAt)$('windowMsg').textContent='⏳ El reto arranca el lunes 28 de diciembre a las 12:00 a.m. (Ensenada). Inscríbete de una vez.';
  else if(state.open)$('windowMsg').textContent='🔴 Reto abierto: guarda tus tramos hasta el sábado 2 de enero, 11:59 p.m. (Ensenada).';
  else $('windowMsg').textContent='🏁 El reto cerró. Abajo están los resultados.';
  const logged=!!(token&&state.me);
+ // Inscripción y lista pública de inscritos (solo nombres).
+ const entries=state.entries||[];
+ $('entriesCount').textContent=state.entriesCount!=null?state.entriesCount:entries.length;
+ $('entriesList').innerHTML=entries.length?
+  '<table>'+entries.map((e,i)=>'<tr class="'+(e.isMe?'me':'')+'"><td>'+(i+1)+'</td><td>'+esc(e.name)+(e.isMe?' (tú)':'')+'</td></tr>').join('')+'</table>'
+  :'<p class="muted">Todavía no hay inscritos. ¡Sé el primero!</p>';
+ $('entryNameRow').classList.toggle('hidden',!(logged&&!state.enrolled&&state.me&&state.me.needsName));
+ if(state.closed){
+  $('enrollBtn').disabled=true;
+  $('enrollBtn').textContent=state.enrolled?'✅ Estuviste inscrito':'La inscripción ya cerró';
+ }else if(logged&&state.enrolled){
+  $('enrollBtn').disabled=true;
+  $('enrollBtn').textContent='✅ Ya estás inscrito';
+ }else{
+  $('enrollBtn').disabled=false;
+  $('enrollBtn').textContent='Inscribirme gratis';
+ }
  $('authCard').classList.toggle('hidden',logged);
  $('mineCard').classList.toggle('hidden',!logged);
  $('runCard').classList.toggle('hidden',!logged);
@@ -136,8 +163,9 @@ function render(){
    '<table><tr><th>Tramo</th><th>Distancia</th><th>Tiempo</th></tr>'+
    m.segments.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+(x.distM/1000).toFixed(2)+' km</td><td>'+fmt(x.timeMs)+'</td></tr>').join('')+'</table>'
    :'<p class="muted">Todavía no guardas ningún tramo.</p>';
-  $('startBtn').disabled=!state.open||m.completed||running;
-  if(!state.open&&!running)$('runMsg').textContent=state.closed?'El reto ya cerró.':'El reto todavía no arranca.';
+  $('startBtn').disabled=!state.open||m.completed||running||!state.enrolled;
+  if(!running&&!state.enrolled&&!state.closed)$('runMsg').textContent='Primero inscríbete al reto con el botón «Inscribirme gratis» de arriba.';
+  else if(!state.open&&!running)$('runMsg').textContent=state.closed?'El reto ya cerró.':'El reto todavía no arranca.';
  }
  if(state.closed&&state.results){
   $('resultsCard').classList.remove('hidden');
@@ -170,9 +198,28 @@ $('authBtn').onclick=async()=>{
   token=j.token;localStorage.setItem('onlyclick_token',token);
   $('authMsg').textContent='';
   await load();
+  if(state&&!state.enrolled&&!state.closed){
+   $('entryMsg').textContent='Ya tienes tu cuenta. Ahora pica «Inscribirme gratis» para entrar al reto.';
+   $('entryCard').scrollIntoView({behavior:'smooth'});
+  }
  }catch(e){$('authMsg').textContent=e.message;}
 };
-$('logoutBtn').onclick=()=>{token='';localStorage.removeItem('onlyclick_token');load();};
+$('logoutBtn').onclick=()=>{token='';localStorage.removeItem('onlyclick_token');$('entryMsg').textContent='';load();};
+
+// ---- Inscripción al reto (gratis, con la cuenta OnlyClick) ----
+$('enrollBtn').onclick=async()=>{
+ if(!(token&&state&&state.me)){
+  $('entryMsg').textContent='Primero entra con tu cuenta de OnlyClick o crea una gratis aquí abajo, y luego pica «Inscribirme gratis».';
+  $('authCard').scrollIntoView({behavior:'smooth'});
+  return;
+ }
+ $('enrollBtn').disabled=true;
+ try{
+  const j=await api('/api/virtual-challenge-enroll',{name:$('entryName').value.trim()});
+  state=j;render();
+  $('entryMsg').textContent=j.message||'¡Ya estás inscrito en el Reto Virtual 25K!';
+ }catch(e){$('entryMsg').textContent=e.message;render();}
+};
 
 // ---- GPS del tramo (misma lógica de virtual.html) ----
 function hav(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lon-a.lon)*Math.PI/180;
