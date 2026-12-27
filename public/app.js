@@ -1551,10 +1551,10 @@ function raceCard(r) {
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
     ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
-      <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Inscripción presencial' : 'Inscripciones'}</span> ${raceCountdownBadgeHtml(r)}
+      <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Solo informativa' : 'Inscripciones'}</span> ${raceCountdownBadgeHtml(r)}
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
       <span class="event-meta">${(r.distances || []).map(d => raceDistText(d)).join(' · ')}${!r.infoOnly && minPrice ? ' · desde $' + minPrice + ' MXN' : ''}</span>
-      ${r.infoOnly ? `<span class="muted">${esc(r.infoText || 'Inscripción presencial.')}</span>` : `<span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>`}
+      ${r.infoOnly ? `<span class="muted">${esc(r.infoText || 'Sin inscripción en línea.')}</span>` : `<span class="muted">${Number(r.confirmedCount || 0)} inscrito(s)${r.maxRunners ? ' · cupo ' + Number(r.maxRunners) : ''}</span>`}
       <span class="event-cta">${(function(){ const i = raceStartInfo(r); return i && (i.calDays < 0 || (i.calDays === 0 && i.target.getTime() <= Date.now() - 3 * 60 * 60 * 1000)) ? 'Consulta tus resultados aquí →' : (r.infoOnly ? 'Ver información →' : 'Inscribirme →'); })()}</span>
     </div></div>`;
 }
@@ -1593,7 +1593,7 @@ async function loadRace(raceId) {
   if (r.infoOnly) {
     // Carrera informativa (2026-12-12): sin inscripción en línea; el
     // texto de dónde inscribirse va bien visible.
-    formHtml = `<p><span class="badge official">Inscripción presencial</span></p><p><strong>Dónde inscribirse / información</strong></p><p>${esc(r.infoText || 'La inscripción es presencial.')}</p>`;
+    formHtml = `<p><span class="badge official">Solo informativa</span></p><p><strong>Información de la carrera</strong></p><p>${esc(r.infoText || 'Sin inscripción en línea.')}</p>`;
   } else if (!r.open) {
     formHtml = r.status === 'paused'
       ? '<p class="muted">Las inscripciones de esta carrera están en pausa por el momento. Vuelve a intentarlo más tarde.</p>'
@@ -1643,8 +1643,8 @@ async function loadRace(raceId) {
     ${raceCountdownHtml(r)}
     ${raceEventInfoHtml(r)}
     ${r.infoOnly ? '' : deadline + cupo}
-    ${(r.distances || []).length ? `<p class="muted">Precios: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>` : ''}
-    ${(r.distances || []).length ? `<p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>` : ''}
+    ${(!r.infoOnly && (r.distances || []).length) ? `<p class="muted">Precios: ${(r.distances || []).map(d => raceDistText(d)).join(' · ')}</p>` : ''}
+    ${(!r.infoOnly && (r.distances || []).length) ? `<p class="muted">${(r.distances || []).map(d => esc(d.label) + ' · ' + esc(raceDistCategoriesText(d))).join('<br>')}</p>` : ''}
     ${(!r.infoOnly && (r.shirtSizes || []).length) ? `<p class="muted">Tallas: ${(r.shirtSizes || []).join(', ')}</p>` : ''}
     ${deleteRaceHtml}
   </div>${myHtml}<div id="ticketBox"></div>${formHtml ? '<div class="card race-form-card">' + formHtml + '</div>' : ''}<div id="raceResultsBox"></div>`;
@@ -2075,7 +2075,7 @@ async function loadOrganizer(onlyRender, boxSel) {
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
       ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
-      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.infoOnly ? '<span class="badge official">Inscripción presencial</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
+      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.infoOnly ? '<span class="badge official">Solo informativa</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
       ${raceTimingBoxHtml(r)}
@@ -4556,7 +4556,7 @@ const LEGAL_DOCS = {
 <h3>8. Fotos del evento</h3>
 <p>Cuando OnlyClick cubre las fotos de la carrera, podrás buscarlas por tu número de dorsal o por selfie y comprarlas en onlyclick.com.mx. Al inscribirte autorizas que tu imagen aparezca en esas fotos, como dice la carta responsiva. Los álbumes se borran 60 días después del evento, así que descarga tus fotos antes.</p>
 <h3>9. Carreras solo informativas</h3>
-<p>Algunas carreras aparecen en el calendario solo como información, con la marca «Inscripción presencial». En esos casos <strong>la inscripción es directamente con el organizador</strong>, fuera de OnlyClick: nosotros no cobramos, no generamos boleto y no respondemos por esa inscripción. La página de la carrera dice dónde inscribirse.</p>
+<p>Algunas carreras aparecen en el calendario solo como información, con la marca «Solo informativa». En esos casos <strong>no hay inscripción en OnlyClick</strong>: puede ser presencial con el organizador o sin inscripción, solo presentarse. Nosotros no cobramos ni generamos boleto. La página de la carrera dice cómo participar.</p>
 <h3>10. Responsabilidades del organizador</h3>
 <ul>
 <li>Publicar información verdadera: fecha, lugar, distancias, precios, cupo, premios y entrega de kits.</li>
@@ -8075,7 +8075,7 @@ const HELP_FAQ_CARRERAS = [
   { q: '¿Cómo veo mis resultados y mi tiempo?', a: 'En la página de la carrera, cuando el organizador publique los resultados. Si la carrera tuvo cronometraje con QR, tu tiempo se registró al escanear tu dorsal en la meta.' },
   { q: '¿Cómo me llegan los avisos del organizador?', a: 'Activa las notificaciones en «Mi cuenta» y te llegan al teléfono los avisos de tus carreras: entrega de kits, cambios de horario y resultados.' },
   { q: '¿Dónde veo las fotos de la carrera?', a: 'En onlyclick.com.mx, busca el álbum del evento y encuentra tus fotos por tu número de dorsal o por selfie.' },
-  { q: 'La carrera dice «Inscripción presencial», ¿cómo me inscribo?', a: 'Esa carrera no se inscribe en línea: la página dice dónde inscribirte directamente con el organizador.' },
+  { q: 'La carrera dice «Solo informativa», ¿cómo me inscribo?', a: 'Esa carrera no se inscribe en línea: la página dice cómo participar, si es presencial con el organizador o solo presentarse y correr.' },
   { q: '¿Cómo contacto al organizador?', a: 'En la página de la carrera está su botón de WhatsApp. Para dudas de tu cuenta o tu pago, escríbenos a nosotros por el botón de abajo.' },
   { q: 'Soy organizador, ¿cómo publico mi carrera?', a: 'Crea tu cuenta como organizador y OnlyClick la aprueba. Ya aprobada, en «Mis carreras» creas tu carrera con inscripciones en línea y recibes el precio íntegro.' },
 ];
