@@ -18,6 +18,9 @@ button.sec{background:#123524;color:#b9e7cd;border:1px solid #2fbf71}
 table{width:100%;border-collapse:collapse}td,th{padding:9px 6px;border-bottom:1px solid #1d4630;text-align:left}
 tr.me{background:#123524;font-weight:800}
 .warn{background:#3a2b00;border:1px solid #f5c542;color:#ffe9a8;border-radius:12px;padding:12px;font-weight:700}
+.gpsalert{background:#5c0a0a;border:3px solid #ff5252;color:#fff;border-radius:14px;padding:16px;margin:14px 0;text-align:center}
+.gpsalert b{font-size:26px;display:block;line-height:1.2}
+.gpsalert span{font-size:17px;font-weight:700}
 .hidden{display:none}.muted{color:#b9e7cd}
 </style></head><body><div class="wrap">
 <h1>🏃 5 kilómetros virtuales — Only Dust</h1>
@@ -27,7 +30,7 @@ tr.me{background:#123524;font-weight:800}
 <label>Tu nombre</label><input id="name" autocomplete="name" placeholder="Ej. Orlan">
 <label>Tu código</label><input id="code" placeholder="Ej. OD-XXXX" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase">
 <button id="joinBtn">Entrar a la carrera</button>
-<p class="muted">Salida: <b>domingo 27 de diciembre, 8:00 a.m.</b> Entra desde las 7:50 con tu código, deja la app abierta con GPS y la carrera arranca sola, no le des iniciar.</p>
+<p class="muted">Entra con tu código antes de la hora de salida anunciada, deja la app abierta con GPS y la carrera arranca sola, no le des iniciar.</p>
 </div>
 
 <div id="raceCard" class="card hidden">
@@ -42,6 +45,7 @@ tr.me{background:#123524;font-weight:800}
 </div>
 <p id="gap" style="text-align:center;font-weight:700"></p>
 <p id="gpsInfo" style="text-align:center;font-size:13px;color:#b9e7cd">GPS: buscando señal…</p>
+<div id="gpsAlert" class="gpsalert hidden"><b>⚠️ NO ESTAMOS RECIBIENDO TU GPS</b><span>Tu distancia no está avanzando. Revisa que el permiso de ubicación esté activado para esta app, deja el GPS encendido, no bloquees el teléfono y sal a cielo abierto.</span></div>
 <div class="warn">⚠️ No apagues la pantalla. Déjala encendida y guarda el celular en el brazo o la bolsa con la pantalla prendida.</div>
 <label><input type="checkbox" id="voice" checked style="width:auto"> Voz que anuncia tu posición</label>
 </div>
@@ -62,8 +66,9 @@ const GOAL=5000;
 let me={id:'',name:'',code:''};
 let startAt=null,dist=0,anchor=null,startAlt=null,alt=null,finished=false,lastPlace=null,watchId=null,wakeLock=null,started=false;
 let finishMsValue=null,finishPlace=null;
-let lastAcc=null,lastPointAt=0;
-// Salida fija: domingo 27 dic 2026 8:00 a.m. hora de Ensenada. El servidor manda la hora oficial al entrar.
+let lastAcc=null,lastPointAt=0,lastAdvanceAt=0,gpsAlertOn=false;
+// La hora oficial de salida la manda el servidor al entrar (startAt).
+// Sin fecha programada el servidor manda startAt=null y nada arranca solo.
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j;}
 function adjSeconds(){if(startAlt==null||alt==null)return 0;const drop=startAlt-alt;return Math.max(0,drop-15)*0.4;}
 function fmt(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
@@ -108,13 +113,13 @@ function onGps(p){
  }
  // Incluye el regreso de pantalla apagada: si el salto es plausible por el
  // tiempo transcurrido (speed<=12), se suma el tramo completo.
- dist+=d;anchor=cur;
+ dist+=d;anchor=cur;lastAdvanceAt=Date.now();
  if(dist>=GOAL&&!finished){finished=true;finishMsValue=Date.now()-startAt+adjSeconds()*1000;speak('¡Meta! Terminaste los 5 kilómetros.');showFinish();push();}
 }
 function startGps(){
  if(watchId!=null||!navigator.geolocation)return;
  watchId=navigator.geolocation.watchPosition(onGps,
- e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';},
+ e=>{$('statusSub').textContent='Activa el permiso de ubicación para medir tu distancia.';if(started&&!finished)showGpsAlert(true);},
  {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 }
 async function push(){try{render(await api('/api/virtual-update',{code:me.code,dist,adj:adjSeconds(),finished,finishMs:finished?finishMsValue:null}));}catch(e){}}
@@ -158,7 +163,8 @@ function downloadCert(){
  x.fillText('Tiempo: '+fmt(finishMsValue||0),540,1340);
  x.fillText('Distancia: 5.00 km',540,1430);
  x.fillStyle='#b9e7cd';x.font='600 46px system-ui';
- x.fillText('Domingo 27 de diciembre de 2026',540,1560);
+ const fecha=startAt?new Date(startAt).toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'America/Tijuana'}):'';
+ x.fillText(fecha?fecha.charAt(0).toUpperCase()+fecha.slice(1):'',540,1560);
  x.fillStyle='#3ddc84';x.font='900 64px system-ui';x.fillText('ONLY DUST',540,1740);
  c.toBlob(b=>{
   const a=document.createElement('a');
@@ -183,15 +189,30 @@ function render(st){
    $('gap').textContent=(ahead?('El de adelante te lleva '+Math.max(0,ahead.dist-Math.round(dist))+' m. '):'¡Vas en primer lugar! ')+(behind?('Le llevas '+Math.max(0,Math.round(dist)-behind.dist)+' m al de atrás.'):'');
  }
 }
+function showGpsAlert(on){
+ const el=$('gpsAlert');if(!el)return;
+ if(on&&!gpsAlertOn){gpsAlertOn=true;el.classList.remove('hidden');speak('Atención: no estamos recibiendo tu GPS. Revisa el permiso de ubicación.');try{if(navigator.vibrate)navigator.vibrate([200,100,200]);}catch(e){}}
+ if(!on&&gpsAlertOn){gpsAlertOn=false;el.classList.add('hidden');}
+}
+function checkGpsAlert(){
+ if(!started||finished){showGpsAlert(false);return;}
+ const now=Date.now();
+ // ~20 s sin ningún punto GPS, o ~20 s sin que la distancia avance
+ // con señal mala/ausente (caso Melisa 27 dic: 0 m toda la carrera).
+ const sinPuntos=now-lastPointAt>20000;
+ const sinAvance=now-lastAdvanceAt>20000&&(lastAcc==null||lastAcc>50||sinPuntos);
+ showGpsAlert(sinPuntos||sinAvance);
+}
 function tick(){
  const now=Date.now();
- if(startAt&&now<startAt){$('status').textContent='⏳ '+fmt(startAt-now);$('statusSub').textContent='La carrera arranca sola a la hora de salida. Deja la app abierta con GPS.';}
- else if(startAt&&!started){started=true;startAlt=alt;dist=0;anchor=null;lockScreen();startGps();speak('¡Salida! Arrancaron los 5 kilómetros virtuales.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
+ if(!startAt){$('status').textContent='📅 Fecha por anunciar';$('statusSub').textContent='Todavía no hay carrera programada. Cuando se anuncie la fecha, entra con tu código antes de la salida y la carrera arranca sola.';}
+ else if(now<startAt){$('status').textContent='⏳ '+fmt(startAt-now);$('statusSub').textContent='La carrera arranca sola a la hora de salida. Deja la app abierta con GPS.';}
+ else if(startAt&&!started){started=true;startAlt=alt;dist=0;anchor=null;lastPointAt=Date.now();lastAdvanceAt=Date.now();lockScreen();startGps();speak('¡Salida! Arrancaron los 5 kilómetros virtuales.');$('statusSub').textContent='¡Ya arrancó! Corre tus 5 km.';}
  if(started){$('status').textContent=finished?'🏁 ¡Meta!':'🔴 EN VIVO';
    $('dist').textContent=(dist/1000).toFixed(2);
    const el=now-startAt+adjSeconds()*1000;$('time').textContent=fmt(el);
    $('pace').textContent=dist>=50?fmt(el/(dist/1000)):'—';
-   gpsInfo();
+   gpsInfo();checkGpsAlert();
 }
 }
 async function join(){
