@@ -986,6 +986,16 @@ function applyCrossLinkTab() {
   }
   const wrap = document.createElement('div');
   wrap.className = 'cross-tab-wrap';
+  // Etiqueta de carreras virtuales (2026-12-27, Orlan): junto a
+  // "Inscríbete a carreras" en la principal; abre la página exclusiva.
+  if (!isCarrerasHost()) {
+    const v = document.createElement('a');
+    v.id = 'virtualLinkTab';
+    v.className = 'cross-tab cross-tab-virtuales';
+    v.href = carrerasUrl() + '/virtuales.html';
+    v.textContent = 'Próximas carreras virtuales';
+    wrap.appendChild(v);
+  }
   wrap.appendChild(a);
   const header = document.querySelector('header');
   if (header && header.parentNode) header.parentNode.insertBefore(wrap, header.nextSibling);

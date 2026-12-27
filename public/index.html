@@ -584,6 +584,7 @@
   .cross-tab { pointer-events: auto; display: inline-block; font-weight: 900; font-size: 13.5px; letter-spacing: .3px; text-decoration: none; padding: 8px 16px 9px; border: 1px solid rgba(0,0,0,.35); border-top: none; border-right: none; border-radius: 0 0 0 14px; box-shadow: -2px 4px 12px rgba(0,0,0,.5); white-space: nowrap; }
   .cross-tab-fotos { background: linear-gradient(180deg, #e3c15a, #c9a227); color: #141414 !important; }
   .cross-tab-carreras { background: linear-gradient(180deg, #3ddc84, #1f9d57); color: #06130b !important; }
+  .cross-tab-virtuales { background: linear-gradient(180deg, #0f5132, #0a3d26); color: #d1fae5 !important; border-radius: 0 0 0 14px; margin-right: 6px; }
   @media (max-width: 620px) { .cross-tab { font-size: 12.5px; padding: 7px 13px 8px; } }
   /* Hero de carreras: foto de corredores con el título encima, arriba
      del calendario (estilo Carreras México). */
@@ -729,8 +730,6 @@
       <button data-view="home">Inicio</button>
       <button data-view="events">Eventos</button>
       <button data-view="calendar" class="nav-carreras-only">Calendario</button>
-  <button type="button" class="nav-carreras-only" onclick="location.href='/virtuales.html'">Próximas carreras virtuales</button>
-      <button type="button" class="nav-carreras-only" onclick="location.href='/virtuales.html'">Próximas carreras virtuales</button>
       <button data-view="account" data-account-section="panel" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
       <button data-view="myphotos">Mis fotos</button>
       <button data-view="notifications" style="display:none"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> Notificaciones <span id="notifCountTop" class="cart-badge hidden">0</span></button>
@@ -1098,7 +1097,6 @@
   <button data-view="home">Inicio</button>
   <button data-view="events">Eventos</button>
   <button data-view="calendar" class="nav-carreras-only">Calendario</button>
-      <button type="button" class="nav-carreras-only" onclick="location.href='/virtuales.html'">Próximas carreras virtuales</button>
   <button data-view="account" data-account-section="panel" class="nav-carreras-only nav-myregs">Mis inscripciones</button>
   <button data-view="myphotos">Mis fotos</button>
   <button data-view="notifications" style="display:none" aria-label="Notificaciones"><svg class="nav-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg> <span id="notifCountBottom" class="cart-badge hidden">0</span></button>
@@ -1181,6 +1179,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261224playera"></script>
+<script src="/app.js?v=20261227virtuales"></script>
 </body>
 </html>
