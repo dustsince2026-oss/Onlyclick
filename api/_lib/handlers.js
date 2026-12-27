@@ -7015,6 +7015,13 @@ async function virtualGet(store){ return {status:200,data:await virtualState(sto
 //   cierre el estado solo trae el avance propio; al cerrar se revela
 //   la tabla (completados por tiempo total ajustado; no completados
 //   al final con sus km).
+// - Inscripción gratis con la cuenta (Orlan, 27 dic 2026): botón
+//   «Inscribirme» abierto desde antes del arranque y durante toda la
+//   ventana hasta el cierre. La LISTA de inscritos (solo nombres, en
+//   orden de inscripción) sí es pública antes del cierre; lo que
+//   sigue oculto hasta el cierre son los avances/resultados ajenos.
+//   Solo los inscritos pueden guardar tramos. Inscribirse dos veces
+//   no duplica.
 const CHALLENGE_KEY = 'reto-virtual-25k-2026-12-28';
 const CHALLENGE_NAME = 'Reto Virtual 25K — Only Dust';
 const CHALLENGE_GOAL_M = 25000;
@@ -7037,7 +7044,12 @@ function challengeProgress(segments) {
   };
 }
 
-async function challengeResults(store, segments) {
+function challengeUsableName(name) {
+  const n = String(name || '').trim();
+  return n.length >= 3 && /[a-záéíóúñü]/i.test(n) && !n.includes('@') ? n.slice(0, 60) : '';
+}
+
+async function challengeResults(store, segments, entries) {
   const byUser = new Map();
   for (const seg of segments) {
     if (!byUser.has(seg.userId)) byUser.set(seg.userId, []);
@@ -7045,6 +7057,8 @@ async function challengeResults(store, segments) {
   }
   const users = await store.findUsersByIds([...byUser.keys()]);
   const nameById = new Map(users.map(u => [Number(u.id), u.name]));
+  // El nombre con el que se inscribió manda en la tabla final.
+  for (const e of entries || []) if (e.name) nameById.set(Number(e.userId), e.name);
   const rows = [...byUser.entries()].map(([userId, segs]) => {
     const pr = challengeProgress(segs);
     return { userId, name: nameById.get(Number(userId)) || 'Corredor', distM: pr.distM,
@@ -7060,20 +7074,29 @@ async function virtualChallengeState(store, user) {
   const now = Date.now();
   const closed = now > CHALLENGE_END_AT;
   const segments = await store.challengeListSegments(CHALLENGE_KEY);
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
   const data = { ok: true, name: CHALLENGE_NAME, goalM: CHALLENGE_GOAL_M,
     startAt: CHALLENGE_START_AT, endAt: CHALLENGE_END_AT, now,
     open: now >= CHALLENGE_START_AT && now <= CHALLENGE_END_AT, closed,
+    // Inscripción abierta desde ya (antes del arranque) hasta el cierre.
+    enrollmentOpen: !closed,
+    // Lista pública de inscritos: SOLO nombres, en orden de
+    // inscripción. Sin correos, sin ids, sin avances.
+    entries: entries.map(e => ({ name: e.name, createdAt: e.createdAt || null,
+      isMe: !!user && Number(e.userId) === Number(user.id) })),
+    entriesCount: entries.length,
+    enrolled: !!user && entries.some(e => Number(e.userId) === Number(user.id)),
     // La carrera simultánea se lista como próxima/por anunciar, sin
     // entrada desde esta página (su fecha sigue en VIRTUAL_START_AT).
     liveRace: { name: '5 kilómetros virtuales — Only Dust', startAt: VIRTUAL_START_AT },
     mine: null, results: null };
   if (user) {
     data.mine = challengeProgress(segments.filter(x => Number(x.userId) === Number(user.id)));
-    data.me = { id: user.id, name: user.name };
+    data.me = { id: user.id, name: user.name, needsName: !challengeUsableName(user.name) };
   }
   // Antes del cierre NO viaja ningún resultado ajeno en la respuesta.
   if (closed) {
-    data.results = await challengeResults(store, segments);
+    data.results = await challengeResults(store, segments, entries);
     if (user) {
       const row = data.results.find(r => Number(r.userId) === Number(user.id));
       if (data.mine) data.mine.place = row ? row.place : null;
@@ -7082,8 +7105,37 @@ async function virtualChallengeState(store, user) {
   return { status: 200, data };
 }
 
+async function virtualChallengeEnroll(store, user, b) {
+  requireUser(user);
+  const now = Date.now();
+  if (now > CHALLENGE_END_AT) throw err(403, 'La inscripción ya cerró (sábado 2 de enero, 11:59 p.m. hora de Ensenada).');
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
+  if (entries.some(e => Number(e.userId) === Number(user.id))) {
+    const st = await virtualChallengeState(store, user);
+    st.data.alreadyEnrolled = true;
+    st.data.message = 'Ya estás inscrito en el Reto Virtual 25K.';
+    return st;
+  }
+  // El nombre sale de la cuenta; si la cuenta no trae nombre usable
+  // (vacío, iniciales o correo), se pide al inscribirse.
+  const name = challengeUsableName(user.name) || challengeUsableName(b && b.name);
+  if (!name) throw err(400, 'Escribe tu nombre para inscribirte al reto.');
+  const { created } = await store.challengeAddEntry(CHALLENGE_KEY, user.id, name);
+  const st = await virtualChallengeState(store, user);
+  st.data.alreadyEnrolled = !created;
+  st.data.message = created
+    ? '¡Ya estás inscrito en el Reto Virtual 25K! Corre tus tramos del lunes 28 de diciembre al sábado 2 de enero.'
+    : 'Ya estás inscrito en el Reto Virtual 25K.';
+  return st;
+}
+
 async function virtualChallengeSegment(store, user, b) {
   requireUser(user);
+  // Solo los inscritos guardan tramos (Orlan, 27 dic 2026).
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
+  if (!entries.some(e => Number(e.userId) === Number(user.id))) {
+    throw err(403, 'Primero inscríbete al reto. Pica «Inscribirme» en esta página y luego guarda tus tramos.');
+  }
   const now = Date.now();
   if (now < CHALLENGE_START_AT) throw err(403, 'El reto todavía no arranca. Empieza el lunes 28 de diciembre a las 12:00 a.m. hora de Ensenada.');
   if (now > CHALLENGE_END_AT) throw err(403, 'El reto ya cerró (sábado 2 de enero, 11:59 p.m. hora de Ensenada). Ya no se pueden guardar tramos.');
@@ -7287,6 +7339,7 @@ async function dispatch(route, req) {
     case 'virtual-state': return virtualGet(store);
     case 'virtual-challenge-state': return virtualChallengeState(store, user);
     case 'virtual-challenge-segment': return virtualChallengeSegment(store, user, b);
+    case 'virtual-challenge-enroll': return virtualChallengeEnroll(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }

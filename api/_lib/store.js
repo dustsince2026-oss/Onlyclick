@@ -809,6 +809,24 @@ const fileStore = {
       startedAt: seg.startedAt || null, endedAt: seg.endedAt || null, createdAt: new Date().toISOString() };
     db.virtualChallengeSegments.push(row); saveDb(db); return row;
   },
+  // Inscripciones al reto (2026-12-27, Orlan): lista pública de
+  // inscritos. En producción vive en Supabase (tabla
+  // virtual_challenge_entries); este adaptador de archivo es solo local.
+  // Inscribirse dos veces no duplica: si ya existe, se devuelve la
+  // inscripción que ya estaba con created:false.
+  async challengeListEntries(challengeKey) {
+    return (loadDb().virtualChallengeEntries || [])
+      .filter(r => r.challengeKey === challengeKey)
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  },
+  async challengeAddEntry(challengeKey, userId, name) {
+    const db = loadDb(); if (!db.virtualChallengeEntries) db.virtualChallengeEntries = [];
+    const prev = db.virtualChallengeEntries.find(r => r.challengeKey === challengeKey && Number(r.userId) === Number(userId));
+    if (prev) return { entry: prev, created: false };
+    const row = { challengeKey, userId: Number(userId), name, createdAt: new Date().toISOString() };
+    db.virtualChallengeEntries.push(row); saveDb(db);
+    return { entry: row, created: true };
+  },
 };
 
 // ---------------- Adaptador Supabase ----------------
@@ -2430,6 +2448,34 @@ const supabaseStore = {
     const { error } = await supabase().from('virtual_challenge_segments').insert(row);
     if (error) throw new Error(error.message);
     return { challengeKey, userId: Number(userId), ...seg };
+  },
+  // Inscripciones al reto (2026-12-27, Orlan): tabla
+  // virtual_challenge_entries (ver supabase/virtual_challenge_entries.sql).
+  // PK (challenge_key, user_id): inscribirse dos veces no duplica.
+  async challengeListEntries(challengeKey) {
+    const { data, error } = await supabase().from('virtual_challenge_entries').select()
+      .eq('challenge_key', challengeKey).order('created_at', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data || []).map(r => ({ challengeKey: r.challenge_key, userId: Number(r.user_id),
+      name: r.name, createdAt: r.created_at || null }));
+  },
+  async challengeAddEntry(challengeKey, userId, name) {
+    const { data: prev, error: selErr } = await supabase().from('virtual_challenge_entries').select()
+      .eq('challenge_key', challengeKey).eq('user_id', Number(userId)).maybeSingle();
+    if (selErr) throw new Error(selErr.message);
+    if (prev) return { entry: { challengeKey, userId: Number(userId), name: prev.name, createdAt: prev.created_at || null }, created: false };
+    const { data, error } = await supabase().from('virtual_challenge_entries')
+      .insert({ challenge_key: challengeKey, user_id: Number(userId), name }).select().single();
+    if (error) {
+      // Carrera entre dos inscripciones a la vez: la PK ya la guardó.
+      if (/duplicate|unique/i.test(error.message)) {
+        const entries = await this.challengeListEntries(challengeKey);
+        const entry = entries.find(r => Number(r.userId) === Number(userId));
+        if (entry) return { entry, created: false };
+      }
+      throw new Error(error.message);
+    }
+    return { entry: { challengeKey, userId: Number(userId), name: data.name, createdAt: data.created_at || null }, created: true };
   },
 };
 
