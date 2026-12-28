@@ -131,13 +131,17 @@ function injectOg(html, og) {
   return out;
 }
 
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || (req.socket && req.socket.remoteAddress) || 'local';
+}
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
     const query = Object.fromEntries(url.searchParams.entries());
 
     if (url.pathname === '/api/photo') {
-      const result = await dispatch('photo-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      const result = await dispatch('photo-file', { body: {}, query, ip: clientIp(req), token: tokenFromReq({ ...req, query, headers: req.headers }) });
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': result.file.inline ? 'inline' : `attachment; filename="${result.file.filename}"`,
@@ -158,7 +162,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/cover') {
-      const result = await dispatch('cover-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      const result = await dispatch('cover-file', { body: {}, query, ip: clientIp(req), token: tokenFromReq({ ...req, query, headers: req.headers }) });
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': 'inline',
@@ -179,7 +183,7 @@ const server = http.createServer(async (req, res) => {
     // Carrera oculta: el token va en la URL y no se cachea (lo decide
     // raceCoverFile en handlers.js con cacheable).
     if (url.pathname === '/api/race-cover') {
-      const result = await dispatch('race-cover-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      const result = await dispatch('race-cover-file', { body: {}, query, ip: clientIp(req), token: tokenFromReq({ ...req, query, headers: req.headers }) });
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': 'inline',
@@ -196,7 +200,7 @@ const server = http.createServer(async (req, res) => {
     // tipo: la misma URL da 403 a quien no sea el dueño, y la captura
     // puede mostrar CLABE y cuentas del banco.
     if (url.pathname === '/api/organizer-payout-receipt') {
-      const result = await dispatch('organizer-payout-receipt-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      const result = await dispatch('organizer-payout-receipt-file', { body: {}, query, ip: clientIp(req), token: tokenFromReq({ ...req, query, headers: req.headers }) });
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': 'inline',
@@ -209,7 +213,7 @@ const server = http.createServer(async (req, res) => {
     // Regreso desde Clip tras el pago: verifica con Clip y redirige al
     // corredor a la foto (no devuelve JSON: el navegador viene de Clip).
     if (url.pathname === '/api/checkout-return') {
-      const result = await dispatch('checkout-return', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      const result = await dispatch('checkout-return', { body: {}, query, ip: clientIp(req), token: tokenFromReq({ ...req, query, headers: req.headers }) });
       if (result.redirect) { res.writeHead(302, { Location: result.redirect }); return res.end(); }
       res.writeHead(result.status || 200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(result.data));
@@ -220,7 +224,7 @@ const server = http.createServer(async (req, res) => {
       const route = ROUTES[name];
       if (!route) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Ruta no encontrada.' })); }
       const body = req.method === 'POST' ? await readBody(req) : {};
-      const result = await dispatch(route, { body, query, token: tokenFromReq({ ...req, body, query, headers: req.headers }) });
+      const result = await dispatch(route, { body, query, ip: clientIp(req), token: tokenFromReq({ ...req, body, query, headers: req.headers }) });
       if (result.file) {
         res.writeHead(result.status || 200, {
           'Content-Type': result.file.mimeType,
