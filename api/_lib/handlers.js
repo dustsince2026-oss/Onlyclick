@@ -7265,6 +7265,42 @@ async function virtualChallengeRemove(store, user, b) {
   return st;
 }
 
+// Avances del reto SOLO para el dueño (Orlan, 28 dic 2026): él sí
+// puede ver en vivo cuánto lleva cada inscrito, sin que los demás
+// vean avances ajenos antes del cierre. Endpoint aparte protegido
+// con requireOwner (sin sesión 401, usuario normal 403); la
+// respuesta pública de virtualChallengeState NO cambia.
+async function virtualChallengeProgress(store, user) {
+  requireOwner(user);
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
+  const segments = await store.challengeListSegments(CHALLENGE_KEY);
+  const byUser = new Map();
+  for (const seg of segments) {
+    const uid = Number(seg.userId);
+    if (!byUser.has(uid)) byUser.set(uid, []);
+    byUser.get(uid).push(seg);
+  }
+  const rows = entries.map(e => {
+    const segs = byUser.get(Number(e.userId)) || [];
+    const pr = challengeProgress(segs);
+    const last = segs.reduce((a, x) => {
+      const t = x.createdAt || x.endedAt || null;
+      return t && (!a || String(t) > String(a)) ? t : a;
+    }, null);
+    return { userId: Number(e.userId), name: e.name, enrolledAt: e.createdAt || null,
+      distM: pr.distM, remainingM: pr.remainingM, completed: pr.completed,
+      segmentsCount: segs.length, totalTimeMs: pr.totalTimeMs,
+      paceMsPerKm: pr.paceMsPerKm, lastSegmentAt: last, segments: pr.segments };
+  }).sort((a, b) => b.distM - a.distM || a.totalTimeMs - b.totalTimeMs
+    || String(a.name).localeCompare(String(b.name)));
+  return { status: 200, data: { ok: true, name: CHALLENGE_NAME, goalM: CHALLENGE_GOAL_M,
+    startAt: CHALLENGE_START_AT, endAt: CHALLENGE_END_AT, now: Date.now(),
+    entriesCount: rows.length,
+    withProgressCount: rows.filter(r => r.distM > 0).length,
+    completedCount: rows.filter(r => r.completed).length,
+    progress: rows } };
+}
+
 async function virtualChallengeSegment(store, user, b) {
   requireUser(user);
   // Solo los inscritos guardan tramos (Orlan, 27 dic 2026).
@@ -7478,6 +7514,7 @@ async function dispatch(route, req) {
     case 'virtual-challenge-segment': return virtualChallengeSegment(store, user, b);
     case 'virtual-challenge-enroll': return virtualChallengeEnroll(store, user, b);
     case 'virtual-challenge-remove': return virtualChallengeRemove(store, user, b);
+    case 'virtual-challenge-progress': return virtualChallengeProgress(store, user);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
