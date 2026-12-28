@@ -1020,7 +1020,7 @@ function applyCrossLinkTab() {
 }
 // Asistente flotante (2026-12-28, Orlan aprobó la muestra): monito
 // camarita dorada con tenis en la esquina inferior derecha, saluda con
-// globito que invita a picarle ("Pícame...") y al picar el monito o el
+// globito de Dust con pulso y manita que invitan a abrirlo; al tocar el monito o el
 // globito abre menú de botones a las secciones reales.
 // Sin IA: texto y destinos fijos, costo cero. Sale en la principal y
 // en carreras; NO en tiendas de fotógrafo (vitrina propia).
@@ -1040,7 +1040,7 @@ function initOcAssistant() {
       <button type="button" data-oc-go="fotografo">📷 Soy fotógrafo</button>
       <button type="button" data-oc-go="viendo">👀 Solo estoy viendo</button>
     </div>
-    ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble" role="button" tabindex="0" aria-label="Abrir asistente OnlyClick">¡Hola! Soy tu asistente. Pícame y dime qué quieres hacer hoy 👇<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
+    ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble" role="button" tabindex="0" aria-label="Abrir asistente OnlyClick">¡Hola! Soy tu asistente Dust. ¿En qué puedo ayudarte hoy? 👇<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
     <button type="button" class="oc-assistant-monito" id="ocAssistantMonito" aria-label="Abrir asistente OnlyClick" aria-expanded="false" aria-controls="ocAssistantMenu">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <path d="M22 78 L18 90" stroke="#8a6d1c" stroke-width="6" stroke-linecap="round"/>
