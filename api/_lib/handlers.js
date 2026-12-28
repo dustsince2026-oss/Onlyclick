@@ -267,8 +267,17 @@ function nextBib(race, confirmedRegs) {
   for (const r of (confirmedRegs || [])) if (r.bib != null && Number(r.bib) > n) n = Number(r.bib);
   return n + 1;
 }
+// Carrera oculta/borrador (2026-12-27, Orlan, ej. 2.ª Carrera Quetzal):
+// no sale en el calendario público, no acepta inscripciones públicas y
+// solo la ven el dueño y el organizador dueño de la carrera (panel y
+// enlace directo, para mostrársela al organizador antes de publicar).
+function raceIsHidden(race) { return !!(race && race.isHidden); }
+function canSeeRace(user, race) {
+  if (!raceIsHidden(race)) return true;
+  return !!(user && (user.isOwner || Number(race.organizerId) === user.id));
+}
 function raceIsOpen(race, confirmedCount) {
-  if (!race || race.infoOnly || race.status !== 'open') return false; // informativa: sin inscripción en línea (2026-12-12)
+  if (!race || raceIsHidden(race) || race.infoOnly || race.status !== 'open') return false; // informativa: sin inscripción en línea (2026-12-12)
   if (race.registrationDeadline) {
     const dl = new Date(String(race.registrationDeadline) + 'T23:59:59');
     if (Number.isFinite(dl.getTime()) && Date.now() > dl.getTime()) return false;
@@ -1922,7 +1931,7 @@ async function uploadRaceCover(store, user, body) {
   requireOrganizer(user);
   const race = await store.getRace(Number(body.raceId));
   if (!race) throw err(404, 'Carrera no encontrada.');
-  if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
+  if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
   const dataBase64 = String(body.dataBase64 || '');
   if (!dataBase64) throw err(400, 'No llegó ninguna foto.');
   const fileBuffer = Buffer.from(dataBase64, 'base64');
@@ -1937,7 +1946,7 @@ async function uploadRaceCover(store, user, body) {
 // la página pública y la tarjeta la muestran sin sesión).
 async function raceCoverFile(store, user, raceId) {
   const race = await store.getRace(Number(raceId));
-  if (!race) throw err(404, 'Carrera no encontrada.');
+  if (!race || !canSeeRace(user, race)) throw err(404, 'Carrera no encontrada.');
   const cover = await store.getRaceCover(race.id);
   if (!cover) throw err(404, 'Esta carrera no tiene portada.');
   return { status: 200, file: { bytes: cover.bytes, mimeType: cover.mimeType, filename: `onlyclick-portada-carrera-${race.id}.jpg`, inline: true, cacheable: true } };
@@ -4668,7 +4677,7 @@ function publicRegistration(r) {
     kitDeliveredAt: r.kitDeliveredAt || null, kitDeliveredBy: r.kitDeliveredBy != null ? Number(r.kitDeliveredBy) : null, raceCouponId: r.raceCouponId != null ? Number(r.raceCouponId) : null, couponCode: r.couponCode || '', athleteEmail: r.athleteEmail || '', origin: r.origin === 'manual' ? 'manual' : (r.origin === 'onsite' ? 'onsite' : 'online'), finishTimeMs: r.finishTimeMs != null ? Number(r.finishTimeMs) : null } : null;
 }
 function publicRaceRow(race, confirmedCount) {
-  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, onsiteSale: !!race.onsiteSale, infoOnly: !!race.infoOnly, infoText: race.infoText || '', confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
+  return race ? { id: race.id, organizerId: race.organizerId, name: race.name, eventDate: race.eventDate, location: race.location, description: race.description || '', distances: (race.distances || []).map(publicDistance), shirtSizes: race.shirtSizes || [], maxRunners: race.maxRunners, startBib: race.startBib, registrationDeadline: race.registrationDeadline || '', status: race.status, coverPath: race.coverPath || '', resultsPublished: !!race.resultsPublished, onsiteSale: !!race.onsiteSale, infoOnly: !!race.infoOnly, infoText: race.infoText || '', isHidden: !!race.isHidden, confirmedCount: confirmedCount || 0, createdAt: race.createdAt } : null;
 }
 // Campos de cronometraje QR que solo ven el organizador de la
 // carrera y el dueño (no van en la fila pública).
@@ -4957,6 +4966,18 @@ async function onsiteFeePayments(store, user) {
 //   esa distancia usa las bandas fijas de siempre.
 async function createRace(store, user, body) {
   requireOrganizer(user);
+  // Crear en nombre de un organizador (2026-12-27, Orlan): solo el
+  // dueño puede elegir otro organizador aprobado; la carrera queda en
+  // la cuenta de ese organizador y él la administra desde su cuenta.
+  let targetOrganizerId = user.id;
+  let targetOrganizer = null;
+  if (body.organizerId != null && String(body.organizerId) !== '' && Number(body.organizerId) !== user.id) {
+    if (!user.isOwner) throw err(403, 'Solo OnlyClick puede crear una carrera en nombre de otro organizador.');
+    targetOrganizer = await store.findUserById(Number(body.organizerId)).catch(() => null);
+    if (!targetOrganizer || targetOrganizer.role !== 'organizer' || targetOrganizer.approved === false) throw err(400, 'Ese organizador no existe o todavía no está aprobado.');
+    targetOrganizerId = targetOrganizer.id;
+  }
+  const isHidden = body.isHidden === true;
   const name = String(body.name || '').trim();
   if (!name) throw err(400, 'La carrera necesita un nombre.');
   const eventDate = String(body.eventDate || '').trim();
@@ -5006,16 +5027,17 @@ async function createRace(store, user, body) {
   }
   const timingOn = body.timingQr === true;
   const photoOn = body.photoCoverage === true;
-  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', photoStatus: photoOn ? 'pendiente' : 'none', organizerId: user.id, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none', infoOnly, infoText: infoOnly ? infoText : '' });
+  const race = await store.createRace({ timingStatus: timingOn ? 'pendiente' : 'none', photoStatus: photoOn ? 'pendiente' : 'none', organizerId: targetOrganizerId, name, eventDate, location, description: String(body.description || '').trim().slice(0, 500), distances, shirtSizes, maxRunners, startBib: Math.floor(startBib), registrationDeadline: String(body.registrationDeadline || '').trim(), status: 'open', onsiteSale: onsiteOn, onsiteFeeZone: feeZone, onsiteFeeAmountMxn: feeAmount, onsiteFeeStatus: onsiteOn ? 'pending' : 'none', infoOnly, infoText: infoOnly ? infoText : '', isHidden });
   let feePayment = null;
   if (onsiteOn) {
     // La carrera ya existe; si Clip falla, la cuota queda pendiente sin
     // link (502) y el organizador lo regenera desde su panel.
     const g = grossUpRegTotal(feeAmount);
-    const row = await store.createOnsiteFeePayment({ raceId: race.id, organizerId: user.id, zone: feeZone, amountMxn: feeAmount, clipFeeMxn: g.clipFee, totalMxn: g.total, status: 'pending' });
+    const row = await store.createOnsiteFeePayment({ raceId: race.id, organizerId: targetOrganizerId, zone: feeZone, amountMxn: feeAmount, clipFeeMxn: g.clipFee, totalMxn: g.total, status: 'pending' });
     feePayment = await onsiteFeePaymentLinkOrFail(store, row);
     if (!user.isOwner) await notifyOwner(store, 'Organizador activó venta en sitio: ' + name, displayNameFor(user) + ' prendió la venta en sitio en "' + name + '" (' + (ONSITE_FEE_ZONE_LABELS[feeZone] || feeZone) + '). Cuota de $' + feeAmount + ' MXN pendiente de pago.');
   }
+  if (isHidden && !race.isHidden) throw err(500, 'La carrera se creó, pero no se pudo guardar como oculta. Avísale a OnlyClick antes de compartirla.');
   if (infoOnly && !race.infoOnly) throw err(500, 'La carrera se creó, pero no se pudo guardar como informativa. Avísale a OnlyClick.');
   if (timingOn && race.timingStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
   if (photoOn && race.photoStatus !== 'pendiente') throw err(500, 'La carrera se creó, pero la solicitud de cobertura de fotos no se pudo guardar. Avísale a OnlyClick.');
@@ -5025,6 +5047,7 @@ async function createRace(store, user, body) {
   if (timingOn && !user.isOwner) {
     await notifyOwner(store, 'Solicitud de cronometraje QR: ' + name, displayNameFor(user) + ' pidió cronometraje con QR para "' + name + '" (' + eventDate + ', ' + location + '). Queda pendiente de presupuesto: mándale la cotización por WhatsApp' + (user.whatsapp ? ' al ' + user.whatsapp : '') + ' y, si acepta, actívalo en tu panel de carreras, sección Cronometraje QR.');
   }
+  if (targetOrganizer) { try { await store.createAnnouncement({ title: 'OnlyClick creó tu carrera: ' + name, body: 'Ya quedó creada tu carrera "' + name + '" (' + eventDate + ', ' + location + ') en tu cuenta de organizador' + (isHidden ? ', oculta por ahora: todavía no se ve en el calendario ni acepta inscripciones hasta que se publique' : '') + '. Puedes revisarla y administrarla en Mis carreras.', userId: targetOrganizer.id, audience: 'organizers', createdBy: null }); } catch (_) {} }
   if (!user.isOwner) await notifyOwner(store, 'Organizador creó una carrera: ' + name, displayNameFor(user) + ' creó la carrera "' + name + '" (' + eventDate + ', ' + location + ') con inscripciones en OnlyClick.');
   return { status: 201, data: { race: { ...publicRaceRow(race, 0), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: feePayment, ...raceTimingFields(race) } } };
 }
@@ -5042,8 +5065,20 @@ async function updateRace(store, user, body) {
   requireOrganizer(user);
   const race = await store.getRace(Number(body.raceId));
   if (!race) throw err(404, 'Carrera no encontrada.');
-  if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
+  // El dueño también edita carreras de organizadores (2026-12-27,
+  // crear/editar en nombre de un organizador, ej. Quetzalens).
+  if (Number(race.organizerId) !== user.id && !user.isOwner) throw err(403, 'Esa carrera no es tuya.');
   const patch = {};
+  // Oculta/borrador y publicar (2026-12-27): isHidden true la esconde
+  // del calendario y de inscripciones; false la publica.
+  if (body.isHidden !== undefined) patch.isHidden = body.isHidden === true;
+  // Reasignar de organizador: solo el dueño, a un organizador aprobado.
+  if (body.organizerId != null && String(body.organizerId) !== '' && Number(body.organizerId) !== Number(race.organizerId)) {
+    if (!user.isOwner) throw err(403, 'Solo OnlyClick puede cambiar el organizador de una carrera.');
+    const target = await store.findUserById(Number(body.organizerId)).catch(() => null);
+    if (!target || target.role !== 'organizer' || target.approved === false) throw err(400, 'Ese organizador no existe o todavía no está aprobado.');
+    patch.organizerId = target.id;
+  }
   if (body.description !== undefined) patch.description = String(body.description || '').trim().slice(0, 500);
   if (body.registrationDeadline !== undefined) patch.registrationDeadline = String(body.registrationDeadline || '').trim();
   if (body.distances !== undefined) {
@@ -5155,6 +5190,7 @@ async function updateRace(store, user, body) {
     else if (body.timingQr !== true && cur === 'pendiente') { patch.timingStatus = 'none'; }
   }
   const updated = await store.updateRace(race.id, patch);
+  if (patch.isHidden !== undefined && !!updated.isHidden !== patch.isHidden) throw err(500, 'No se pudo guardar la carrera como ' + (patch.isHidden ? 'oculta' : 'publicada') + '. Avísale a OnlyClick.');
   if (patch.infoOnly === true && !updated.infoOnly) throw err(500, 'No se pudo guardar la carrera como informativa. Avísale a OnlyClick.');
   if (timingRequested) {
     if (updated.timingStatus !== 'pendiente') throw err(500, 'La solicitud de cronometraje no se pudo guardar. Avísale a OnlyClick.');
@@ -5194,6 +5230,7 @@ async function listRaces(store, user) {
   const organizers = new Map((await store.listOrganizers().catch(() => [])).map(o => [o.id, displayNameFor(o)]));
   const out = [];
   for (const race of races) {
+    if (!canSeeRace(user, race)) continue; // oculta: fuera del calendario público
     const regs = await store.listRegistrationsByRace(race.id).catch(() => []);
     const confirmed = regs.filter(r => r.status === 'completed');
     const row = publicRaceRow(race, confirmed.length);
@@ -5208,7 +5245,8 @@ async function listRaces(store, user) {
 // GET /api/race-get?raceId= — página pública de la carrera + mi inscripción.
 async function getRace(store, user, query) {
   const race = await store.getRace(Number(query.raceId));
-  if (!race) throw err(404, 'Carrera no encontrada.');
+  // Oculta: enlace directo solo para dueño y organizador de la carrera.
+  if (!race || !canSeeRace(user, race)) throw err(404, 'Carrera no encontrada.');
   const regs = await store.listRegistrationsByRace(race.id);
   const confirmed = regs.filter(r => r.status === 'completed');
   const row = publicRaceRow(race, confirmed.length);
@@ -5290,7 +5328,7 @@ async function createRegistrationCheckout(store, user, body) {
       : grossUpRegTotal(effectiveDistancePrice(dist).price);
     return { status: 200, data: { registrationId: mine.id, checkoutUrl: mine.paymentUrl, reused: true, price: b.price, clipFee: b.clipFee, total: b.total, distanceLabel: dist.label, earlyActive: mine.priceMxn != null && Number(mine.priceMxn) < Number(dist.priceMxn), couponCode: mine.couponCode || null } };
   }
-  if (!raceIsOpen(race, confirmed.length)) throw err(400, race.infoOnly ? 'Esta carrera es solo informativa: la inscripción es presencial. ' + (race.infoText || '') : race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
+  if (!raceIsOpen(race, confirmed.length)) throw err(400, raceIsHidden(race) ? 'Esta carrera todavía no se publica: las inscripciones aún no están abiertas.' : race.infoOnly ? 'Esta carrera es solo informativa: la inscripción es presencial. ' + (race.infoText || '') : race.status === 'paused' ? 'Las inscripciones de esta carrera están en pausa por el momento.' : 'Las inscripciones de esta carrera ya están cerradas.');
   // Cupo: confirmados + pendientes con link vigente (7 días, lo que vive
   // el link de Clip). Sin ese candado dos atletas podrían apartar el
   // último lugar a la vez.
@@ -5508,13 +5546,17 @@ async function myRegistrations(store, user) {
 // GET /api/organizer-races — carreras del organizador con sus totales.
 async function organizerRaces(store, user) {
   requireOrganizer(user);
-  const races = await store.listRacesByOrganizer(user.id);
+  // El dueño ve TODAS las carreras en su panel (2026-12-27): también
+  // las que creó en nombre de un organizador y las ocultas, para
+  // revisarlas y publicarlas. El organizador solo ve las suyas.
+  const races = user.isOwner ? await store.listRaces() : await store.listRacesByOrganizer(user.id);
+  const orgNames = new Map((await store.listOrganizers().catch(() => [])).map(o => [o.id, displayNameFor(o)]));
   const out = [];
   for (const race of races) {
     const regs = await store.listRegistrationsByRace(race.id);
     const confirmed = regs.filter(r => r.status === 'completed');
     const fee = await latestOnsiteFeePayment(store, race.id);
-    out.push({ ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), ...raceTimingFields(race), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
+    out.push({ ...publicRaceRow(race, confirmed.length), organizerName: orgNames.get(race.organizerId) || (Number(race.organizerId) === user.id ? displayNameFor(user) : ''), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), ...raceTimingFields(race), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
   }
   return { status: 200, data: { races: out } };
 }
@@ -6069,7 +6111,7 @@ async function publishRaceResults(store, user, body) {
 async function getRaceResults(store, user, query) {
   const race = await store.getRace(Number(query.raceId));
   if (!race) throw err(404, 'Carrera no encontrada.');
-  const published = !!race.resultsPublished;
+  const published = !!race.resultsPublished && !raceIsHidden(race);
   const canSee = !!(user && (user.isOwner || Number(race.organizerId) === user.id));
   if (!published && !canSee) return { status: 200, data: { raceId: race.id, raceName: race.name, eventDate: race.eventDate, published: false, results: [] } };
   const regs = await store.listRegistrationsByRace(race.id);
