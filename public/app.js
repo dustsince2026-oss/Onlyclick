@@ -1020,7 +1020,8 @@ function applyCrossLinkTab() {
 }
 // Asistente flotante (2026-12-28, Orlan aprobó la muestra): monito
 // camarita dorada con tenis en la esquina inferior derecha, saluda con
-// globito y al picarlo abre menú de botones a las secciones reales.
+// globito que invita a picarle ("Pícame...") y al picar el monito o el
+// globito abre menú de botones a las secciones reales.
 // Sin IA: texto y destinos fijos, costo cero. Sale en la principal y
 // en carreras; NO en tiendas de fotógrafo (vitrina propia).
 function initOcAssistant() {
@@ -1039,7 +1040,7 @@ function initOcAssistant() {
       <button type="button" data-oc-go="fotografo">📷 Soy fotógrafo</button>
       <button type="button" data-oc-go="viendo">👀 Solo estoy viendo</button>
     </div>
-    ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble">¡Hola! Soy tu asistente. ¿En qué puedo ayudarte hoy?<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
+    ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble" role="button" tabindex="0" aria-label="Abrir asistente OnlyClick">¡Hola! Soy tu asistente. Pícame y dime qué quieres hacer hoy 👇<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
     <button type="button" class="oc-assistant-monito" id="ocAssistantMonito" aria-label="Abrir asistente OnlyClick" aria-expanded="false" aria-controls="ocAssistantMenu">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <path d="M22 78 L18 90" stroke="#8a6d1c" stroke-width="6" stroke-linecap="round"/>
@@ -1071,12 +1072,22 @@ function initOcAssistant() {
   const bubble = wrap.querySelector('#ocAssistantBubble');
   const setOpen = (open) => {
     menu.classList.toggle('open', open);
+    wrap.classList.toggle('open', open);
     monito.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open && bubble) bubble.style.display = 'none';
   };
   monito.onclick = () => setOpen(!menu.classList.contains('open'));
+  // Picar el globito también abre el menú (Orlan, 2026-12-28: no se
+  // entendía que había que picarle al monito).
+  if (bubble) {
+    bubble.onclick = () => setOpen(true);
+    bubble.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(true); }
+    };
+  }
   const bubbleX = wrap.querySelector('#ocAssistantBubbleX');
-  if (bubbleX) bubbleX.onclick = () => {
+  if (bubbleX) bubbleX.onclick = (e) => {
+    e.stopPropagation();
     if (bubble) bubble.remove();
     try { sessionStorage.setItem('ocAssistantBubble', 'hidden'); } catch (_) {}
   };

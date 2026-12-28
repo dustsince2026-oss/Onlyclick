@@ -313,7 +313,7 @@
   body.oc-assistant-on .to-top-btn { bottom: 168px; }
   @media (min-width: 720px) { body.oc-assistant-on .to-top-btn { bottom: 100px; } }
   #ocAssistant > * { pointer-events: auto; }
-  .oc-assistant-bubble { position: relative; max-width: 215px; background: #fff8e1; color: #141414; font-size: 14px; font-weight: 700; line-height: 1.35; padding: 10px 30px 10px 13px; border: 2px solid #d4af37; border-radius: 16px 16px 4px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+  .oc-assistant-bubble { position: relative; max-width: 215px; background: #fff8e1; color: #141414; font-size: 14px; font-weight: 700; line-height: 1.35; padding: 10px 30px 10px 13px; border: 2px solid #d4af37; border-radius: 16px 16px 4px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.5); cursor: pointer; }
   .oc-assistant-bubble-x { position: absolute; top: 2px; right: 4px; width: 24px; height: 24px; padding: 0; margin: 0; border: none; background: none; color: #6b5a1e; font-size: 14px; font-weight: 900; cursor: pointer; }
   .oc-assistant-menu { width: min(282px, calc(100vw - 28px)); background: #17171c; border: 2px solid #d4af37; border-radius: 18px; padding: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.65); display: none; }
   .oc-assistant-menu.open { display: block; }
@@ -325,14 +325,20 @@
   body.carreras-mode .oc-assistant-menu { border-color: #2fbf71; }
   body.carreras-mode .oc-assistant-menu h3 { color: #3ddc84; }
   body.carreras-mode .oc-assistant-menu button:active { background: #2fbf71; color: #06130b; }
-  .oc-assistant-monito { width: 68px; height: 68px; padding: 0; margin: 0; border: none; background: none; cursor: pointer; filter: drop-shadow(0 6px 12px rgba(0,0,0,.55)); animation: ocAssistantSway 3.2s ease-in-out infinite; transform-origin: 50% 85%; }
+  .oc-assistant-monito { position: relative; width: 68px; height: 68px; padding: 0; margin: 0; border: none; background: none; cursor: pointer; filter: drop-shadow(0 6px 12px rgba(0,0,0,.55)); animation: ocAssistantSway 3.2s ease-in-out infinite; transform-origin: 50% 85%; }
+  /* Anillo pulsante suave: invita a picarle al monito sin ser invasivo.
+     Se apaga cuando el menú está abierto. */
+  .oc-assistant-monito::after { content: ''; position: absolute; inset: 4px; border: 3px solid rgba(212,175,55,.85); border-radius: 50%; pointer-events: none; animation: ocAssistantPulse 2s ease-out infinite; }
+  body.carreras-mode .oc-assistant-monito::after { border-color: rgba(47,191,113,.85); }
+  #ocAssistant.open .oc-assistant-monito::after { animation: none; opacity: 0; }
   .oc-assistant-monito svg { width: 100%; height: 100%; display: block; overflow: visible; transform: scale(.88); }
   .oc-assistant-eye { transform-origin: center; transform-box: fill-box; animation: ocAssistantBlink 4.4s infinite; }
   .oc-assistant-arm-wave { transform-origin: 88% 88%; transform-box: fill-box; animation: ocAssistantWave 2.2s ease-in-out infinite; }
   @keyframes ocAssistantSway { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-6px) rotate(2deg); } }
   @keyframes ocAssistantBlink { 0%,92%,100% { transform: scaleY(1); } 95% { transform: scaleY(.08); } }
   @keyframes ocAssistantWave { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(-24deg); } }
-  @media (prefers-reduced-motion: reduce) { .oc-assistant-monito, .oc-assistant-eye, .oc-assistant-arm-wave { animation: none; } }
+  @keyframes ocAssistantPulse { 0% { transform: scale(.92); opacity: .85; } 70% { transform: scale(1.28); opacity: 0; } 100% { transform: scale(1.28); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .oc-assistant-monito, .oc-assistant-eye, .oc-assistant-arm-wave, .oc-assistant-monito::after { animation: none; } }
   #helpModal { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 80; }
   .help-card { background: #17171c; border: 1px solid #4d4d57; border-radius: 16px; max-width: 560px; width: 100%; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
   .help-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid #4d4d57; }
@@ -1210,6 +1216,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script src="/app.js?v=20261228asistente"></script>
+<script src="/app.js?v=20261228picame"></script>
 </body>
 </html>
