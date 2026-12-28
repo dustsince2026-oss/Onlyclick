@@ -70,6 +70,7 @@ const ROUTES = {
   'virtual-join': 'virtual-join', 'virtual-update': 'virtual-update', 'virtual-state': 'virtual-state',
   'virtual-challenge-state': 'virtual-challenge-state', 'virtual-challenge-segment': 'virtual-challenge-segment',
   'virtual-challenge-enroll': 'virtual-challenge-enroll',
+  'virtual-challenge-remove': 'virtual-challenge-remove',
   // Solicitud de cronometraje QR desde carreras (2026-12-11).
   'timing-requests': 'timing-requests', 'timing-request-activate': 'timing-request-activate', 'timing-request-reject': 'timing-request-reject',
   'photo-requests': 'photo-requests', 'photo-request-activate': 'photo-request-activate', 'photo-request-reject': 'photo-request-reject',
