@@ -198,7 +198,7 @@ function render(){
 }
 
 // ---- Avances del reto (solo dueño, 2026-12-28) ----
-let ownerProgressLoading=false;
+let ownerProgressLoading=false,ownerRows=[];
 function escFull(t){return String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 async function loadOwnerProgress(){
  if(ownerProgressLoading)return;
@@ -206,21 +206,67 @@ async function loadOwnerProgress(){
  try{
   const j=await api('/api/virtual-challenge-progress');
   const rows=j.progress||[];
+  ownerRows=rows;
   $('ownerProgressSummary').textContent=rows.length+' inscritos · '+(j.withProgressCount||0)+' ya acumularon distancia · '+(j.completedCount||0)+' completaron los 25 km';
   $('ownerProgressList').innerHTML=rows.length?
    '<table style="font-size:14px"><tr><th>#</th><th>Corredor</th><th>Km</th><th>Tramos</th><th>Tiempo total</th><th>Estado</th></tr>'+
    rows.map((r,i)=>{
-    const detalle=r.segments&&r.segments.length?'<br><span class="muted" style="font-size:12px">'+r.segments.map(x=>(x.distM/1000).toFixed(2)).join(' + ')+' km</span>':'';
+    const detalle=r.segments&&r.segments.length?'<br><span class="muted" style="font-size:12px">'+r.segments.map(x=>(x.distM/1000).toFixed(2)+(x.source==='manual'?' (manual)':'')).join(' + ')+' km</span>':'';
     const ultimo=r.lastSegmentAt?'<br><span class="muted" style="font-size:12px">último: '+escFull(new Date(r.lastSegmentAt).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'</span>':'';
     const estado=r.completed?'🏁 Completó':(r.distM>0?'En curso':'Sin tramos');
-    return '<tr><td>'+(i+1)+'</td><td>'+escFull(r.name)+detalle+ultimo+'</td><td><b>'+(r.distM/1000).toFixed(2)+'</b></td><td>'+r.segmentsCount+'</td><td>'+fmt(r.totalTimeMs)+'</td><td>'+estado+'</td></tr>';
+    // Tramo manual (2026-12-28): sumar con evidencia (caminadora
+    // sin GPS). Si ya completó, no hay botón: acumulado cerrado.
+    const manualBtn=r.completed?'':'<br><button type="button" class="sec" style="width:auto;padding:8px 14px;font-size:15px;margin-top:6px" data-manual-user="'+r.userId+'">Agregar tramo manual</button>';
+    return '<tr><td>'+(i+1)+'</td><td>'+escFull(r.name)+detalle+ultimo+manualBtn+'</td><td><b>'+(r.distM/1000).toFixed(2)+'</b></td><td>'+r.segmentsCount+'</td><td>'+fmt(r.totalTimeMs)+'</td><td>'+estado+'</td></tr>';
    }).join('')+'</table>'
    :'<p class="muted">Todavía no hay inscritos.</p>';
-  $('ownerProgressMsg').textContent='';
+  // No se limpia el mensaje aquí: el de «tramo manual agregado»
+  // debe quedarse visible tras recargar la lista.
  }catch(e){$('ownerProgressMsg').textContent=e.message;}
  ownerProgressLoading=false;
 }
-$('ownerProgressRefresh').onclick=()=>loadOwnerProgress();
+$('ownerProgressRefresh').onclick=()=>{$('ownerProgressMsg').textContent='';loadOwnerProgress();};
+
+// ---- Tramo manual (solo dueño, 2026-12-28) ----
+// Para evidencia de caminadora u otro tramo sin GPS: pide km y
+// tiempo, confirma mostrando nombre/km/tiempo y el servidor lo
+// suma igual que un tramo GPS (recortado a 25 km, marcado manual).
+function parseManualTime(t){
+ const p=String(t||'').trim().split(':').map(x=>x.trim());
+ if(p.length<2||p.length>3||p.some(x=>!/^\d+$/.test(x)))return null;
+ const nums=p.map(Number);
+ const s=nums[nums.length-1],m=nums[nums.length-2],h=nums.length===3?nums[0]:0;
+ if(s>59||(nums.length===3&&m>59))return null;
+ const ms=((h*60+m)*60+s)*1000;
+ return ms>0?ms:null;
+}
+$('ownerProgressList').addEventListener('click',async ev=>{
+ const btn=ev.target.closest('[data-manual-user]');
+ if(!btn)return;
+ const row=ownerRows.find(r=>Number(r.userId)===Number(btn.getAttribute('data-manual-user')));
+ if(!row)return;
+ const kmTxt=prompt('Agregar tramo manual a '+row.name+'\n\n¿Cuántos km dice la evidencia? Ej. 5 o 5.25');
+ if(kmTxt==null)return;
+ const km=Number(String(kmTxt).trim().replace(',','.'));
+ if(!Number.isFinite(km)||km<0.1){alert('Esos km no se entienden. Escríbelos como 5 o 5.25 (mínimo 0.10 km).');return;}
+ const timeTxt=prompt('¿En cuánto tiempo lo corrió '+row.name+'?\n\nEscríbelo como minutos:segundos (ej. 32:10) o hh:mm:ss (ej. 1:05:30)');
+ if(timeTxt==null)return;
+ const timeMs=parseManualTime(timeTxt);
+ if(!timeMs){alert('Ese tiempo no se entiende. Escríbelo como minutos:segundos (ej. 32:10) o hh:mm:ss (ej. 1:05:30).');return;}
+ const distM=Math.round(km*1000);
+ const countedM=Math.min(distM,row.remainingM);
+ const nuevoKm=((row.distM+countedM)/1000).toFixed(2);
+ const recorte=countedM<distM?'\nOjo: solo le faltan '+(row.remainingM/1000).toFixed(2)+' km, así que se le suman '+(countedM/1000).toFixed(2)+' km y completa los 25 km.':'';
+ if(!confirm('¿Agregar este tramo manual?\n\nCorredor: '+row.name+'\nDistancia: '+km.toFixed(2)+' km\nTiempo: '+fmt(timeMs)+'\nLleva '+(row.distM/1000).toFixed(2)+' km y quedaría en '+nuevoKm+' km.'+recorte))return;
+ btn.disabled=true;
+ try{
+  const j=await api('/api/virtual-challenge-manual-segment',{userId:row.userId,distM,timeMs});
+  // load() refresca también «Tu avance» si el tramo fue para ti, y
+  // de paso recarga esta lista de avances.
+  await load();
+  $('ownerProgressMsg').textContent='✅ '+(j.message||'Tramo manual agregado.');
+ }catch(e){$('ownerProgressMsg').textContent=e.message;btn.disabled=false;}
+});
 
 // ---- Cuenta OnlyClick (misma sesión del sitio: onlyclick_token) ----
 function setAuthMode(mode){
