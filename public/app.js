@@ -41,7 +41,15 @@ function coverImgUrl(eventId, needsToken, coverPath) {
   const v = coverPath ? '&v=' + encodeURIComponent(String(coverPath).split('/').pop()) : '';
   return '/api/cover?eventId=' + eventId + v + (needsToken === false ? '' : imgToken());
 }
-function raceCoverUrl(raceId) { return '/api/race-cover?raceId=' + raceId; }
+function raceCoverUrl(raceId, needsToken, coverPath) {
+  // Igual que coverImgUrl: la portada de una carrera OCULTA solo se
+  // sirve al dueño y al organizador de la carrera, y el <img> no manda
+  // Authorization, así que el token va en la URL (sin él el servidor
+  // responde 404 y la portada no se ve, aunque sí esté guardada).
+  // &v= con la versión de la portada rompe el caché al cambiarla.
+  const v = coverPath ? '&v=' + encodeURIComponent(String(coverPath).split('/').pop()) : '';
+  return '/api/race-cover?raceId=' + raceId + v + (needsToken === false ? '' : imgToken());
+}
 // URL del comprobante de un pago a organizador (privada: el token va en
 // la URL porque un <img> no manda el header Bearer).
 function payoutReceiptUrl(payoutId) { return '/api/organizer-payout-receipt?payoutId=' + payoutId + imgToken(); }
@@ -1550,7 +1558,7 @@ function raceCard(r) {
   if (r && r.isVirtual) return virtualRaceCard(r);
   const minPrice = (r.distances || []).length ? Math.min(...r.distances.map(d => raceDistPrice(d))) : 0;
   return `<div class="event-card" data-race="${r.id}" role="button" tabindex="0">
-    ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id)}" alt="" loading="lazy">` : ''}
+    ${r.coverPath ? `<img class="event-cover" src="${raceCoverUrl(r.id, !!r.isHidden, r.coverPath)}" alt="" loading="lazy">` : ''}
     <div class="event-body">
       <strong>${esc(r.name)}</strong> <span class="badge official">${r.infoOnly ? 'Solo informativa' : 'Inscripciones'}</span> ${raceCountdownBadgeHtml(r)}
       <span class="muted">${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)}</span>
@@ -1642,7 +1650,7 @@ async function loadRace(raceId) {
     ? '<p><button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button> <span class="muted">Tiene inscripciones pagadas: no se puede eliminar.</span></p>'
     : `<p><button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmedCount || 0)})">Eliminar carrera</button></p>`);
   box.innerHTML = `<div class="card race-detail-card">
-    ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
+    ${r.coverPath ? `<img src="${raceCoverUrl(r.id, !!r.isHidden, r.coverPath)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px">` : ''}
     <h3>${esc(r.name)}</h3>
     ${r.organizerName ? `<p class="muted">Organiza: ${esc(r.organizerName)}</p>` : ''}
     ${raceCountdownHtml(r)}
@@ -2091,7 +2099,7 @@ async function loadOrganizer(onlyRender, boxSel) {
   <div class="sec-card">
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
-      ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
+      ${r.coverPath ? `<img src="${raceCoverUrl(r.id, !!r.isHidden, r.coverPath)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
       <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.isHidden ? '<span class="badge warn">Oculta · borrador</span>' : r.infoOnly ? '<span class="badge official">Solo informativa</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}${me.isOwner && r.organizerName ? ' · <span class="muted">Organiza: ' + esc(r.organizerName) + '</span>' : ''}</p>
       ${r.isHidden ? '<p class="muted">Oculta: no se ve en el calendario ni acepta inscripciones todavía.</p>' : ''}
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
