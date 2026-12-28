@@ -914,6 +914,34 @@ function mapPayment(r) { return r ? { id: r.id, clipPaymentRequestId: r.clip_pay
 function mapPlanPayment(r) { return r ? { id: r.id, photographerId: r.photographer_id, plan: r.plan, amountMxn: Number(r.amount_mxn || 0), clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 function mapOnsiteFeePayment(r) { return r ? { id: r.id, raceId: r.race_id, organizerId: r.organizer_id, zone: r.zone, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), totalMxn: Number(r.total_mxn || 0), clipPaymentRequestId: r.clip_payment_request_id || null, paymentUrl: r.payment_url || null, status: r.status, createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
 
+// Paginación + errores reales (2026-12-28, auditoría): PostgREST
+// corta en 1,000 filas sin avisar y varias lecturas convertían un
+// error de base en []/null (dinero/resultados en cero, borrar o
+// asignar dorsal creyendo que no hay nadie). selectAll pagina con
+// .range() hasta traer todo y un error de base truena con 503 para
+// que la operación NO se ejecute con datos dudosos.
+function dbError(error) {
+  const e = new Error('La base de datos no respondió. Inténtalo de nuevo en un momento.');
+  e.status = 503; e.cause = error && error.message;
+  return e;
+}
+async function selectAll(build) {
+  const PAGE = 1000; const rows = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build(from, from + PAGE - 1);
+    if (error) throw dbError(error);
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return rows;
+}
+async function selectOne(build) {
+  const { data, error } = await build();
+  if (error) throw dbError(error);
+  return data || null;
+}
+
 const supabaseStore = {
   kind: 'supabase',
   async photographerExists() { const { count } = await supabase().from('users').select('id', { count: 'exact', head: true }).eq('role', 'photographer'); return (count || 0) > 0; },
@@ -1390,7 +1418,7 @@ const supabaseStore = {
     await supabase().from('events').delete().eq('id', id);
     return { photos: photos.length };
   },
-  async listPhotos(eventId) { /* Paginado con .range() por tandas de 1,000: PostgREST topa en 1,000 filas por consulta (el maratón tiene >2,000 fotos) y hay que traer todas las del evento. */ const rows = []; const PAGE = 1000; for (let from = 0; ; from += PAGE) { const { data } = await supabase().from('photos').select().eq('event_id', eventId).order('id').range(from, from + PAGE - 1); if (!data || !data.length) break; rows.push(...data); if (data.length < PAGE) break; } return rows.map(mapPhoto); },
+  async listPhotos(eventId) { const rows = await selectAll((a, b) => supabase().from('photos').select().eq('event_id', eventId).order('id').range(a, b)); return rows.map(mapPhoto); },
   // Lista TODOS los ids de fotos de un evento, paginando con .range():
   // PostgREST limita a 1,000 filas por defecto (listPhotos() ya pagina igual)
   // en tandas de 1,000; el maratón pasó de 2,000 fotos el 2026-12-07.
@@ -1571,7 +1599,7 @@ const supabaseStore = {
   },
   // "Mis fotos" solo muestra las que NO se quitaron: las quitadas se
   // esconden de la lista pero el registro se queda (estadísticas).
-  async listDownloadsByUser(userId) { const { data } = await supabase().from('downloads').select().eq('user_id', userId).is('removed_at', null).order('id', { ascending: false }); return (data || []).map(mapDownload); },
+  async listDownloadsByUser(userId) { const rows = await selectAll((a, b) => supabase().from('downloads').select().eq('user_id', userId).is('removed_at', null).order('id', { ascending: false }).range(a, b)); return rows.map(mapDownload); },
   // Quitar de "Mis fotos" NO borra el registro: solo lo marca como
   // quitado (removed_at). Así la foto ya no sale en la lista del atleta,
   // pero las estadísticas y las ganancias la siguen contando (Orlan,
@@ -1580,11 +1608,11 @@ const supabaseStore = {
   async removeDownloadsByUserPhoto(userId, photoId) { const { data } = await supabase().from('downloads').update({ removed_at: new Date().toISOString() }).eq('user_id', userId).eq('photo_id', photoId).is('removed_at', null).select('id'); return (data || []).length; },
   // Estadísticas y ganancias: TODAS las descargas, incluidas las que el
   // atleta quitó de su lista (el registro de la venta no se borra).
-  async listAllDownloads() { const { data } = await supabase().from('downloads').select().order('id', { ascending: false }); return (data || []).map(mapDownload); },
+  async listAllDownloads() { const rows = await selectAll((a, b) => supabase().from('downloads').select().order('id', { ascending: false }).range(a, b)); return rows.map(mapDownload); },
   // ---- Pagos a fotógrafos ----
   async createPayout(p) { const { data, error } = await supabase().from('payouts').insert({ photographer_id: p.photographerId, amount_mxn: p.amountMxn, orlan_fee_mxn: p.orlanFeeMxn, clip_fee_mxn: p.clipFeeMxn, status: p.status || 'pending', paid_at: p.paidAt || null }).select().single(); if (error) throw new Error(error.message); return mapPayout(data); },
-  async listPayouts() { const { data } = await supabase().from('payouts').select().order('id', { ascending: false }); return (data || []).map(mapPayout); },
-  async listPayoutsByPhotographer(photographerId) { const { data } = await supabase().from('payouts').select().eq('photographer_id', photographerId).order('id', { ascending: false }); return (data || []).map(mapPayout); },
+  async listPayouts() { const rows = await selectAll((a, b) => supabase().from('payouts').select().order('id', { ascending: false }).range(a, b)); return rows.map(mapPayout); },
+  async listPayoutsByPhotographer(photographerId) { const rows = await selectAll((a, b) => supabase().from('payouts').select().eq('photographer_id', photographerId).order('id', { ascending: false }).range(a, b)); return rows.map(mapPayout); },
   async updateDownloadsPayout(ids, payoutId) {
     const list = (ids || []).map(Number).filter(Boolean);
     if (!list.length) return 0;
@@ -2269,13 +2297,13 @@ const supabaseStore = {
   async getRegistration(id) { try { const { data, error } = await supabase().from('registrations').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
   async getRegistrationByClipId(clipId) { try { const { data, error } = await supabase().from('registrations').select().eq('clip_payment_request_id', String(clipId)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
   async getRegistrationByExternalRef(ref) { try { const { data, error } = await supabase().from('registrations').select().eq('external_reference', String(ref)).maybeSingle(); if (error) return null; return mapRegistration(data); } catch (_) { return null; } },
-  async listRegistrationsByRace(raceId) { try { const { data, error } = await supabase().from('registrations').select().eq('race_id', Number(raceId)).order('id'); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
-  async listRegistrationsByUser(userId) { try { const { data, error } = await supabase().from('registrations').select().eq('user_id', Number(userId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; } },
+  async listRegistrationsByRace(raceId) { const rows = await selectAll((a, b) => supabase().from('registrations').select().eq('race_id', Number(raceId)).order('id').range(a, b)); return rows.map(mapRegistration); },
+  async listRegistrationsByUser(userId) { const rows = await selectAll((a, b) => supabase().from('registrations').select().eq('user_id', Number(userId)).order('id', { ascending: false }).range(a, b)); return rows.map(mapRegistration); },
   // Inscripciones manuales ligadas por correo (2026-12-09).
   async listRegistrationsByEmail(email) {
     const want = String(email || '').trim().toLowerCase();
     if (!want) return [];
-    try { const { data, error } = await supabase().from('registrations').select().eq('athlete_email', want).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapRegistration); } catch (_) { return []; }
+    const rows = await selectAll((a, b) => supabase().from('registrations').select().eq('athlete_email', want).order('id', { ascending: false }).range(a, b)); return rows.map(mapRegistration);
   },
   async updateRegistration(id, patch) {
     const p = {};
@@ -2318,8 +2346,8 @@ const supabaseStore = {
     return mapOrganizerPayout(data);
   },
   async getOrganizerPayout(id) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapOrganizerPayout(data); } catch (_) { return null; } },
-  async listOrganizerPayouts() { try { const { data, error } = await supabase().from('organizer_payouts').select().order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
-  async listOrganizerPayoutsByOrganizer(organizerId) { try { const { data, error } = await supabase().from('organizer_payouts').select().eq('organizer_id', Number(organizerId)).order('id', { ascending: false }); if (error) return []; return (data || []).map(mapOrganizerPayout); } catch (_) { return []; } },
+  async listOrganizerPayouts() { const rows = await selectAll((a, b) => supabase().from('organizer_payouts').select().order('id', { ascending: false }).range(a, b)); return rows.map(mapOrganizerPayout); },
+  async listOrganizerPayoutsByOrganizer(organizerId) { const rows = await selectAll((a, b) => supabase().from('organizer_payouts').select().eq('organizer_id', Number(organizerId)).order('id', { ascending: false }).range(a, b)); return rows.map(mapOrganizerPayout); },
   // ---- Cronometraje QR privado (2026-12-10) ----
   // Mismo contrato que el adaptador local. Los inserts de lote van en
   // bloques de 100 para no mandar 450 filas en una sola llamada.
@@ -2388,7 +2416,7 @@ const supabaseStore = {
   },
   async getTimingRunner(id) { try { const { data, error } = await supabase().from('timing_runners').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapTimingRunner(data); } catch (_) { return null; } },
   async getTimingRunnerByBib(eventId, bib) { try { const { data, error } = await supabase().from('timing_runners').select().eq('event_id', Number(eventId)).eq('bib', Number(bib)).maybeSingle(); if (error) return null; return mapTimingRunner(data); } catch (_) { return null; } },
-  async listTimingRunnersByEvent(eventId) { try { const { data, error } = await supabase().from('timing_runners').select().eq('event_id', Number(eventId)).order('bib'); if (error) return []; return (data || []).map(mapTimingRunner); } catch (_) { return []; } },
+  async listTimingRunnersByEvent(eventId) { const rows = await selectAll((a, b) => supabase().from('timing_runners').select().eq('event_id', Number(eventId)).order('bib').order('id').range(a, b)); return rows.map(mapTimingRunner); },
   async updateTimingRunner(id, patch) {
     const p = {};
     if (patch.name !== undefined) p.name = String(patch.name || '');
@@ -2410,7 +2438,7 @@ const supabaseStore = {
   },
   async getTimingScan(id) { try { const { data, error } = await supabase().from('timing_scans').select().eq('id', Number(id)).maybeSingle(); if (error) return null; return mapTimingScan(data); } catch (_) { return null; } },
   async getTimingScanByBib(eventId, bib) { try { const { data, error } = await supabase().from('timing_scans').select().eq('event_id', Number(eventId)).eq('bib', Number(bib)).maybeSingle(); if (error) return null; return mapTimingScan(data); } catch (_) { return null; } },
-  async listTimingScansByEvent(eventId) { try { const { data, error } = await supabase().from('timing_scans').select().eq('event_id', Number(eventId)).order('id'); if (error) return []; return (data || []).map(mapTimingScan); } catch (_) { return []; } },
+  async listTimingScansByEvent(eventId) { const rows = await selectAll((a, b) => supabase().from('timing_scans').select().eq('event_id', Number(eventId)).order('id').range(a, b)); return rows.map(mapTimingScan); },
   async deleteTimingScan(id) { const { data, error } = await supabase().from('timing_scans').delete().eq('id', Number(id)).select().single(); if (error) return null; return mapTimingScan(data); },
   async updateOrganizerPayout(id, patch) {
     const p = {};
@@ -2439,9 +2467,8 @@ const supabaseStore = {
   // de Vercel leen/escriben la MISMA tabla (antes la sala vivía en la
   // memoria de cada instancia y el ranking se partía entre servidores).
   async virtualListRunners(raceKey) {
-    const { data, error } = await supabase().from('virtual_race_runners').select().eq('race_key', raceKey);
-    if (error) throw new Error(error.message);
-    return (data || []).map(r => ({ raceKey: r.race_key, code: r.code, name: r.name, dist: Number(r.dist_m || 0), adj: Number(r.adj_seconds || 0), finished: !!r.finished, finishMs: r.finish_ms != null ? Number(r.finish_ms) : null, updatedAt: r.updated_at ? Date.parse(r.updated_at) : null }));
+    const data = await selectAll((a, b) => supabase().from('virtual_race_runners').select().eq('race_key', raceKey).order('code').range(a, b));
+    return data.map(r => ({ raceKey: r.race_key, code: r.code, name: r.name, dist: Number(r.dist_m || 0), adj: Number(r.adj_seconds || 0), finished: !!r.finished, finishMs: r.finish_ms != null ? Number(r.finish_ms) : null, updatedAt: r.updated_at ? Date.parse(r.updated_at) : null }));
   },
   async virtualJoinRunner(raceKey, code, name) {
     const { data: prev, error: selErr } = await supabase().from('virtual_race_runners').select().eq('race_key', raceKey).eq('code', code).maybeSingle();
@@ -2470,9 +2497,8 @@ const supabaseStore = {
   // tabla virtual_challenge_segments (ver supabase/virtual_challenge.sql).
   // Solo agregar: sin update ni delete, cada kilómetro cuenta una vez.
   async challengeListSegments(challengeKey) {
-    const { data, error } = await supabase().from('virtual_challenge_segments').select().eq('challenge_key', challengeKey);
-    if (error) throw new Error(error.message);
-    return (data || []).map(r => ({ id: r.id, challengeKey: r.challenge_key, userId: Number(r.user_id),
+    const data = await selectAll((a, b) => supabase().from('virtual_challenge_segments').select().eq('challenge_key', challengeKey).order('id').range(a, b));
+    return data.map(r => ({ id: r.id, challengeKey: r.challenge_key, userId: Number(r.user_id),
       distM: Number(r.dist_m || 0), rawDistM: Number(r.raw_dist_m || 0), timeMs: Number(r.time_ms || 0),
       adjSeconds: Number(r.adj_seconds || 0), source: r.source === 'manual' ? 'manual' : 'gps',
       startedAt: r.started_at || null, endedAt: r.ended_at || null,
@@ -2494,10 +2520,9 @@ const supabaseStore = {
   // virtual_challenge_entries (ver supabase/virtual_challenge_entries.sql).
   // PK (challenge_key, user_id): inscribirse dos veces no duplica.
   async challengeListEntries(challengeKey) {
-    const { data, error } = await supabase().from('virtual_challenge_entries').select()
-      .eq('challenge_key', challengeKey).order('created_at', { ascending: true });
-    if (error) throw new Error(error.message);
-    return (data || []).map(r => ({ challengeKey: r.challenge_key, userId: Number(r.user_id),
+    const data = await selectAll((a, b) => supabase().from('virtual_challenge_entries').select()
+      .eq('challenge_key', challengeKey).order('created_at', { ascending: true }).order('user_id').range(a, b));
+    return data.map(r => ({ challengeKey: r.challenge_key, userId: Number(r.user_id),
       name: r.name, createdAt: r.created_at || null }));
   },
   async challengeAddEntry(challengeKey, userId, name) {

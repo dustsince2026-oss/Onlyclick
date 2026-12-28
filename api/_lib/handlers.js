@@ -24,6 +24,32 @@ const { qrSvg } = require('./qr');
 function err(status, message) { const e = new Error(message); e.status = status; return e; }
 function normBib(b) { return String(b == null ? '' : b).trim(); }
 
+// ---- Rate-limit básico (2026-12-28, auditoría: dinero/abuso) ----
+// Ventana fija en memoria por instancia: en Vercel hay varias
+// instancias, así que es un freno básico (no un candado perfecto),
+// suficiente para cortar fuerza bruta y gasto de IA sin tabla nueva.
+// La IP llega de server.js (x-forwarded-for); sin IP se usa 'local'.
+const RL_BUCKETS = new Map();
+function rateLimit(bucket, key, max, windowMs) {
+  const now = Date.now();
+  const k = bucket + '|' + String(key || 'local');
+  let b = RL_BUCKETS.get(k);
+  if (!b || now >= b.resetAt) { b = { count: 0, resetAt: now + windowMs }; RL_BUCKETS.set(k, b); }
+  b.count++;
+  if (RL_BUCKETS.size > 5000) { for (const [kk, vv] of RL_BUCKETS) if (now >= vv.resetAt) RL_BUCKETS.delete(kk); }
+  if (b.count > max) throw err(429, 'Demasiados intentos seguidos. Espera unos minutos e inténtalo de nuevo.');
+}
+// Tope diario de llamadas IA de selfie (Gemini/Rekognition): por IP y
+// global por instancia. Una búsqueda Fase 1 de 1,000 fotos son ~125
+// llamadas; el tope por IP deja ~2 búsquedas grandes al día.
+const FACE_AI_DAILY_PER_IP = 300;
+const FACE_AI_DAILY_GLOBAL = 3000;
+function faceAiDailyLimit(ip) {
+  const day = new Date().toISOString().slice(0, 10);
+  rateLimit('face-ai-ip', day + '|' + (ip || 'local'), FACE_AI_DAILY_PER_IP, 24 * 3600 * 1000);
+  rateLimit('face-ai-global', day, FACE_AI_DAILY_GLOBAL, 24 * 3600 * 1000);
+}
+
 async function currentUser(store, token) {
   const id = verifyToken(token);
   if (!id) return null;
@@ -888,7 +914,8 @@ async function referralInfo(store, code) {
   return { valid: true, inviterName: displayNameFor(inviter) || String(inviter.name || '').trim().split(/\s+/)[0] || 'Un amigo', inviterRole: inviter.role || null };
 }
 
-async function register(store, body) {
+async function register(store, body, ip) {
+  rateLimit('register', ip, 10, 3600 * 1000);
   const name = String(body.name || '').trim();
   const email = String(body.email || '').trim().toLowerCase();
   const password = String(body.password || '');
@@ -940,7 +967,9 @@ async function register(store, body) {
   return { status: 201, data: { user: publicUser(user), token: signToken(user.id) } };
 }
 
-async function login(store, body) {
+async function login(store, body, ip) {
+  rateLimit('login-ip', ip, 30, 15 * 60 * 1000);
+  rateLimit('login-email', String(body.email || '').trim().toLowerCase(), 10, 15 * 60 * 1000);
   const email = String(body.email || '').trim().toLowerCase();
   const user = await store.findUserByEmail(email);
   if (!user || !verifyPassword(String(body.password || ''), user.passwordHash)) throw err(401, 'Correo o contraseña incorrectos.');
@@ -953,7 +982,9 @@ async function authStatus(store, token) {
 
 // Pide restablecer la contraseña: manda un enlace al correo (vale 1 hora).
 // Siempre responde igual, exista o no el correo, para no revelar cuentas.
-async function requestPasswordReset(store, body) {
+async function requestPasswordReset(store, body, ip) {
+  rateLimit('reset-ip', ip, 10, 3600 * 1000);
+  rateLimit('reset-email', String(body.email || '').trim().toLowerCase(), 5, 3600 * 1000);
   const email = String(body.email || '').trim().toLowerCase();
   const user = email.includes('@') ? await store.findUserByEmail(email) : null;
   if (user) {
@@ -980,7 +1011,8 @@ async function ownerResetLink(store, user, body) {
   return { status: 200, data: { ok: true, name: target.name, email: target.email, link: `${base}/?reset=${token}`, expiresMinutes: 60 } };
 }
 
-async function resetPassword(store, body) {
+async function resetPassword(store, body, ip) {
+  rateLimit('reset-use', ip, 20, 3600 * 1000);
   const userId = verifyResetToken(String(body.token || ''));
   if (!userId) throw err(400, 'El enlace no es válido o ya venció. Pide uno nuevo.');
   const password = String(body.password || '');
@@ -1506,7 +1538,7 @@ async function sharedCart(store, query) {
     const pid = photoOwnerId(p, ev);
     const u = pid != null ? users.get(pid) : null;
     const part = pid != null ? parts.find(pt => Number(pt.photographerId) === pid) : null;
-    const qUntil = qualityAvailableUntil(p, ev, d); photos.push({ ...p, qualityAvailableUntil: qUntil, qualityAvailable: !!qUntil && Date.now() <= new Date(qUntil).getTime(), photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: part ? Number(part.priceMxn) : eventPrice(ev), filePath: undefined, storagePath: undefined, thumbPath: undefined });
+    const qUntil = qualityAvailableUntil(p, ev, null); photos.push({ ...p, qualityAvailableUntil: qUntil, qualityAvailable: !!qUntil && Date.now() <= new Date(qUntil).getTime(), photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: part ? Number(part.priceMxn) : eventPrice(ev), filePath: undefined, storagePath: undefined, thumbPath: undefined });
   }
   return { status: 200, data: { photos, missing, expired } };
 }
@@ -2123,7 +2155,8 @@ async function enrichFaceMatches(store, user, ev, photos) {
 // descargar una foto de pago sigue haciendo falta sesión y compra.
 // Fotos sin cara visible simplemente no coinciden (no es un error).
 // Sin GEMINI_API_KEY devuelve { ok:false, reason:'no-key' }.
-async function faceSearch(store, user, body) {
+async function faceSearch(store, user, body, ip) {
+  rateLimit('face-search', ip, 200, 3600 * 1000);
   const key = (process.env.GEMINI_API_KEY || '').replace(/[^\x20-\x7E]/g, '').trim();
   if (!key) return { status: 200, data: { ok: false, reason: 'no-key' } };
   const eventId = Number(body.eventId);
@@ -2151,6 +2184,7 @@ async function faceSearch(store, user, body) {
   const prompt = 'La primera imagen es una selfie de una persona. Las siguientes ' + candidates.length + ' imágenes son fotos de una carrera, en orden. Dime en cuáles de esas fotos aparece LA MISMA persona de la selfie (mismo rostro). Compara la cara: rasgos, pelo, forma. Si en una foto no se ve ninguna cara clara, o la cara no es la misma persona, NO la incluyas. Responde solo con este JSON: {"matches": [0, 2]} con los índices (0 = la primera foto después de la selfie) de las fotos donde aparece la misma persona. Si ninguna coincide, responde {"matches": []}.';
   const parts = [{ text: prompt }, { inlineData: { mimeType: selfieMime, data: selfieBuf.toString('base64') } }];
   for (const c of candidates) parts.push({ inlineData: { mimeType: c.mime, data: c.bytes.toString('base64') } });
+  faceAiDailyLimit(ip);
   const r = await geminiVisionJson(key, parts);
   if (!r.ok) return { status: 200, data: { ok: false, reason: 'ia-error', status: r.status, detail: r.detail } };
   let idxs = [];
@@ -2180,7 +2214,8 @@ async function faceSearch(store, user, body) {
 // el cliente cae a la Fase 1 (lotes con Gemini): la búsqueda nunca se
 // rompe. Sin llaves de AWS -> 'no-key'. Si en la selfie no se ve ninguna
 // cara -> 'no-face'. Otros errores de Rekognition -> 'ia-error'.
-async function faceSearchInstant(store, user, body) {
+async function faceSearchInstant(store, user, body, ip) {
+  rateLimit('face-search', ip, 200, 3600 * 1000);
   const eventId = Number(body.eventId);
   if (!Number.isInteger(eventId)) throw err(400, 'Falta el evento.');
   const ev = await faceSearchEvent(store, user, eventId);
@@ -2191,6 +2226,7 @@ async function faceSearchInstant(store, user, body) {
   const index = await store.listAllFaceIndex(eventId).catch(() => []);
   if (!index.length) return { status: 200, data: { ok: false, reason: 'no-index' } };
   const collectionId = rekognition.collectionIdFor(eventId);
+  faceAiDailyLimit(ip);
   let res;
   try {
     res = await rekognition.searchFacesByImage(collectionId, selfieBuf, { threshold: FACE2_SIMILARITY_MIN, maxFaces: 100 });
@@ -2356,7 +2392,14 @@ async function photoFile(store, user, photoId, req) {
       const { watermarkPreview } = require('./watermark');
       const wm = watermarkPreview(bytes, mimeType);
       if (wm) { bytes = wm.buffer; mimeType = 'image/jpeg'; watermarked = true; }
-    } catch (_) { /* sin marca, la vista previa sigue sirviéndose */ }
+    } catch (_) { /* cae al placeholder de abajo */ }
+    // Si la marca falla NUNCA sale la foto limpia (2026-12-28): se
+    // sirve un placeholder sin la foto. Antes se servía el original
+    // completo sin marca cuando no había miniatura.
+    if (!watermarked) {
+      bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="100%" height="100%" fill="#111"/><text x="50%" y="48%" fill="#d4af37" font-family="sans-serif" font-size="22" font-weight="bold" text-anchor="middle">ONLYCLICK</text><text x="50%" y="58%" fill="#fff" font-family="sans-serif" font-size="15" text-anchor="middle">VISTA PREVIA</text></svg>');
+      mimeType = 'image/svg+xml';
+    }
   }
   // ¿Se puede guardar en el caché del edge de Vercel? Solo cuando los
   // bytes NO dependen de quién pide: la miniatura es siempre la misma, y
@@ -2367,7 +2410,11 @@ async function photoFile(store, user, photoId, req) {
   // nunca se cachea: exige sesión y compra. La vista previa MARCADA
   // tampoco se cachea: depende de quién pide. (El wrapper api/photo.js
   // traduce este flag a s-maxage o a no-store.)
-  const cacheable = !watermarked && (thumbRequested || (inline && ev.freeMode));
+  // En evento de pago NADA se cachea en público (2026-12-28): los
+  // bytes dependen de quién pide (miniatura marcada vs limpia del
+  // comprador/fotógrafo) y la misma URL sin token podría servir la
+  // limpia a quien no pagó. Solo evento gratis se cachea.
+  const cacheable = !!ev.freeMode && (thumbRequested || inline);
   return { status: 200, file: { bytes, mimeType, filename: `onlyclick-foto-${photo.id}.${(photo.filename || 'foto.jpg').split('.').pop() || 'jpg'}`, inline: req && req.query && req.query.inline === '1', cacheable } };
 }
 
@@ -2605,8 +2652,9 @@ async function markDiscountCodeUsedForCheckout(store, clipId, userId) {
 
 // POST /api/validate-discount-code { code, eventId } — el corredor
 // comprueba su código antes de pagar. No marca nada como usado.
-async function validateDiscountCode(store, user, body) {
+async function validateDiscountCode(store, user, body, ip) {
   requireUser(user);
+  rateLimit('code-validate', (ip || 'local') + '|' + user.id, 30, 3600 * 1000);
   const eventId = Number(body.eventId);
   if (!eventId) throw err(400, 'Falta el evento del código.');
   const row = await validateDiscountCodeRow(store, body.code, eventId, user.id);
@@ -4739,6 +4787,14 @@ function publicRaceRow(race, confirmedCount) {
 function raceTimingFields(race) {
   return { timingStatus: (race && race.timingStatus) || 'none', photoStatus: (race && race.photoStatus) || 'none', timingEventId: race && race.timingEventId != null ? Number(race.timingEventId) : null };
 }
+// Solo cuentan para payout las inscripciones pagadas por Clip
+// (2026-12-28, auditoría: doble pago). Manuales/importadas/efectivo
+// en sitio nacen confirmadas sin clipPaymentRequestId y sin comisión
+// Clip: ese dinero ya lo tiene el organizador en mano y NO se le
+// transfiere otra vez. En sitio con tarjeta sí trae link de Clip.
+function isClipPaidRegistration(r) {
+  return !!r && r.status === 'completed' && (!!r.clipPaymentRequestId || Number(r.clipFeeMxn || 0) > 0);
+}
 function regTotals(confirmed) {
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   return {
@@ -5291,7 +5347,7 @@ async function listRaces(store, user) {
   const out = [];
   for (const race of races) {
     if (!canSeeRace(user, race)) continue; // oculta: fuera del calendario público
-    const regs = await store.listRegistrationsByRace(race.id).catch(() => []);
+    const regs = await store.listRegistrationsByRace(race.id);
     const confirmed = regs.filter(r => r.status === 'completed');
     const row = publicRaceRow(race, confirmed.length);
     row.organizerName = organizers.get(race.organizerId) || '';
@@ -5547,8 +5603,9 @@ async function deactivateRaceCoupon(store, user, body) {
 }
 // POST /api/validate-race-coupon { raceId, code } — el corredor
 // comprueba su código antes de pagar. No marca nada como usado.
-async function validateRaceCoupon(store, user, body) {
+async function validateRaceCoupon(store, user, body, ip) {
   requireUser(user);
+  rateLimit('code-validate', (ip || 'local') + '|' + user.id, 30, 3600 * 1000);
   const raceId = Number(body.raceId);
   if (!raceId) throw err(400, 'Falta la carrera del código.');
   const row = await validateRaceCouponRow(store, body.code, raceId, user.id);
@@ -5587,7 +5644,7 @@ async function myRegistrations(store, user) {
   const byId = new Map();
   for (const r of await store.listRegistrationsByUser(user.id)) byId.set(r.id, r);
   if (user.email && typeof store.listRegistrationsByEmail === 'function') {
-    for (const r of await store.listRegistrationsByEmail(user.email).catch(() => [])) byId.set(r.id, r);
+    for (const r of await store.listRegistrationsByEmail(user.email)) byId.set(r.id, r);
   }
   const regs = [...byId.values()].sort((a, b) => b.id - a.id);
   const races = new Map((await store.listRaces()).map(r => [r.id, r]));
@@ -5596,7 +5653,7 @@ async function myRegistrations(store, user) {
   const confirmedByRace = new Map();
   for (const r of regs) {
     if (!confirmedByRace.has(r.raceId)) {
-      const all = await store.listRegistrationsByRace(r.raceId).catch(() => []);
+      const all = await store.listRegistrationsByRace(r.raceId);
       confirmedByRace.set(r.raceId, all.filter(x => x.status === 'completed'));
     }
   }
@@ -5616,7 +5673,7 @@ async function organizerRaces(store, user) {
     const regs = await store.listRegistrationsByRace(race.id);
     const confirmed = regs.filter(r => r.status === 'completed');
     const fee = await latestOnsiteFeePayment(store, race.id);
-    out.push({ ...publicRaceRow(race, confirmed.length), organizerName: orgNames.get(race.organizerId) || (Number(race.organizerId) === user.id ? displayNameFor(user) : ''), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), ...raceTimingFields(race), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
+    out.push({ ...publicRaceRow(race, confirmed.length), organizerName: orgNames.get(race.organizerId) || (Number(race.organizerId) === user.id ? displayNameFor(user) : ''), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', onsiteFeePayment: publicOnsiteFeePayment(fee), ...raceTimingFields(race), registrationsCount: regs.length, ...regTotals(confirmed), pendingPayout: Math.round(confirmed.filter(r => r.payoutId == null && isClipPaidRegistration(r)).reduce((s, r) => s + Number(r.priceMxn || 0), 0) * 100) / 100 });
   }
   return { status: 200, data: { races: out } };
 }
@@ -5633,10 +5690,10 @@ async function raceRegistrations(store, user, query) {
   const confirmed = regs.filter(r => r.status === 'completed');
   const pending = regs.filter(r => r.status === 'pending');
   const t = regTotals(confirmed);
-  const pendingRegs = confirmed.filter(r => r.payoutId == null);
+  const pendingRegs = confirmed.filter(r => r.payoutId == null && isClipPaidRegistration(r));
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   const fee = await latestOnsiteFeePayment(store, race.id);
-  return { status: 200, data: { race: { ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', ...raceTimingFields(race) }, onsiteFeePayment: publicOnsiteFeePayment(fee), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
+  return { status: 200, data: { race: { ...publicRaceRow(race, confirmed.length), onsiteFeeZone: race.onsiteFeeZone || null, onsiteFeeAmountMxn: race.onsiteFeeAmountMxn != null ? Number(race.onsiteFeeAmountMxn) : null, onsiteFeeStatus: race.onsiteFeeStatus || 'none', ...raceTimingFields(race) }, onsiteFeePayment: publicOnsiteFeePayment(fee), registrations: regs.map(publicRegistration), totals: { ...t, pending: pending.length, total: regs.length, pendingPayout: c2(pendingRegs.reduce((s, r) => s + Number(r.priceMxn || 0), 0)), pendingIds: pendingRegs.map(r => r.id), paidOut: c2(confirmed.filter(r => r.payoutId != null && isClipPaidRegistration(r)).reduce((s, r) => s + Number(r.priceMxn || 0), 0)) } } };
 }
 
 // GET /api/registration-ticket?registrationId= — boleto QR del corredor.
@@ -5952,7 +6009,7 @@ async function requestOrganizerPayout(store, user, body) {
   const race = await store.getRace(Number(body.raceId));
   if (!race) throw err(404, 'Carrera no encontrada.');
   if (Number(race.organizerId) !== user.id) throw err(403, 'Esa carrera no es tuya.');
-  const regs = (await store.listRegistrationsByRace(race.id)).filter(r => r.status === 'completed' && r.payoutId == null);
+  const regs = (await store.listRegistrationsByRace(race.id)).filter(r => r.payoutId == null && isClipPaidRegistration(r));
   const c2 = n => Math.round(Number(n || 0) * 100) / 100;
   const net = c2(regs.reduce((s, r) => s + Number(r.priceMxn || 0), 0));
   if (!regs.length || net <= 0) throw err(400, 'No hay inscripciones pagadas pendientes de cobrar en esta carrera.');
@@ -6978,7 +7035,7 @@ async function publicTimingResult(store, query) {
 async function confirmRegistration(store, reg, clipData) {
   if (!reg || reg.status === 'completed') return { already: reg && reg.status === 'completed', bib: reg ? reg.bib : null };
   const race = await store.getRace(reg.raceId).catch(() => null);
-  const confirmed = (await store.listRegistrationsByRace(reg.raceId).catch(() => [])).filter(r => r.status === 'completed');
+  const confirmed = (await store.listRegistrationsByRace(reg.raceId)).filter(r => r.status === 'completed');
   const bib = nextBib(race, confirmed);
   const now = new Date().toISOString();
   await store.updateRegistration(reg.id, { status: 'completed', bib, paidAt: now });
@@ -7390,13 +7447,14 @@ async function virtualChallengeManualSegment(store, user, b) {
 
 async function dispatch(route, req) {
   const store = getStore();
+  const ip = (req && req.ip) || 'local';
   const user = await currentUser(store, req.token);
   const b = req.body || {};
   switch (route) {
-    case 'register': return register(store, b);
-    case 'login': return login(store, b);
-    case 'password-forgot': return requestPasswordReset(store, b);
-    case 'password-reset': return resetPassword(store, b);
+    case 'register': return register(store, b, ip);
+    case 'login': return login(store, b, ip);
+    case 'password-forgot': return requestPasswordReset(store, b, ip);
+    case 'password-reset': return resetPassword(store, b, ip);
     case 'owner-reset-link': return ownerResetLink(store, user, b);
     case 'auth-status': return authStatus(store, req.token);
     // Recompensas (2026-11-20): referidos + primeros 100 atletas.
@@ -7435,8 +7493,8 @@ async function dispatch(route, req) {
     case 'upload-cover': return uploadCover(store, user, b);
     case 'cover-file': return coverFile(store, user, req.query.eventId);
     case 'read-bib': return readBib(store, user, b);
-    case 'face-search': return faceSearch(store, user, b);
-    case 'face-search-instant': return faceSearchInstant(store, user, b);
+    case 'face-search': return faceSearch(store, user, b, ip);
+    case 'face-search-instant': return faceSearchInstant(store, user, b, ip);
     case 'index-photo-faces': return indexPhotoFaces(store, user, b);
     case 'checkout-create': return createCheckout(store, user, b);
     case 'checkout-create-cart': return createCartCheckout(store, user, b);
@@ -7444,7 +7502,7 @@ async function dispatch(route, req) {
     case 'checkout-status': return checkoutStatus(store, user, b);
     case 'my-pending-payments': return myPendingPayments(store, user);
     case 'clip-webhook': return clipWebhook(store, b, req.query);
-    case 'validate-discount-code': return validateDiscountCode(store, user, b);
+    case 'validate-discount-code': return validateDiscountCode(store, user, b, ip);
     case 'create-discount-code': return createDiscountCode(store, user, b);
     case 'generate-discount-codes': return generateDiscountCodes(store, user, b);
     case 'list-discount-codes': return listDiscountCodes(store, user, b);
@@ -7505,7 +7563,7 @@ async function dispatch(route, req) {
     case 'race-coupon-create': return createRaceCoupon(store, user, b);
     case 'list-race-coupons': return listRaceCoupons(store, user, req.query);
     case 'deactivate-race-coupon': return deactivateRaceCoupon(store, user, b);
-    case 'validate-race-coupon': return validateRaceCoupon(store, user, b);
+    case 'validate-race-coupon': return validateRaceCoupon(store, user, b, ip);
     case 'registration-ticket': return registrationTicket(store, user, req.query);
     case 'kit-deliver': return kitDeliver(store, user, b);
     case 'registration-manual': return createManualRegistration(store, user, b);
