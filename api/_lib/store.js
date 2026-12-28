@@ -804,11 +804,20 @@ const fileStore = {
   },
   async challengeAddSegment(challengeKey, userId, seg) {
     const db = loadDb(); if (!db.virtualChallengeSegments) db.virtualChallengeSegments = [];
+    // Idempotencia (2026-12-28): mismo clientSegmentId del mismo
+    // usuario = mismo tramo; no se duplica al reintentar.
+    if (seg.clientSegmentId) {
+      const prev = db.virtualChallengeSegments.find(r => r.challengeKey === challengeKey
+        && Number(r.userId) === Number(userId) && r.clientSegmentId === seg.clientSegmentId);
+      if (prev) return { ...prev, duplicate: true };
+    }
     const row = { id: nextId(db, 'challengeSegment'), challengeKey, userId: Number(userId),
       distM: seg.distM, rawDistM: seg.rawDistM, timeMs: seg.timeMs, adjSeconds: seg.adjSeconds,
-      // 'manual' = tramo que el dueño sumó a mano con evidencia
-      // (caminadora sin GPS, 2026-12-28); 'gps' = tramo normal.
-      source: seg.source === 'manual' ? 'manual' : 'gps',
+      // 'manual' = tramo que el dueño sumó a mano con evidencia;
+      // 'treadmill' = caminadora contando pasos (2026-12-28);
+      // 'gps' = tramo normal en calle.
+      source: seg.source === 'manual' ? 'manual' : (seg.source === 'treadmill' ? 'treadmill' : 'gps'),
+      clientSegmentId: seg.clientSegmentId || null,
       startedAt: seg.startedAt || null, endedAt: seg.endedAt || null, createdAt: new Date().toISOString() };
     db.virtualChallengeSegments.push(row); saveDb(db); return row;
   },
@@ -2500,7 +2509,9 @@ const supabaseStore = {
     const data = await selectAll((a, b) => supabase().from('virtual_challenge_segments').select().eq('challenge_key', challengeKey).order('id').range(a, b));
     return data.map(r => ({ id: r.id, challengeKey: r.challenge_key, userId: Number(r.user_id),
       distM: Number(r.dist_m || 0), rawDistM: Number(r.raw_dist_m || 0), timeMs: Number(r.time_ms || 0),
-      adjSeconds: Number(r.adj_seconds || 0), source: r.source === 'manual' ? 'manual' : 'gps',
+      adjSeconds: Number(r.adj_seconds || 0),
+      source: r.source === 'manual' ? 'manual' : (r.source === 'treadmill' ? 'treadmill' : 'gps'),
+      clientSegmentId: r.client_segment_id || null,
       startedAt: r.started_at || null, endedAt: r.ended_at || null,
       createdAt: r.created_at || null }));
   },
@@ -2508,12 +2519,22 @@ const supabaseStore = {
     const row = { challenge_key: challengeKey, user_id: Number(userId), dist_m: seg.distM,
       raw_dist_m: seg.rawDistM, time_ms: Math.round(seg.timeMs), adj_seconds: seg.adjSeconds,
       started_at: seg.startedAt || null, ended_at: seg.endedAt || null };
-    // La columna source (ver supabase/virtual_challenge_manual.sql)
-    // solo se manda en tramos manuales: los GPS de siempre no la
-    // necesitan (default 'gps') y no se rompen si el SQL aún no corre.
-    if (seg.source === 'manual') row.source = 'manual';
+    // La columna source (ver supabase/virtual_challenge_manual.sql y
+    // virtual_challenge_treadmill.sql) solo se manda en tramos
+    // manuales/caminadora: los GPS de siempre no la necesitan
+    // (default 'gps') y no se rompen si el SQL aún no corre. Igual
+    // client_segment_id: solo viaja si el tramo lo trae.
+    if (seg.source === 'manual' || seg.source === 'treadmill') row.source = seg.source;
+    if (seg.clientSegmentId) row.client_segment_id = seg.clientSegmentId;
     const { error } = await supabase().from('virtual_challenge_segments').insert(row);
-    if (error) throw new Error(error.message);
+    if (error) {
+      // Índice único (challenge_key, user_id, client_segment_id):
+      // dos guardados a la vez del mismo tramo dejan uno solo.
+      if (seg.clientSegmentId && /duplicate|unique/i.test(error.message)) {
+        return { challengeKey, userId: Number(userId), ...seg, duplicate: true };
+      }
+      throw new Error(error.message);
+    }
     return { challengeKey, userId: Number(userId), ...seg };
   },
   // Inscripciones al reto (2026-12-27, Orlan): tabla

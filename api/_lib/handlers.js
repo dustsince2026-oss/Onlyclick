@@ -7212,7 +7212,7 @@ function challengeProgress(segments) {
     segments: segments.map(x => ({ distM: Math.round(x.distM), rawDistM: Math.round(x.rawDistM || x.distM),
       timeMs: Math.round(Number(x.timeMs || 0) + Number(x.adjSeconds || 0) * 1000),
       adjSeconds: Math.round(Number(x.adjSeconds || 0) * 10) / 10,
-      source: x.source === 'manual' ? 'manual' : 'gps',
+      source: x.source === 'manual' ? 'manual' : (x.source === 'treadmill' ? 'treadmill' : 'gps'),
       startedAt: x.startedAt || null, endedAt: x.endedAt || null, createdAt: x.createdAt || null })),
   };
 }
@@ -7359,6 +7359,24 @@ async function virtualChallengeProgress(store, user) {
     progress: rows } };
 }
 
+// Modo caminadora (Orlan, 28 dic 2026, tras la muestra): sin GPS,
+// el celular cuenta pasos con el acelerómetro y la distancia se
+// estima pasos × zancada. La zancada la calcula el SERVIDOR desde la
+// estatura (factor 0.55, el de la muestra: 171 cm → 0.94 m), no se
+// confía en la distancia que mande el celular. El tramo se guarda en
+// la misma tabla marcado source:'treadmill' (ver
+// supabase/virtual_challenge_treadmill.sql), sin ajuste de bajada,
+// recortado a lo que falta de 25 km con tiempo proporcional, igual
+// que GPS y manual. Idempotencia: el celular manda un
+// clientSegmentId único por tramo; si reintenta (se cortó la red y
+// no supo si guardó), el servidor devuelve el tramo ya guardado y
+// NO lo duplica. Aplica también a tramos GPS que lo manden.
+const CHALLENGE_STRIDE_FACTOR = 0.55;
+const CHALLENGE_CARRY = ['hand', 'pocket', 'armband'];
+function challengeClientSegmentId(b) {
+  const id = String((b && b.clientSegmentId) || '').trim();
+  return /^[A-Za-z0-9_-]{8,80}$/.test(id) ? id : null;
+}
 async function virtualChallengeSegment(store, user, b) {
   requireUser(user);
   // Solo los inscritos guardan tramos (Orlan, 27 dic 2026).
@@ -7366,17 +7384,55 @@ async function virtualChallengeSegment(store, user, b) {
   if (!entries.some(e => Number(e.userId) === Number(user.id))) {
     throw err(403, 'Primero inscríbete al reto. Pica «Inscribirme» en esta página y luego guarda tus tramos.');
   }
+  const isTreadmill = !!(b && b.source === 'treadmill');
+  const clientSegmentId = challengeClientSegmentId(b);
+  if (isTreadmill && !clientSegmentId) throw err(400, 'Falta el identificador del tramo. Vuelve a intentarlo desde la página del reto.');
+  // Reintento de un tramo ya guardado: se confirma sin duplicar,
+  // aunque ya haya completado o el reto haya cerrado entre tanto.
+  if (clientSegmentId) {
+    const prev = (await store.challengeListSegments(CHALLENGE_KEY))
+      .find(x => Number(x.userId) === Number(user.id) && x.clientSegmentId === clientSegmentId);
+    if (prev) {
+      const st = await virtualChallengeState(store, user);
+      st.data.saved = { distM: Math.round(prev.distM), rawDistM: Math.round(prev.rawDistM || prev.distM),
+        timeMs: Math.round(prev.timeMs), adjSeconds: Number(prev.adjSeconds || 0),
+        source: prev.source === 'manual' ? 'manual' : (prev.source === 'treadmill' ? 'treadmill' : 'gps'),
+        clientSegmentId, trimmed: Number(prev.distM) < Number(prev.rawDistM || prev.distM), duplicate: true };
+      return st;
+    }
+  }
   const now = Date.now();
   if (now < CHALLENGE_START_AT) throw err(403, 'El reto todavía no arranca. Empieza el lunes 28 de diciembre a las 12:00 a.m. hora de Ensenada.');
   if (now > CHALLENGE_END_AT) throw err(403, 'El reto ya cerró (sábado 2 de enero, 11:59 p.m. hora de Ensenada). Ya no se pueden guardar tramos.');
-  const distM = Number(b.distM);
   const timeMs = Number(b.timeMs);
-  const dropM = Math.max(0, Math.min(2000, Number(b.dropM) || 0));
+  if (!Number.isFinite(timeMs) || timeMs <= 0) throw err(400, 'No llegó el tiempo del tramo.');
+  let distM = Number(b.distM);
+  let dropM = Math.max(0, Math.min(2000, Number(b.dropM) || 0));
+  if (isTreadmill) {
+    // Caminadora: pasos y estatura mandan; la distancia se recalcula
+    // aquí. Sin ajuste de bajada (no hay desnivel).
+    dropM = 0;
+    const steps = Number(b.steps);
+    const heightCm = Number(b.heightCm);
+    if (!CHALLENGE_CARRY.includes(String(b.carry || ''))) throw err(400, 'Elige dónde llevas el celular: en la mano, en la bolsa del short o en brazalete.');
+    if (!Number.isInteger(steps) || steps < 50) throw err(400, 'Casi no se detectaron pasos en ese tramo. Lleva el celular en la mano, en la bolsa del short o en brazalete, no apoyado en la caminadora.');
+    if (!Number.isFinite(heightCm) || heightCm < 120 || heightCm > 220) throw err(400, 'Escribe tu estatura en centímetros (ej. 170) para estimar tu zancada.');
+    const strideM = (heightCm / 100) * CHALLENGE_STRIDE_FACTOR;
+    distM = steps * strideM;
+    // Cadencia imposible (sacudir el celular o datos inventados):
+    // corriendo se va de ~120 a ~200 pasos/min; se deja margen.
+    const cadence = steps / (timeMs / 60000);
+    if (cadence > 240) throw err(400, 'Ese tramo marca pasos demasiado rápidos para ser corriendo. Revisa que el celular vaya contigo y no se esté sacudiendo solo.');
+    if (cadence < 50) throw err(400, 'Ese tramo marca muy pocos pasos para el tiempo. Si te detuviste, guarda tramos más cortos.');
+  }
   if (!Number.isFinite(distM) || distM < 100) throw err(400, 'El tramo es muy corto: mínimo 100 m para guardarlo.');
   if (distM > 30000) throw err(400, 'Ese tramo pasa de 30 km. Guárdalo en partes más chicas.');
-  if (!Number.isFinite(timeMs) || timeMs <= 0) throw err(400, 'No llegó el tiempo del tramo.');
   const speed = distM / (timeMs / 1000); // m/s
-  if (speed > 12) throw err(400, 'Ese tramo marca una velocidad imposible. Revisa tu GPS e inténtalo de nuevo.');
+  // En caminadora la banda no pasa de ~25 km/h (6.9 m/s); con GPS se
+  // deja el tope de siempre.
+  if (speed > (isTreadmill ? 7.5 : 12)) throw err(400, isTreadmill
+    ? 'Ese tramo marca un ritmo imposible en caminadora. Revisa tu estatura y que el celular vaya contigo.'
+    : 'Ese tramo marca una velocidad imposible. Revisa tu GPS e inténtalo de nuevo.');
   if (speed < 0.3) throw err(400, 'Ese tramo tardó demasiado para la distancia. Si te detuviste, guarda tramos más cortos.');
   const mine = (await store.challengeListSegments(CHALLENGE_KEY)).filter(x => Number(x.userId) === Number(user.id));
   const alreadyM = mine.reduce((a, x) => a + Number(x.distM || 0), 0);
@@ -7388,11 +7444,15 @@ async function virtualChallengeSegment(store, user, b) {
   const adjSeconds = Math.max(0, dropM - 15) * 0.4 * ratio;
   const seg = { distM: Math.round(countedM), rawDistM: Math.round(distM),
     timeMs: Math.round(timeMs * ratio), adjSeconds: Math.round(adjSeconds * 10) / 10,
+    source: isTreadmill ? 'treadmill' : 'gps',
+    ...(clientSegmentId ? { clientSegmentId } : {}),
     startedAt: b.startedAt ? new Date(Number(b.startedAt)).toISOString() : null,
     endedAt: b.endedAt ? new Date(Number(b.endedAt)).toISOString() : null };
-  await store.challengeAddSegment(CHALLENGE_KEY, user.id, seg);
+  const added = await store.challengeAddSegment(CHALLENGE_KEY, user.id, seg);
   const st = await virtualChallengeState(store, user);
-  st.data.saved = { ...seg, trimmed: countedM < distM };
+  // Dos guardados a la vez con el mismo clientSegmentId: el índice
+  // único deja uno solo y aquí se reporta como ya guardado.
+  st.data.saved = { ...seg, trimmed: countedM < distM, ...(added && added.duplicate ? { duplicate: true } : {}) };
   return st;
 }
 
