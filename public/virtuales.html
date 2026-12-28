@@ -133,8 +133,11 @@ function render(){
  // Inscripción y lista pública de inscritos (solo nombres).
  const entries=state.entries||[];
  $('entriesCount').textContent=state.entriesCount!=null?state.entriesCount:entries.length;
+ const owner=!!(state.me&&state.me.isOwner);
  $('entriesList').innerHTML=entries.length?
-  '<table>'+entries.map((e,i)=>'<tr class="'+(e.isMe?'me':'')+'"><td>'+(i+1)+'</td><td>'+esc(e.name)+(e.isMe?' (tú)':'')+'</td></tr>').join('')+'</table>'
+  '<table>'+entries.map((e,i)=>'<tr class="'+(e.isMe?'me':'')+'"><td>'+(i+1)+'</td><td>'+esc(e.name)+(e.isMe?' (tú)':'')+'</td>'
+   +(owner&&e.userId!=null?'<td style="text-align:right"><button type="button" class="sec" style="width:auto;padding:8px 14px;font-size:15px;margin-top:0" data-remove-user="'+e.userId+'" data-remove-name="'+esc(e.name).replace(/"/g,'&quot;')+'">Quitar</button></td>':'')
+   +'</tr>').join('')+'</table>'
   :'<p class="muted">Todavía no hay inscritos. ¡Sé el primero!</p>';
  $('entryNameRow').classList.toggle('hidden',!(logged&&!state.enrolled&&state.me&&state.me.needsName));
  if(state.closed){
@@ -220,6 +223,20 @@ $('enrollBtn').onclick=async()=>{
   $('entryMsg').textContent=j.message||'¡Ya estás inscrito en el Reto Virtual 25K!';
  }catch(e){$('entryMsg').textContent=e.message;render();}
 };
+
+// ---- Quitar inscrito (solo dueño, 2026-12-27) ----
+$('entriesList').addEventListener('click',async ev=>{
+ const btn=ev.target.closest('[data-remove-user]');
+ if(!btn)return;
+ const name=btn.getAttribute('data-remove-name')||'esta persona';
+ if(!confirm('¿Quitar a '+name+' del Reto Virtual 25K? Se borra su inscripción y sus tramos guardados.'))return;
+ btn.disabled=true;
+ try{
+  const j=await api('/api/virtual-challenge-remove',{userId:Number(btn.getAttribute('data-remove-user'))});
+  state=j;render();
+  $('entryMsg').textContent=j.message||('Quitaste a '+name+' del reto.');
+ }catch(e){$('entryMsg').textContent=e.message;btn.disabled=false;}
+});
 
 // ---- GPS del tramo (misma lógica de virtual.html) ----
 function hav(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lon-a.lon)*Math.PI/180;
