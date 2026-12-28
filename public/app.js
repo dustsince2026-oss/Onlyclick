@@ -2114,10 +2114,12 @@ async function loadOrganizer(onlyRender, boxSel) {
     </form>
   </div>` : ''}
   ${orgTab === 'mis-eventos' ? `${ownerRaceMode() ? '' : `<div class="sec-card">
-    <h3 class="sec-title">Tu CLABE (para que OnlyClick te pague)</h3>
-    <p class="muted">Orlan te transfiere ahí cuando pidas tu pago. Solo tú y Orlan la ven.</p>
-    <input id="orgClabe" placeholder="CLABE de 18 dígitos" value="${esc(me.payoutClabe || '')}" maxlength="18">
-    <button class="secondary" onclick="saveOrgClabe()">Guardar CLABE</button>
+    <h3 class="sec-title">Tus datos de pago (para que OnlyClick te pague)</h3>
+    <p class="muted">Orlan te transfiere ahí cuando pidas tu pago. Solo tú y Orlan los ven.</p>
+    <input id="orgBank" placeholder="Banco" value="${esc(me.payoutBank || '')}">
+    <input id="orgHolder" placeholder="Titular de la cuenta" value="${esc(me.payoutHolder || '')}">
+    <input id="orgClabe" placeholder="CLABE de 18 dígitos" value="${esc(me.payoutClabe || '')}" maxlength="18" inputmode="numeric">
+    <button class="secondary" onclick="saveOrgClabe()">Guardar datos de pago</button>
     <p class="muted" id="orgClabeStatus"></p>
   </div>`}
   <div class="sec-card">
@@ -2214,12 +2216,16 @@ function setOrgTab(tab) {
   loadOrganizer(true);
 }
 async function saveOrgClabe() {
+  const bank = ($('#orgBank').value || '').trim();
+  const holder = ($('#orgHolder').value || '').trim();
   const v = ($('#orgClabe').value || '').replace(/[\s-]/g, '');
   const st = $('#orgClabeStatus');
+  if ((v || bank || holder) && !(v && bank && holder)) { if (st) st.textContent = 'Pon banco, titular y CLABE completos.'; return; }
+  if (v && !/^\d{18}$/.test(v)) { if (st) st.textContent = 'La CLABE debe tener 18 dígitos.'; return; }
   try {
-    const r = await api('/api/set-payout-clabe', { method: 'POST', body: JSON.stringify({ clabe: v }) });
-    if (me) me.payoutClabe = r.payoutClabe || '';
-    if (st) st.textContent = 'CLABE guardada.';
+    const r = await api('/api/set-payout-clabe', { method: 'POST', body: JSON.stringify({ bank, holder, clabe: v }) });
+    if (me) { me.payoutClabe = r.payoutClabe || ''; me.payoutBank = r.payoutBank || ''; me.payoutHolder = r.payoutHolder || ''; }
+    if (st) st.textContent = 'Datos de pago guardados.';
   } catch (e) { if (st) st.textContent = e.message; }
 }
 // Editar una carrera (panel del organizador): solo descripción, fecha
@@ -5694,14 +5700,14 @@ function organizersHtml(organizers, orgPayouts, onsiteFees) {
   const pending = reqs.filter(r => r.status === 'pending');
   return `<div class="panel-sec">Organizadores</div><div class="sec-card">
     <p class="muted">Aprueba a los organizadores nuevos para que puedan crear carreras con inscripciones. Solo tú ves esta lista.</p>
-    ${orgs.length ? orgs.map(o => `<div class="sec-photog"><strong>${esc(o.name)}</strong> · ${esc(o.email)} · ${Number(o.raceCount || 0)} carrera(s) · ${o.approved ? '<span class="ok">Aprobado</span>' : '<span class="error">Pendiente</span>'} ${o.approved ? `<button data-org-reject="${o.id}">Quitar aprobación</button>` : `<button data-org-approve="${o.id}" class="primary">Aprobar</button>`}<br><span class="muted">WhatsApp: ${o.whatsapp ? `<strong>${esc(o.whatsapp)}</strong>` : '<span class="error">sin WhatsApp</span>'}</span> <input type="tel" id="orgWa-${o.id}" value="${esc(o.whatsapp || '')}" placeholder="10 dígitos" style="width:130px"> <button data-org-wa="${o.id}">Guardar WhatsApp</button> <span class="muted" id="orgWaStatus-${o.id}"></span></div>`).join('') : '<p class="muted">No hay organizadores registrados.</p>'}
+    ${orgs.length ? orgs.map(o => `<div class="sec-photog"><strong>${esc(o.name)}</strong> · ${esc(o.email)} · ${Number(o.raceCount || 0)} carrera(s) · ${o.approved ? '<span class="ok">Aprobado</span>' : '<span class="error">Pendiente</span>'} ${o.approved ? `<button data-org-reject="${o.id}">Quitar aprobación</button>` : `<button data-org-approve="${o.id}" class="primary">Aprobar</button>`}<br><span class="muted">WhatsApp: ${o.whatsapp ? `<strong>${esc(o.whatsapp)}</strong>` : '<span class="error">sin WhatsApp</span>'}</span> <input type="tel" id="orgWa-${o.id}" value="${esc(o.whatsapp || '')}" placeholder="10 dígitos" style="width:130px"> <button data-org-wa="${o.id}">Guardar WhatsApp</button> <span class="muted" id="orgWaStatus-${o.id}"></span><br><span class="muted">Datos de pago (solo tú y el organizador los ven):</span><br><input id="orgBank-${o.id}" value="${esc(o.payoutBank || '')}" placeholder="Banco" style="width:130px"> <input id="orgHolder-${o.id}" value="${esc(o.payoutHolder || '')}" placeholder="Titular" style="width:180px"> <input id="orgClabe-${o.id}" value="${esc(o.payoutClabe || '')}" placeholder="CLABE 18 dígitos" maxlength="18" inputmode="numeric" style="width:170px"> <button data-org-paydata="${o.id}">Guardar datos de pago</button> <span class="muted" id="orgPayStatus-${o.id}"></span></div>`).join('') : '<p class="muted">No hay organizadores registrados.</p>'}
     </div>
     <div class="panel-sec">Pagos de inscripciones a organizadores</div><div class="sec-card">
     <p class="muted">El organizador cobra cuando lo pide (sin regla de 72 h). Transfiere a su CLABE y luego marca "Pagado". El neto es la suma de los precios de las inscripciones; la comisión de Clip ya la pagaron los atletas.</p>
     ${reqs.length ? reqs.map(r => `<div class="sec-subcard">
       <p><strong>${esc(r.organizerName || '')}</strong> · ${esc(r.raceName || '')} · ${Number(r.registrationsCount || 0)} inscripción(es) · ${esc(r.status)} · ${String(r.createdAt || '').slice(0, 10)}</p>
       <p class="muted">Neto a pagar: ${fmtMxn(r.amountMxn)} · Comisión Clip (la pagaron los atletas): ${fmtMxn(r.clipFeeMxn)}</p>
-      <p class="muted">CLABE para pagarle: ${r.payoutClabe ? `<strong>${esc(r.payoutClabe)}</strong> <button data-copyclabe="${esc(r.payoutClabe)}">Copiar CLABE</button>` : '<span class="error">El organizador aún no pone su CLABE.</span>'}</p>
+      <p class="muted">Datos para transferirle: ${r.payoutClabe ? `${r.payoutBank ? 'Banco <strong>' + esc(r.payoutBank) + '</strong> · ' : ''}${r.payoutHolder ? 'Titular <strong>' + esc(r.payoutHolder) + '</strong> · ' : ''}CLABE <strong>${esc(r.payoutClabe)}</strong> <button data-copyclabe="${esc(r.payoutClabe)}">Copiar CLABE</button>` : '<span class="error">El organizador aún no pone su CLABE.</span>'}</p>
       ${r.paidAt ? `<p class="muted">Pagado el ${String(r.paidAt).slice(0, 10)}</p>` : ''}
       ${r.receiptPath ? `<p>📎 Comprobante.jpg · <a href="${payoutReceiptUrl(r.id)}" target="_blank" rel="noopener">Abrir</a> · <a href="${payoutReceiptUrl(r.id)}" download="comprobante-pago-${Number(r.id)}.jpg">Descargar</a></p>
       <div class="sec-actions"><button type="button" onclick="shareOrgPayoutReceipt(${Number(r.id)}, 'owner')">Compartir por WhatsApp</button></div>` : ''}
@@ -5855,6 +5861,17 @@ function bindOwnerOrganizerButtons(reload) {
     const digits = String(input ? input.value : '').replace(/\D/g, '');
     if (digits.length !== 10) { if (st) st.textContent = 'El WhatsApp debe tener 10 dígitos.'; return; }
     try { await api('/api/set-organizer-whatsapp', { method: 'POST', body: JSON.stringify({ userId: id, whatsapp: digits }) }); if (st) st.textContent = 'WhatsApp guardado.'; reload(); }
+    catch (e) { if (st) st.textContent = e.message; }
+  });
+  document.querySelectorAll('[data-org-paydata]').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.orgPaydata);
+    const st = document.getElementById('orgPayStatus-' + id);
+    const bank = (document.getElementById('orgBank-' + id).value || '').trim();
+    const holder = (document.getElementById('orgHolder-' + id).value || '').trim();
+    const clabe = (document.getElementById('orgClabe-' + id).value || '').replace(/[\s-]/g, '');
+    if ((clabe || bank || holder) && !(clabe && bank && holder)) { if (st) st.textContent = 'Pon banco, titular y CLABE completos.'; return; }
+    if (clabe && !/^\d{18}$/.test(clabe)) { if (st) st.textContent = 'La CLABE debe tener 18 dígitos.'; return; }
+    try { await api('/api/set-organizer-payment', { method: 'POST', body: JSON.stringify({ userId: id, bank, holder, clabe }) }); if (st) st.textContent = 'Datos de pago guardados.'; reload(); }
     catch (e) { if (st) st.textContent = e.message; }
   });
   document.querySelectorAll('[data-org-pay]').forEach(b => b.onclick = async () => {
@@ -6612,6 +6629,17 @@ async function loadPhotographer() {
     const digits = String(input ? input.value : '').replace(/\D/g, '');
     if (digits.length !== 10) { if (st) st.textContent = 'El WhatsApp debe tener 10 dígitos.'; return; }
     try { await api('/api/set-organizer-whatsapp', { method: 'POST', body: JSON.stringify({ userId: id, whatsapp: digits }) }); if (st) st.textContent = 'WhatsApp guardado.'; loadPhotographer(); }
+    catch (e) { if (st) st.textContent = e.message; }
+  });
+  document.querySelectorAll('[data-org-paydata]').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.orgPaydata);
+    const st = document.getElementById('orgPayStatus-' + id);
+    const bank = (document.getElementById('orgBank-' + id).value || '').trim();
+    const holder = (document.getElementById('orgHolder-' + id).value || '').trim();
+    const clabe = (document.getElementById('orgClabe-' + id).value || '').replace(/[\s-]/g, '');
+    if ((clabe || bank || holder) && !(clabe && bank && holder)) { if (st) st.textContent = 'Pon banco, titular y CLABE completos.'; return; }
+    if (clabe && !/^\d{18}$/.test(clabe)) { if (st) st.textContent = 'La CLABE debe tener 18 dígitos.'; return; }
+    try { await api('/api/set-organizer-payment', { method: 'POST', body: JSON.stringify({ userId: id, bank, holder, clabe }) }); if (st) st.textContent = 'Datos de pago guardados.'; loadPhotographer(); }
     catch (e) { if (st) st.textContent = e.message; }
   });
   // Dueño: marcar pagada una solicitud de pago de inscripciones.
