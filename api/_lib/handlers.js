@@ -4198,13 +4198,48 @@ async function inviteStatus(store, query) {
 
 // CLABE a donde Orlan le manda su parte al fotógrafo. La pone el propio
 // fotógrafo en su panel (18 dígitos, como la de propinas).
+// Datos de pago (2026-12-27, Orlan, ej. Quetzalens): banco + titular
+// + CLABE. La CLABE reusa payout_clabe; banco/titular van en columnas
+// nuevas payout_bank/payout_holder (SQL en supabase/). Solo los ven el
+// dueño y el propio organizador/fotógrafo, nunca en público. Juego
+// completo o todo vacío: con CLABE hacen falta banco y titular para
+// poder transferir.
+function paymentDataFromBody(body) {
+  const payoutBank = String(body.bank || '').trim().slice(0, 80);
+  const payoutHolder = String(body.holder || '').trim().slice(0, 120);
+  const payoutClabe = String(body.clabe || '').replace(/[\s-]/g, '');
+  if (payoutClabe && !/^\d{18}$/.test(payoutClabe)) throw err(400, 'La CLABE debe tener 18 dígitos.');
+  if ((payoutClabe || payoutBank || payoutHolder) && !(payoutClabe && payoutBank && payoutHolder)) throw err(400, 'Pon banco, titular y CLABE completos, o deja los tres vacíos.');
+  return { payoutBank, payoutHolder, payoutClabe };
+}
 async function setPayoutClabe(store, user, body) {
   requireUser(user);
   if (user.role !== 'photographer' && user.role !== 'organizer') throw err(403, 'Solo los fotógrafos y organizadores reciben pagos.');
+  // Con banco/titular (organizador) se guarda el juego completo; sin
+  // ellos (panel de fotógrafo de siempre) solo cambia la CLABE.
+  if (body.bank !== undefined || body.holder !== undefined) {
+    const data = paymentDataFromBody(body);
+    const updated = await store.updateUser(user.id, data);
+    return { status: 200, data: { payoutClabe: updated ? (updated.payoutClabe || '') : data.payoutClabe, payoutBank: updated ? (updated.payoutBank || '') : data.payoutBank, payoutHolder: updated ? (updated.payoutHolder || '') : data.payoutHolder } };
+  }
   const clabe = String(body.clabe || '').replace(/[\s-]/g, '');
   if (clabe && !/^\d{18}$/.test(clabe)) throw err(400, 'La CLABE debe tener 18 dígitos.');
   const updated = await store.setPayoutClabe(user.id, clabe);
   return { status: 200, data: { payoutClabe: updated ? (updated.payoutClabe || '') : clabe } };
+}
+
+// POST /api/set-organizer-payment { userId, bank, holder, clabe } —
+// solo el dueño: guarda los datos de pago de un organizador (ej.
+// Quetzalens mandó su CLABE por WhatsApp y Orlan la integra a su
+// cuenta para transferirle cuando pida su pago).
+async function setOrganizerPayment(store, user, body) {
+  requireOwner(user);
+  const target = await store.findUserById(Number(body.userId));
+  if (!target) throw err(404, 'Cuenta no encontrada.');
+  if (target.role !== 'organizer') throw err(400, 'Esa cuenta no es de organizador.');
+  const data = paymentDataFromBody(body);
+  const updated = await store.updateUser(target.id, data);
+  return { status: 200, data: { payoutClabe: updated ? (updated.payoutClabe || '') : data.payoutClabe, payoutBank: updated ? (updated.payoutBank || '') : data.payoutBank, payoutHolder: updated ? (updated.payoutHolder || '') : data.payoutHolder } };
 }
 
 // ---- Pagos y comisiones (solo el dueño, salvo my-earnings) ----
@@ -5959,8 +5994,10 @@ async function listOrganizerPayoutRequests(store, user) {
   const names = new Map(organizers.map(o => [o.id, displayNameFor(o)]));
   const raceNames = new Map(races.map(r => [r.id, r.name || '']));
   const clabes = new Map(organizers.map(o => [o.id, o.payoutClabe || '']));
+  const banks = new Map(organizers.map(o => [o.id, o.payoutBank || '']));
+  const holders = new Map(organizers.map(o => [o.id, o.payoutHolder || '']));
   const whatsapps = new Map(organizers.map(o => [o.id, o.whatsapp || '']));
-  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '', organizerWhatsapp: whatsapps.get(p.organizerId) || '' })) } };
+  return { status: 200, data: { requests: payouts.map(p => ({ id: p.id, organizerId: p.organizerId, organizerName: names.get(p.organizerId) || '', raceId: p.raceId, raceName: raceNames.get(p.raceId) || '', amountMxn: p.amountMxn, clipFeeMxn: p.clipFeeMxn, registrationsCount: p.registrationsCount, status: p.status, receiptPath: p.receiptPath || '', createdAt: p.createdAt, paidAt: p.paidAt, payoutClabe: clabes.get(p.organizerId) || '', payoutBank: banks.get(p.organizerId) || '', payoutHolder: holders.get(p.organizerId) || '', organizerWhatsapp: whatsapps.get(p.organizerId) || '' })) } };
 }
 
 // POST /api/organizer-payout-mark-paid { payoutId } — solo el dueño:
@@ -6027,7 +6064,7 @@ async function organizerPayoutReceiptFile(store, user, payoutId) {
 async function listOrganizers(store, user) {
   requireOwner(user);
   const [organizers, races] = await Promise.all([store.listOrganizers(), store.listRaces()]);
-  const rows = organizers.map(o => ({ id: o.id, name: o.name, email: o.email, approved: o.approved !== false, payoutClabe: o.payoutClabe || '', whatsapp: o.whatsapp || '', raceCount: races.filter(r => Number(r.organizerId) === o.id).length }));
+  const rows = organizers.map(o => ({ id: o.id, name: o.name, email: o.email, approved: o.approved !== false, payoutClabe: o.payoutClabe || '', payoutBank: o.payoutBank || '', payoutHolder: o.payoutHolder || '', whatsapp: o.whatsapp || '', raceCount: races.filter(r => Number(r.organizerId) === o.id).length }));
   return { status: 200, data: { organizers: rows } };
 }
 
@@ -7367,6 +7404,7 @@ async function dispatch(route, req) {
     case 'plan-payments': return planPayments(store, user);
     case 'approve-organizer': return approveOrganizer(store, user, b);
     case 'set-organizer-whatsapp': return setOrganizerWhatsapp(store, user, b);
+    case 'set-organizer-payment': return setOrganizerPayment(store, user, b);
     case 'list-organizers': return listOrganizers(store, user);
     case 'count-users': return countUsers(store, user);
     case 'race-create': return createRace(store, user, b);
