@@ -173,13 +173,15 @@ const server = http.createServer(async (req, res) => {
 
     // Portada de una carrera de inscripción (v1.1): pública, igual que
     // la de los álbumes. La subida es POST /api/race-cover-upload.
+    // Carrera oculta: el token va en la URL y no se cachea (lo decide
+    // raceCoverFile en handlers.js con cacheable).
     if (url.pathname === '/api/race-cover') {
       const result = await dispatch('race-cover-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': 'inline',
         'Content-Length': result.file.bytes.length,
-        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+        'Cache-Control': result.file.cacheable ? 'public, max-age=3600, s-maxage=86400' : 'private, max-age=0, no-store',
       });
       return res.end(result.file.bytes);
     }
