@@ -1393,10 +1393,30 @@ const FIXED_CATEGORY_LABELS = ['Infantil', 'Juvenil', 'Libre', 'Máster', 'Veter
 const FIXED_CATEGORY_RANGES_TEXT = 'Infantil (0-14), Juvenil (15-19), Libre (20-29), Máster (30-39), Veteranos (40-49), Veteranos Plus (50-59), 60 y más (60-99)';
 // Texto de las categorías de una distancia: "categorías: 18-25, 26-35"
 // si el organizador las cambió, o las bandas fijas si no.
+// Categoría general (2026-12-27, Orlan, ej. 2.ª Carrera Quetzal):
+// una sola categoría "General" dividida por rama varonil/femenil, sin
+// rangos de edad. Un único rango 0-99 (arreglo anterior en la Quetzal)
+// se muestra ya como General y al guardar la edición se convierte.
+function raceDistIsGeneral(d) {
+  if (!d) return false;
+  if (d.generalCategory === true) return true;
+  return Array.isArray(d.categories) && d.categories.length === 1 && Number(d.categories[0].minAge) === 0 && Number(d.categories[0].maxAge) === 99;
+}
 function raceDistCategoriesText(d) {
   if (!d) return '';
+  if (raceDistIsGeneral(d)) return 'categoría: General (varonil y femenil)';
   if (Array.isArray(d.categories) && d.categories.length) return 'categorías: ' + d.categories.map(c => Number(c.minAge) + '-' + Number(c.maxAge)).join(', ');
   return 'categorías: ' + FIXED_CATEGORY_LABELS.join(', ');
+}
+// Interruptor "Categoría general": al prenderlo se cierra el editor de
+// rangos y el texto pasa a General; al apagarlo vuelve el texto previo.
+function raceCatGeneralChanged(box, editorId, textId) {
+  const editor = document.getElementById(editorId);
+  const text = document.getElementById(textId);
+  if (box.checked) {
+    if (editor) editor.classList.add('hidden');
+    if (text) { if (!text.dataset.prev) text.dataset.prev = text.textContent; text.textContent = 'Categoría: General (varonil y femenil)'; }
+  } else if (text && text.dataset.prev) text.textContent = text.dataset.prev;
 }
 // Editor de rangos de categorías: cada fila es un rango (mínima,
 // máxima) con botón Quitar. Sirve para crear y para editar.
@@ -1450,9 +1470,11 @@ function raceCatRangesEqual(a, b) {
 // por cada hueco de distancia). Al abrirlo por primera vez se llena
 // con las bandas fijas como punto de partida.
 function raceCatCreateBlockHtml(i) {
-  return '<div style="margin-top:6px"><button type="button" class="secondary" onclick="toggleRaceCatCreate(' + i + ')">Modificar categorías</button> <span class="muted">Categorías actuales: ' + FIXED_CATEGORY_RANGES_TEXT + '</span><div id="rcCat-' + i + '" class="hidden" style="margin-top:6px"><div id="rcCatRows-' + i + '"></div><button type="button" class="secondary" onclick="addRaceCatRow(\'rcCatRows-' + i + '\')">+ Agregar rango</button><p class="muted">Si no tocas nada, quedan las categorías de siempre. Puedes poner más o menos rangos (máximo 10, sin traslaparse).</p></div></div>';
+  return '<div style="margin-top:6px"><label><input id="rcCatGeneral-' + i + '" type="checkbox" onchange="raceCatGeneralChanged(this,\'rcCat-' + i + '\',\'rcCatText-' + i + '\')"> Categoría general (varonil y femenil)</label> <button type="button" class="secondary" onclick="toggleRaceCatCreate(' + i + ')">Modificar categorías</button> <span class="muted" id="rcCatText-' + i + '">Categorías actuales: ' + FIXED_CATEGORY_RANGES_TEXT + '</span><div id="rcCat-' + i + '" class="hidden" style="margin-top:6px"><div id="rcCatRows-' + i + '"></div><button type="button" class="secondary" onclick="addRaceCatRow(\'rcCatRows-' + i + '\')">+ Agregar rango</button><p class="muted">Si no tocas nada, quedan las categorías de siempre. Con "Categoría general" no hay rangos de edad: todos compiten en General, divididos varonil y femenil. O puedes poner más o menos rangos (máximo 10, sin traslaparse).</p></div></div>';
 }
 function toggleRaceCatCreate(i) {
+  const general = document.getElementById('rcCatGeneral-' + i);
+  if (general && general.checked) return; // general: sin rangos que modificar
   const box = document.getElementById('rcCat-' + i);
   if (!box) return;
   const opening = box.classList.contains('hidden');
@@ -1463,6 +1485,8 @@ function toggleRaceCatCreate(i) {
   }
 }
 function toggleRaceCatEdit(raceId, idx) {
+  const general = document.getElementById('reCatGeneral-' + raceId + '-' + idx);
+  if (general && general.checked) return; // general: sin rangos que modificar
   const box = document.getElementById('reCat-' + raceId + '-' + idx);
   if (box) box.classList.toggle('hidden');
 }
@@ -2168,7 +2192,7 @@ async function loadOrganizer(onlyRender, boxSel) {
         ${(r.distances || []).map((d, idx) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:6px"><span class="muted">${esc(d.label)} · normal $${Number(d.priceMxn || 0)}</span><input id="reEarlyP-${Number(r.id)}-${idx}" type="number" min="1" max="5000" placeholder="Pronto pago $" value="${d.earlyPriceMxn != null ? Number(d.earlyPriceMxn) : ''}"><input id="reEarlyU-${Number(r.id)}-${idx}" type="date" value="${esc(d.earlyUntil || '')}"></div>`).join('')}
         <p class="muted">El nombre, la fecha, el lugar y los precios base no se pueden cambiar una vez creada la carrera. El pronto pago (precio y fecha límite) sí se puede cambiar.</p>
         <label class="muted">Categorías por distancia (opcional: toca "Modificar categorías" para cambiar los rangos de edad de esa distancia; si no tocas nada, quedan como están)</label>
-        ${(r.distances || []).map((d, idx) => `<div style="margin-bottom:8px"><button type="button" class="secondary" onclick="toggleRaceCatEdit(${Number(r.id)}, ${idx})">Modificar categorías</button> <span class="muted">${esc(d.label)} · actuales: ${esc(raceDistCategoriesText(d))}</span><div id="reCat-${Number(r.id)}-${idx}" class="hidden" style="margin-top:6px"><div id="reCatRows-${Number(r.id)}-${idx}">${raceCatRowsHtml(d)}</div><button type="button" class="secondary" onclick="addRaceCatRow('reCatRows-${Number(r.id)}-${idx}')">+ Agregar rango</button><p class="muted">Puedes poner más o menos rangos (máximo 10, sin traslaparse). Si quitas todos los rangos, vuelven las categorías de siempre. Las inscripciones ya hechas conservan su categoría.</p></div></div>`).join('')}
+        ${(r.distances || []).map((d, idx) => `<div style="margin-bottom:8px"><label><input id="reCatGeneral-${Number(r.id)}-${idx}" type="checkbox"${raceDistIsGeneral(d) ? ' checked' : ''} onchange="raceCatGeneralChanged(this,'reCat-${Number(r.id)}-${idx}','reCatText-${Number(r.id)}-${idx}')"> Categoría general (varonil y femenil)</label> <button type="button" class="secondary" onclick="toggleRaceCatEdit(${Number(r.id)}, ${idx})">Modificar categorías</button> <span class="muted" id="reCatText-${Number(r.id)}-${idx}">${esc(d.label)} · actuales: ${esc(raceDistCategoriesText(d))}</span><div id="reCat-${Number(r.id)}-${idx}" class="hidden" style="margin-top:6px"><div id="reCatRows-${Number(r.id)}-${idx}">${raceCatRowsHtml(d)}</div><button type="button" class="secondary" onclick="addRaceCatRow('reCatRows-${Number(r.id)}-${idx}')">+ Agregar rango</button><p class="muted">Con "Categoría general" no hay rangos de edad: todos compiten en General, divididos varonil y femenil. O puedes poner más o menos rangos (máximo 10, sin traslaparse). Si quitas todos los rangos, vuelven las categorías de siempre. Las inscripciones ya hechas conservan su categoría.</p></div></div>`).join('')}
         <div class="sec-actions">
           <button type="button" class="primary" onclick="saveRaceEdit(${Number(r.id)})">Guardar cambios</button>
           <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Cancelar</button>
@@ -2220,8 +2244,17 @@ async function saveRaceEdit(raceId) {
     // organizador abrió el editor de esa distancia y cambió algo
     // respecto a las categorías actuales; si no, no se tocan. Quitar
     // todos los rangos las borra y vuelve a las bandas fijas.
+    const generalBox = document.getElementById('reCatGeneral-' + raceId + '-' + idx);
+    if (generalBox && generalBox.checked) {
+      // General prendida: se manda siempre (convierte el 0-99 viejo).
+      out.generalCategory = true;
+    } else if (generalBox && raceDistIsGeneral(d)) {
+      // General apagada: vuelve a las bandas fijas de siempre.
+      out.generalCategory = false;
+      out.categories = [];
+    }
     const catWrap = document.getElementById('reCat-' + raceId + '-' + idx);
-    if (catWrap && !catWrap.classList.contains('hidden')) {
+    if (!(generalBox && generalBox.checked) && catWrap && !catWrap.classList.contains('hidden')) {
       const cr = raceCatRowsFrom(document.getElementById('reCatRows-' + raceId + '-' + idx));
       if (cr.error) { if (st) st.textContent = 'Categorías de ' + d.label + ': ' + cr.error; return; }
       const baseCats = (d.categories && d.categories.length) ? d.categories.map(c => ({ minAge: Number(c.minAge), maxAge: Number(c.maxAge) })) : DEFAULT_RACE_CATEGORIES.map(r => ({ minAge: r[0], maxAge: r[1] }));
@@ -2308,8 +2341,10 @@ async function submitRaceCreate(e) {
       // Categorías personalizadas (2026-12-09): solo se mandan si el
       // organizador abrió el editor de esa distancia y cambió algo
       // respecto a las bandas fijas; si no, la distancia usa las fijas.
+      const generalBox = document.getElementById('rcCatGeneral-' + i);
+      if (generalBox && generalBox.checked) d.generalCategory = true;
       const catWrap = document.getElementById('rcCat-' + i);
-      if (catWrap && !catWrap.classList.contains('hidden')) {
+      if (!(generalBox && generalBox.checked) && catWrap && !catWrap.classList.contains('hidden')) {
         const cr = raceCatRowsFrom(document.getElementById('rcCatRows-' + i));
         if (cr.error) { if (st) st.textContent = 'Categorías de la distancia ' + i + ': ' + cr.error; return; }
         const baseCats = DEFAULT_RACE_CATEGORIES.map(r => ({ minAge: r[0], maxAge: r[1] }));
@@ -2996,6 +3031,7 @@ async function timingGenerateBibs() {
 // solo se autollena si el campo está vacío o trae la banda que el
 // propio autollenado puso antes.
 function timingCategoryForAge(categories, age) {
+  if ((categories || []).some(c => String(c || '').trim().toLowerCase() === 'general')) return 'General';
   if (age == null || age === '' || !Number.isFinite(Number(age))) return '';
   const a = Number(age);
   for (const c of categories || []) {
