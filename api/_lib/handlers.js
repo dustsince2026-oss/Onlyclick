@@ -7159,9 +7159,12 @@ async function virtualChallengeState(store, user) {
     // Inscripción abierta desde ya (antes del arranque) hasta el cierre.
     enrollmentOpen: !closed,
     // Lista pública de inscritos: SOLO nombres, en orden de
-    // inscripción. Sin correos, sin ids, sin avances.
+    // inscripción. Sin correos, sin ids, sin avances. El userId solo
+    // viaja si la sesión es del dueño, para su botón «Quitar»
+    // (2026-12-27).
     entries: entries.map(e => ({ name: e.name, createdAt: e.createdAt || null,
-      isMe: !!user && Number(e.userId) === Number(user.id) })),
+      isMe: !!user && Number(e.userId) === Number(user.id),
+      ...(user && user.isOwner ? { userId: Number(e.userId) } : {}) })),
     entriesCount: entries.length,
     enrolled: !!user && entries.some(e => Number(e.userId) === Number(user.id)),
     // La carrera simultánea se lista como próxima/por anunciar, sin
@@ -7170,7 +7173,7 @@ async function virtualChallengeState(store, user) {
     mine: null, results: null };
   if (user) {
     data.mine = challengeProgress(segments.filter(x => Number(x.userId) === Number(user.id)));
-    data.me = { id: user.id, name: user.name, needsName: !challengeUsableName(user.name) };
+    data.me = { id: user.id, name: user.name, isOwner: !!user.isOwner, needsName: !challengeUsableName(user.name) };
   }
   // Antes del cierre NO viaja ningún resultado ajeno en la respuesta.
   if (closed) {
@@ -7204,6 +7207,24 @@ async function virtualChallengeEnroll(store, user, b) {
   st.data.message = created
     ? '¡Ya estás inscrito en el Reto Virtual 25K! Corre tus tramos del lunes 28 de diciembre al sábado 2 de enero.'
     : 'Ya estás inscrito en el Reto Virtual 25K.';
+  return st;
+}
+
+// Quitar un inscrito del reto (Orlan, 27 dic 2026): SOLO el dueño.
+// Borra su inscripción Y sus tramos guardados, para que tampoco
+// aparezca en resultados al cierre. La cuenta OnlyClick no se toca;
+// si quiere, la persona se puede volver a inscribir.
+async function virtualChallengeRemove(store, user, b) {
+  requireOwner(user);
+  const userId = Number(b && b.userId);
+  if (!Number.isInteger(userId) || userId <= 0) throw err(400, 'Falta el inscrito a quitar.');
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
+  const entry = entries.find(e => Number(e.userId) === userId);
+  if (!entry) throw err(404, 'Esa persona ya no está inscrita en el reto.');
+  const { removedSegments } = await store.challengeRemoveEntry(CHALLENGE_KEY, userId);
+  const st = await virtualChallengeState(store, user);
+  st.data.removed = { userId, name: entry.name, removedSegments };
+  st.data.message = 'Quitaste a ' + entry.name + ' del Reto Virtual 25K.';
   return st;
 }
 
@@ -7418,6 +7439,7 @@ async function dispatch(route, req) {
     case 'virtual-challenge-state': return virtualChallengeState(store, user);
     case 'virtual-challenge-segment': return virtualChallengeSegment(store, user, b);
     case 'virtual-challenge-enroll': return virtualChallengeEnroll(store, user, b);
+    case 'virtual-challenge-remove': return virtualChallengeRemove(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }

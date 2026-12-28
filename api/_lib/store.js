@@ -827,6 +827,20 @@ const fileStore = {
     db.virtualChallengeEntries.push(row); saveDb(db);
     return { entry: row, created: true };
   },
+  // Quitar inscrito (2026-12-27, solo dueño): borra inscripción y
+  // tramos de ese usuario en ese reto.
+  async challengeRemoveEntry(challengeKey, userId) {
+    const db = loadDb();
+    const beforeSeg = (db.virtualChallengeSegments || []).length;
+    db.virtualChallengeSegments = (db.virtualChallengeSegments || [])
+      .filter(r => !(r.challengeKey === challengeKey && Number(r.userId) === Number(userId)));
+    const beforeEnt = (db.virtualChallengeEntries || []).length;
+    db.virtualChallengeEntries = (db.virtualChallengeEntries || [])
+      .filter(r => !(r.challengeKey === challengeKey && Number(r.userId) === Number(userId)));
+    saveDb(db);
+    return { removedEntry: beforeEnt - db.virtualChallengeEntries.length,
+      removedSegments: beforeSeg - db.virtualChallengeSegments.length };
+  },
 };
 
 // ---------------- Adaptador Supabase ----------------
@@ -2493,6 +2507,19 @@ const supabaseStore = {
       throw new Error(error.message);
     }
     return { entry: { challengeKey, userId: Number(userId), name: data.name, createdAt: data.created_at || null }, created: true };
+  },
+  // Quitar inscrito (2026-12-27, solo dueño): borra tramos primero y
+  // luego la inscripción. OJO: las tablas se crearon solo con grant
+  // select/insert; hace falta correr supabase/virtual_challenge_remove.sql
+  // (grant delete a service_role) ANTES de desplegar este código.
+  async challengeRemoveEntry(challengeKey, userId) {
+    const { data: segData, error: segErr } = await supabase().from('virtual_challenge_segments')
+      .delete().eq('challenge_key', challengeKey).eq('user_id', Number(userId)).select('id');
+    if (segErr) throw new Error(segErr.message);
+    const { data: entData, error: entErr } = await supabase().from('virtual_challenge_entries')
+      .delete().eq('challenge_key', challengeKey).eq('user_id', Number(userId)).select('user_id');
+    if (entErr) throw new Error(entErr.message);
+    return { removedEntry: (entData || []).length, removedSegments: (segData || []).length };
   },
 };
 
