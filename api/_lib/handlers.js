@@ -182,7 +182,7 @@ function effectiveDistancePrice(d, nowStr) {
 // Distancia para el público: precio vigente + si hay pronto pago activo.
 function publicDistance(d) {
   const eff = effectiveDistancePrice(d);
-  return { label: d.label, priceMxn: Math.round(Number(d.priceMxn || 0) * 100) / 100, earlyPriceMxn: d.earlyPriceMxn != null ? Math.round(Number(d.earlyPriceMxn) * 100) / 100 : null, earlyUntil: d.earlyUntil || null, effectivePriceMxn: eff.price, earlyActive: eff.earlyActive, categories: Array.isArray(d.categories) && d.categories.length ? d.categories.map(c => ({ minAge: Number(c.minAge), maxAge: Number(c.maxAge) })) : null };
+  return { label: d.label, priceMxn: Math.round(Number(d.priceMxn || 0) * 100) / 100, earlyPriceMxn: d.earlyPriceMxn != null ? Math.round(Number(d.earlyPriceMxn) * 100) / 100 : null, earlyUntil: d.earlyUntil || null, effectivePriceMxn: eff.price, earlyActive: eff.earlyActive, generalCategory: distanceIsGeneralCategory(d), categories: !distanceIsGeneralCategory(d) && Array.isArray(d.categories) && d.categories.length ? d.categories.map(c => ({ minAge: Number(c.minAge), maxAge: Number(c.maxAge) })) : null };
 }
 // Edad cumplida a la fecha de la carrera (ISO 'YYYY-MM-DD').
 function ageAtDate(birthIso, atIso) {
@@ -240,13 +240,30 @@ function normalizeCategories(raw) {
   }
   return ranges;
 }
-// Categoría de UN corredor para UNA distancia: si la distancia trae
-// categorías personalizadas y la edad cae en un rango, usa ese rango;
-// si no, las bandas fijas de siempre.
-function categoryForDistance(birthIso, gender, raceDateIso, categories) {
-  const age = ageAtDate(birthIso, raceDateIso);
+// Categoría general (2026-12-27, Orlan, ej. 2.ª Carrera Quetzal):
+// sin rangos de edad, una sola categoría "General" dividida por rama
+// (Varonil General / Femenil General). Se guarda como
+// generalCategory:true dentro del JSON de la distancia (sin migración)
+// y manda sobre cualquier rango que trajera. Un único rango 0-99 (el
+// arreglo que se usó en la Quetzal antes de existir esta opción) se
+// trata como general al editar, para poder convertirla con el
+// interruptor; las demás carreras con rangos quedan igual.
+function distanceIsGeneralCategory(d) {
+  return !!(d && d.generalCategory === true);
+}
+function distanceIsLegacyGeneralRange(d) {
+  return !!(d && Array.isArray(d.categories) && d.categories.length === 1 && Number(d.categories[0].minAge) === 0 && Number(d.categories[0].maxAge) === 99);
+}
+// Categoría de UN corredor para UNA distancia: general si el
+// organizador la prendió; si trae categorías personalizadas y la edad
+// cae en un rango, usa ese rango; si no, las bandas fijas de siempre.
+// Acepta la distancia completa o, como antes, solo su lista de rangos.
+function categoryForDistance(birthIso, gender, raceDateIso, distOrCategories) {
   const g = String(gender || '').toUpperCase();
   const rama = g === 'F' ? 'Femenil' : g === 'M' ? 'Varonil' : '';
+  if (distanceIsGeneralCategory(distOrCategories)) return rama ? rama + ' General' : 'General';
+  const categories = Array.isArray(distOrCategories) ? distOrCategories : (distOrCategories && distOrCategories.categories);
+  const age = ageAtDate(birthIso, raceDateIso);
   if (age == null || age < 0) return 'General';
   if (Array.isArray(categories) && categories.length) {
     const hit = categories.find(c => age >= Number(c.minAge) && age <= Number(c.maxAge));
@@ -257,9 +274,11 @@ function categoryForDistance(birthIso, gender, raceDateIso, categories) {
   }
   return raceCategory(birthIso, gender, raceDateIso);
 }
-// ¿Esta distancia trae categorías personalizadas?
+// ¿Esta distancia agrupa resultados por categoría? Sí con rangos
+// personalizados y también con categoría general (ahí el grupo es
+// Varonil General / Femenil General, o sea por rama).
 function distanceHasCustomCategories(d) {
-  return !!(d && Array.isArray(d.categories) && d.categories.length);
+  return distanceIsGeneralCategory(d) || !!(d && Array.isArray(d.categories) && d.categories.length);
 }
 // Siguiente dorsal: el mayor de los confirmados + 1, o el inicial.
 function nextBib(race, confirmedRegs) {
@@ -5003,7 +5022,8 @@ async function createRace(store, user, body) {
     const early = normalizeEarly(d, base);
     const cats = normalizeCategories(d && d.categories);
     const out = early.earlyPriceMxn != null ? { label, priceMxn: base, earlyPriceMxn: early.earlyPriceMxn, earlyUntil: early.earlyUntil } : { label, priceMxn: base };
-    if (cats && cats.length) out.categories = cats;
+    if (d && d.generalCategory === true) out.generalCategory = true;
+    else if (cats && cats.length) out.categories = cats;
     return out;
   });
   const seen = new Set();
@@ -5092,9 +5112,13 @@ async function updateRace(store, user, body) {
       const early = normalizeEarly(u, Number(target.priceMxn));
       if (early.earlyPriceMxn != null) { target.earlyPriceMxn = early.earlyPriceMxn; target.earlyUntil = early.earlyUntil; }
       else { delete target.earlyPriceMxn; delete target.earlyUntil; }
-      if (u.categories !== undefined) {
+      if (u.generalCategory !== undefined) {
+        if (u.generalCategory === true) { target.generalCategory = true; delete target.categories; }
+        else delete target.generalCategory;
+      }
+      if (u.categories !== undefined && u.generalCategory !== true) {
         const cats = normalizeCategories(u.categories);
-        if (cats && cats.length) target.categories = cats;
+        if (cats && cats.length) { target.categories = cats; delete target.generalCategory; }
         else delete target.categories;
       }
     }
@@ -5353,7 +5377,7 @@ async function createRegistrationCheckout(store, user, body) {
   // Carrera gratis: no pasa por Clip, no hay cargo Oxxo.
   const oxxoSurcharge = b.total > 0 ? oxxoSurchargeFor(paymentMethod) : 0;
   const totalAmount = Math.round((b.total + oxxoSurcharge) * 100) / 100;
-  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist);
   const ref = ('OC-R' + race.id + '-' + user.id + '-' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex')).slice(0, 36);
   // Carrera GRATIS (2026-12-17, CICE $0 con donativo en especie): Clip
   // rechaza monto cero, así que total $0 NO pasa por Clip: la
@@ -5680,7 +5704,7 @@ async function createManualRegistration(store, user, body) {
   const dup = regs.find(r => r.status === 'completed' && ((userId != null && r.userId != null && Number(r.userId) === Number(userId)) || (email && r.athleteEmail && String(r.athleteEmail).trim().toLowerCase() === email)));
   if (dup) throw err(400, 'Ese corredor ya tiene una inscripción confirmada en esta carrera (dorsal ' + dup.bib + ').');
   const eff = effectiveDistancePrice(dist);
-  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist);
   const bib = nextBib(race, confirmed);
   const now = new Date().toISOString();
   const reg = await store.createRegistration({ raceId: race.id, userId, fullName, birthDate, gender, distanceLabel: dist.label, priceMxn: eff.price, clipFeeMxn: 0, totalMxn: eff.price, shirtSize, whatsapp, emergencyName, emergencyPhone, category, status: 'completed', bib, paidAt: now, waiverAccepted: true, waiverName, waiverAcceptedAt: now, athleteEmail: email, origin: 'manual' });
@@ -5842,7 +5866,7 @@ async function createOnsiteSale(store, user, body) {
   const discountedPrice = couponRow
     ? Math.round(Number(eff.price) * (1 - Number(couponRow.discountPercent) / 100) * 100) / 100
     : eff.price;
-  const category = categoryForDistance(birthDate, gender, race.eventDate, dist.categories);
+  const category = categoryForDistance(birthDate, gender, race.eventDate, dist);
   const now = new Date().toISOString();
   const base = publicBase();
   if (paymentMethod === 'cash') {
@@ -6311,6 +6335,15 @@ async function timingRequestRow(store, race) {
   const org = await store.findUserById(race.organizerId).catch(() => null);
   return { raceId: race.id, raceName: race.name, eventDate: race.eventDate, location: race.location, distances: (race.distances || []).map(d => d.label), maxRunners: race.maxRunners != null ? Number(race.maxRunners) : null, timingStatus: race.timingStatus || 'none', timingEventId: race.timingEventId != null ? Number(race.timingEventId) : null, organizerId: race.organizerId, organizerName: org ? displayNameFor(org) : '', organizerWhatsapp: org ? (org.whatsapp || '') : '' };
 }
+// Categorías del evento de cronometraje que nace de una carrera: si
+// todas sus distancias son categoría general, el evento queda solo
+// con "General" (los lugares se dividen por rama varonil/femenil);
+// si no, las precargadas de siempre.
+function timingCategoriesForRace(race) {
+  const dists = (race && race.distances) || [];
+  if (dists.length && dists.every(d => distanceIsGeneralCategory(d) || distanceIsLegacyGeneralRange(d))) return ['General'];
+  return DEFAULT_TIMING_CATEGORIES.slice();
+}
 // GET /api/timing-requests — solicitudes pendientes + activas (dueño).
 async function listTimingRequests(store, user) {
   requireOwner(user);
@@ -6334,7 +6367,7 @@ async function activateTimingRequest(store, user, body) {
   }
   if (race.timingStatus !== 'pendiente' && race.timingStatus !== 'activo') throw err(400, 'Esa carrera no tiene una solicitud de cronometraje pendiente.');
   const org = await store.findUserById(race.organizerId).catch(() => null);
-  const ev = await store.createTimingEvent({ ownerId: user.id, name: race.name, eventDate: race.eventDate || '', startAt: null, location: race.location || '', distance: (race.distances || []).map(d => d.label).join(' / ').slice(0, 40), organizer: org ? displayNameFor(org) : '', categories: DEFAULT_TIMING_CATEGORIES.slice(), publicLookup: false });
+  const ev = await store.createTimingEvent({ ownerId: user.id, name: race.name, eventDate: race.eventDate || '', startAt: null, location: race.location || '', distance: (race.distances || []).map(d => d.label).join(' / ').slice(0, 40), organizer: org ? displayNameFor(org) : '', categories: timingCategoriesForRace(race), publicLookup: false });
   const updated = await store.updateRace(race.id, { timingStatus: 'activo', timingEventId: ev.id });
   if (updated.timingStatus !== 'activo' || Number(updated.timingEventId) !== Number(ev.id)) throw err(500, 'El evento de cronometraje se creó pero no se pudo vincular a la carrera. Avísale a OnlyClick.');
   try { await store.createAnnouncement({ title: 'Cronometraje con QR activado: ' + race.name, body: 'El cronometraje con QR ya quedó activado en tu carrera "' + race.name + '". OnlyClick se encarga de los tiempos el día del evento.', userId: race.organizerId, audience: 'organizers', createdBy: null }); } catch (_) {}
@@ -6521,6 +6554,8 @@ function mergeTimingRunnerFields(f) {
 // bandas (Discapacidad, CICE) se ponen a mano. Si la edad no cae en
 // ninguna banda, no se inventa categoría: queda vacía.
 function timingCategoryForAge(categories, age) {
+  // Categoría general: todos caen en "General" (la rama divide).
+  if ((categories || []).some(c => String(c || '').trim().toLowerCase() === 'general')) return 'General';
   if (age == null || !Number.isFinite(Number(age))) return '';
   const a = Number(age);
   for (const c of categories || []) {
@@ -7388,4 +7423,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseRegistrationsCsv, parseTimingCode, isDisabilityCategory, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, distanceIsGeneralCategory, distanceIsLegacyGeneralRange, timingCategoriesForRace, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseRegistrationsCsv, parseTimingCode, isDisabilityCategory, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
