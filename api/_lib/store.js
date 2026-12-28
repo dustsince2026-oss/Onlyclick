@@ -1324,8 +1324,9 @@ const supabaseStore = {
     const coverPath = `race-covers/${id}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
     const { error: upErr } = await supabase().storage.from('photos').upload(coverPath, f.fileBuffer, { contentType: f.mimeType, upsert: true });
     if (upErr) throw new Error('No se pudo subir la portada: ' + upErr.message);
+    const { error: updErr } = await supabase().from('races').update({ cover_path: coverPath }).eq('id', id);
+    if (updErr) throw new Error('No se pudo guardar la portada: ' + updErr.message);
     if (race && race.coverPath) { try { await supabase().storage.from('photos').remove([race.coverPath]); } catch (_) {} }
-    await supabase().from('races').update({ cover_path: coverPath }).eq('id', id);
     return coverPath;
   },
   async getRaceCover(id) {

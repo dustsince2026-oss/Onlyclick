@@ -1938,7 +1938,8 @@ async function uploadRaceCover(store, user, body) {
   if (fileBuffer.length === 0 || fileBuffer.length > 10 * 1024 * 1024) throw err(400, 'La foto está vacía o pesa más de 10 MB.');
   const mimeType = String(body.mimeType || 'image/jpeg');
   if (!mimeType.startsWith('image/')) throw err(400, 'El archivo no es una imagen.');
-  await store.setRaceCover(race.id, { fileBuffer, mimeType });
+  const coverPath = await store.setRaceCover(race.id, { fileBuffer, mimeType });
+  if (!coverPath) throw err(500, 'No se pudo guardar la portada. Intenta de nuevo.');
   return { status: 200, data: { ok: true } };
 }
 
@@ -1949,7 +1950,7 @@ async function raceCoverFile(store, user, raceId) {
   if (!race || !canSeeRace(user, race)) throw err(404, 'Carrera no encontrada.');
   const cover = await store.getRaceCover(race.id);
   if (!cover) throw err(404, 'Esta carrera no tiene portada.');
-  return { status: 200, file: { bytes: cover.bytes, mimeType: cover.mimeType, filename: `onlyclick-portada-carrera-${race.id}.jpg`, inline: true, cacheable: true } };
+  return { status: 200, file: { bytes: cover.bytes, mimeType: cover.mimeType, filename: `onlyclick-portada-carrera-${race.id}.jpg`, inline: true, cacheable: !raceIsHidden(race) } };
 }
 
 // Borra un evento completo: sus fotos del bucket (libera espacio),
