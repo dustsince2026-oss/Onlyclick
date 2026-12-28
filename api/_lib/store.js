@@ -806,6 +806,9 @@ const fileStore = {
     const db = loadDb(); if (!db.virtualChallengeSegments) db.virtualChallengeSegments = [];
     const row = { id: nextId(db, 'challengeSegment'), challengeKey, userId: Number(userId),
       distM: seg.distM, rawDistM: seg.rawDistM, timeMs: seg.timeMs, adjSeconds: seg.adjSeconds,
+      // 'manual' = tramo que el dueño sumó a mano con evidencia
+      // (caminadora sin GPS, 2026-12-28); 'gps' = tramo normal.
+      source: seg.source === 'manual' ? 'manual' : 'gps',
       startedAt: seg.startedAt || null, endedAt: seg.endedAt || null, createdAt: new Date().toISOString() };
     db.virtualChallengeSegments.push(row); saveDb(db); return row;
   },
@@ -2471,13 +2474,18 @@ const supabaseStore = {
     if (error) throw new Error(error.message);
     return (data || []).map(r => ({ id: r.id, challengeKey: r.challenge_key, userId: Number(r.user_id),
       distM: Number(r.dist_m || 0), rawDistM: Number(r.raw_dist_m || 0), timeMs: Number(r.time_ms || 0),
-      adjSeconds: Number(r.adj_seconds || 0), startedAt: r.started_at || null, endedAt: r.ended_at || null,
+      adjSeconds: Number(r.adj_seconds || 0), source: r.source === 'manual' ? 'manual' : 'gps',
+      startedAt: r.started_at || null, endedAt: r.ended_at || null,
       createdAt: r.created_at || null }));
   },
   async challengeAddSegment(challengeKey, userId, seg) {
     const row = { challenge_key: challengeKey, user_id: Number(userId), dist_m: seg.distM,
       raw_dist_m: seg.rawDistM, time_ms: Math.round(seg.timeMs), adj_seconds: seg.adjSeconds,
       started_at: seg.startedAt || null, ended_at: seg.endedAt || null };
+    // La columna source (ver supabase/virtual_challenge_manual.sql)
+    // solo se manda en tramos manuales: los GPS de siempre no la
+    // necesitan (default 'gps') y no se rompen si el SQL aún no corre.
+    if (seg.source === 'manual') row.source = 'manual';
     const { error } = await supabase().from('virtual_challenge_segments').insert(row);
     if (error) throw new Error(error.message);
     return { challengeKey, userId: Number(userId), ...seg };

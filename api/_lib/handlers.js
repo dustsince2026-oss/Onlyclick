@@ -7155,6 +7155,7 @@ function challengeProgress(segments) {
     segments: segments.map(x => ({ distM: Math.round(x.distM), rawDistM: Math.round(x.rawDistM || x.distM),
       timeMs: Math.round(Number(x.timeMs || 0) + Number(x.adjSeconds || 0) * 1000),
       adjSeconds: Math.round(Number(x.adjSeconds || 0) * 10) / 10,
+      source: x.source === 'manual' ? 'manual' : 'gps',
       startedAt: x.startedAt || null, endedAt: x.endedAt || null, createdAt: x.createdAt || null })),
   };
 }
@@ -7338,6 +7339,54 @@ async function virtualChallengeSegment(store, user, b) {
   return st;
 }
 
+// Tramo manual del reto SOLO para el dueño (Orlan, 28 dic 2026): un
+// inscrito corrió en caminadora, el GPS no marcó nada y mandó su
+// evidencia por WhatsApp; Orlan le suma el tramo a mano desde
+// «Avances (solo dueño)». Cuenta igual que un tramo GPS en
+// acumulado, tiempo total y certificado, pero queda marcado
+// source:'manual' (columna virtual_challenge_segments.source, ver
+// supabase/virtual_challenge_manual.sql). Mismas reglas del reto:
+// solo inscritos, dentro de la ventana, no pasar de 25 km (se
+// recorta a lo que falta, tiempo proporcional, como el GPS) y si ya
+// completó no se agrega nada. Sin ajuste de bajada: en caminadora
+// no hay desnivel.
+async function virtualChallengeManualSegment(store, user, b) {
+  requireOwner(user);
+  const userId = Number(b && b.userId);
+  if (!Number.isInteger(userId) || userId <= 0) throw err(400, 'Falta el inscrito al que se le suma el tramo.');
+  const entries = await store.challengeListEntries(CHALLENGE_KEY);
+  const entry = entries.find(e => Number(e.userId) === userId);
+  if (!entry) throw err(404, 'Esa persona ya no está inscrita en el reto.');
+  const now = Date.now();
+  if (now < CHALLENGE_START_AT) throw err(403, 'El reto todavía no arranca. Empieza el lunes 28 de diciembre a las 12:00 a.m. hora de Ensenada.');
+  if (now > CHALLENGE_END_AT) throw err(403, 'El reto ya cerró (sábado 2 de enero, 11:59 p.m. hora de Ensenada). Ya no se pueden agregar tramos.');
+  const distM = Number(b.distM);
+  const timeMs = Number(b.timeMs);
+  if (!Number.isFinite(distM) || distM < 100) throw err(400, 'El tramo es muy corto: mínimo 100 m (0.10 km). Revisa los km de la evidencia.');
+  if (distM > 30000) throw err(400, 'Ese tramo pasa de 30 km. Agrégalo en partes más chicas.');
+  if (!Number.isFinite(timeMs) || timeMs <= 0) throw err(400, 'Falta el tiempo del tramo. Escríbelo como minutos:segundos o hh:mm:ss.');
+  const speed = distM / (timeMs / 1000); // m/s
+  if (speed > 12) throw err(400, 'Ese tramo marca una velocidad imposible. Revisa los km y el tiempo de la evidencia.');
+  if (speed < 0.3) throw err(400, 'Ese tramo tardó demasiado para la distancia. Revisa los km y el tiempo de la evidencia.');
+  const segs = (await store.challengeListSegments(CHALLENGE_KEY)).filter(x => Number(x.userId) === userId);
+  const alreadyM = segs.reduce((a, x) => a + Number(x.distM || 0), 0);
+  const remainingM = CHALLENGE_GOAL_M - alreadyM;
+  if (remainingM <= 0) throw err(409, entry.name + ' ya completó los 25 km. Su acumulado quedó cerrado y no se le puede agregar más.');
+  // Recorte a lo que falta, con tiempo proporcional (igual que GPS).
+  const countedM = Math.min(distM, remainingM);
+  const ratio = countedM / distM;
+  const seg = { distM: Math.round(countedM), rawDistM: Math.round(distM),
+    timeMs: Math.round(timeMs * ratio), adjSeconds: 0, source: 'manual',
+    startedAt: new Date(now - Math.round(timeMs * ratio)).toISOString(),
+    endedAt: new Date(now).toISOString() };
+  await store.challengeAddSegment(CHALLENGE_KEY, userId, seg);
+  const pr = await virtualChallengeProgress(store, user);
+  pr.data.saved = { ...seg, userId, name: entry.name, trimmed: countedM < distM };
+  pr.data.message = 'Tramo manual agregado a ' + entry.name + ': ' + (seg.distM / 1000).toFixed(2) + ' km'
+    + (countedM < distM ? ' (se recortó a lo que le faltaba para los 25 km)' : '') + '.';
+  return pr;
+}
+
 
 async function dispatch(route, req) {
   const store = getStore();
@@ -7515,6 +7564,7 @@ async function dispatch(route, req) {
     case 'virtual-challenge-enroll': return virtualChallengeEnroll(store, user, b);
     case 'virtual-challenge-remove': return virtualChallengeRemove(store, user, b);
     case 'virtual-challenge-progress': return virtualChallengeProgress(store, user);
+    case 'virtual-challenge-manual-segment': return virtualChallengeManualSegment(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
