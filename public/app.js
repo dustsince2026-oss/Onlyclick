@@ -887,6 +887,7 @@ function shareEvent(ev) {
 // Igual que los álbumes: en WhatsApp el texto llega completo; en Facebook
 // solo llega el link con la vista previa.
 let orgRaces = [];
+let orgOrganizers = []; // organizadores aprobados (selector del dueño, 2026-12-27)
 let orgPayouts = [];
 // Solicitudes de pago a organizadores que ve el dueño (para compartir
 // el comprobante por WhatsApp con sus datos).
@@ -1590,7 +1591,11 @@ async function loadRace(raceId) {
     }
   }
   let formHtml = '';
-  if (r.infoOnly) {
+  if (r.isHidden) {
+    // Oculta/borrador (2026-12-27): solo dueño/organizador llegan aquí
+    // por enlace directo; sin inscripciones hasta publicarla.
+    formHtml = '<p><span class="badge warn">Oculta · borrador</span></p><p><strong>Esta carrera todavía no se publica.</strong></p><p class="muted">No sale en el calendario ni acepta inscripciones. Solo la ven OnlyClick y el organizador. Cuando esté lista, publícala desde Mis carreras.</p>';
+  } else if (r.infoOnly) {
     // Carrera informativa (2026-12-12): sin inscripción en línea; el
     // texto de dónde inscribirse va bien visible.
     formHtml = `<p><span class="badge official">Solo informativa</span></p><p><strong>Información de la carrera</strong></p><p>${esc(r.infoText || 'Sin inscripción en línea.')}</p>`;
@@ -1991,11 +1996,15 @@ async function loadOrganizer(onlyRender, boxSel) {
   if (!onlyRender) {
     box.innerHTML = '<p class="muted">Cargando tu panel…</p>';
     try {
-      const [rr, pp] = await Promise.all([
+      const [rr, pp, oo] = await Promise.all([
         api('/api/organizer-races', { timeoutMs: 25000 }).catch(() => ({ races: [] })),
         api('/api/organizer-payouts', { timeoutMs: 25000 }).catch(() => ({ payouts: [] })),
+        // Selector de organizador (2026-12-27): solo el dueño crea/edita
+        // carreras en nombre de un organizador aprobado.
+        me.isOwner ? api('/api/list-organizers', { timeoutMs: 25000 }).catch(() => ({ organizers: [] })) : Promise.resolve({ organizers: [] }),
       ]);
       races = rr.races || []; payouts = pp.payouts || [];
+      orgOrganizers = (oo.organizers || []).filter(o => o.approved !== false);
       orgRaces = races; orgPayouts = payouts;
     } catch (_) {}
   }
@@ -2007,6 +2016,12 @@ async function loadOrganizer(onlyRender, boxSel) {
   ${orgTab === 'crear' ? `<div class="sec-card">
     <h3 class="sec-title">Crear carrera</h3>
     <form id="raceCreateForm" onsubmit="submitRaceCreate(event)">
+      ${me.isOwner ? `<label class="muted">¿De quién es esta carrera?</label>
+      <select id="rcOrganizer">
+        <option value="">Mía (OnlyClick)</option>
+        ${orgOrganizers.map(o => `<option value="${Number(o.id)}">${esc(o.name || o.email)}${o.email ? ' · ' + esc(o.email) : ''}</option>`).join('')}
+      </select>
+      <p class="muted">Si eliges un organizador, la carrera queda en su cuenta y él la administra desde ahí.</p>` : ''}
       <input id="rcName" placeholder="Nombre de la carrera" required>
       <label class="muted">Fecha de la carrera</label>
       <input id="rcDate" type="date" required>
@@ -2048,6 +2063,8 @@ async function loadOrganizer(onlyRender, boxSel) {
         <label class="muted">Dónde inscribirse / información</label>
         <textarea id="rcInfoText" rows="3" placeholder="Ej. Inscripciones en oficinas CICE y Calicopy. Participa con tu donativo: Kilo, Lata o Litro. Más información al 646 136 5550."></textarea>
       </div>
+      <label><input id="rcHidden" type="checkbox"> Oculta por ahora (borrador, no se ve en el calendario)</label>
+      <p class="muted">Oculta: no sale en el calendario ni acepta inscripciones. Solo la ven ${me.isOwner ? 'tú y el organizador' : 'tú y OnlyClick'} en el panel, para revisarla antes de publicarla. Se publica después desde Mis carreras.</p>
       <label><input id="rcOnsite" type="checkbox" onchange="document.getElementById('rcFeeZone').classList.toggle('hidden', !this.checked)"> Venta en sitio el día de la carrera</label>
       <p class="muted">Si la prendes, en tu panel aparece el modo "Venta en sitio" para vender inscripciones en la mesa de registro (efectivo o tarjeta). Puedes prenderla o apagarla cuando quieras en Editar.</p>
       <p class="muted">Requisitos: se necesita señal e internet en el lugar del evento para vender en vivo. Costo del servicio (nos trasladamos al evento): $800 MXN dentro de la ciudad, $1,500 MXN fuera de la ciudad dentro del estado.</p>
@@ -2075,7 +2092,8 @@ async function loadOrganizer(onlyRender, boxSel) {
     <h3 class="sec-title">Mis carreras</h3>
     ${races.length ? races.map(r => `<div class="sec-subcard">
       ${r.coverPath ? `<img src="${raceCoverUrl(r.id)}" alt="" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px">` : ''}
-      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.infoOnly ? '<span class="badge official">Solo informativa</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}</p>
+      <p><strong>${esc(r.name)}</strong> · ${esc(fmtFechaCorta(r.eventDate))} · ${esc(r.location)} · ${r.isHidden ? '<span class="badge warn">Oculta · borrador</span>' : r.infoOnly ? '<span class="badge official">Solo informativa</span>' : r.status === 'open' ? '<span class="ok">Inscripciones abiertas</span>' : r.status === 'paused' ? '<span class="badge warn">En pausa</span>' : '<span class="error">Cerrada</span>'}${me.isOwner && r.organizerName ? ' · <span class="muted">Organiza: ' + esc(r.organizerName) + '</span>' : ''}</p>
+      ${r.isHidden ? '<p class="muted">Oculta: no se ve en el calendario ni acepta inscripciones todavía.</p>' : ''}
       <p class="muted">${Number(r.confirmed || 0)} inscrito(s) · Cobrado bruto ${fmtMxn(r.grossCollected)} · Clip ${fmtMxn(r.clipFees)} · Neto ${fmtMxn(r.net)} · Pendiente por cobrar ${fmtMxn(r.pendingPayout)}</p>
       ${r.onsiteSale ? onsiteFeeBoxHtml(r.onsiteFeePayment, r.id) : ''}
       ${raceTimingBoxHtml(r)}
@@ -2085,6 +2103,7 @@ async function loadOrganizer(onlyRender, boxSel) {
         <button type="button" onclick="showView('race'); loadRace(${Number(r.id)})">Ver página pública</button>
         <button type="button" onclick="shareRace(${Number(r.id)})">Compartir link</button>
         <button type="button" onclick="toggleRaceEdit(${Number(r.id)})">Editar</button>
+        ${r.isHidden ? `<button type="button" class="primary" onclick="setRaceHidden(${Number(r.id)}, false)">Publicar carrera</button>` : `<button type="button" onclick="setRaceHidden(${Number(r.id)}, true)">Ocultar carrera</button>`}
         <button type="button" onclick="document.getElementById('rcCoverFile-${Number(r.id)}').click()">Cambiar portada</button>
         ${Number(r.confirmed || 0) > 0 ? `<button type="button" disabled title="Tiene inscripciones pagadas: no se puede eliminar. Puedes pausarla o cerrarla.">Eliminar carrera</button>` : `<button type="button" onclick="deleteRace(${Number(r.id)}, ${Number(r.confirmed || 0)})">Eliminar carrera</button>`}
         ${!ownerRaceMode() && r.pendingPayout > 0 ? `<button type="button" class="primary" onclick="requestOrgPayout(${Number(r.id)}, this)">Solicitar pago (${fmtMxn(r.pendingPayout)})</button>` : ''}
@@ -2093,6 +2112,14 @@ async function loadOrganizer(onlyRender, boxSel) {
       <input type="file" id="rcCoverFile-${Number(r.id)}" accept="image/*" style="display:none" onchange="uploadRaceCoverFile(${Number(r.id)}, this)">
       <p class="muted" id="rcCoverStatus-${Number(r.id)}"></p>
       <div id="raceEdit-${Number(r.id)}" class="hidden" style="margin-top:8px">
+        ${me.isOwner ? `<label class="muted">Organizador de esta carrera</label>
+        <select id="reOrganizer-${Number(r.id)}">
+          <option value="${Number(me.id)}"${Number(r.organizerId) === Number(me.id) ? ' selected' : ''}>Mía (OnlyClick)</option>
+          ${orgOrganizers.map(o => `<option value="${Number(o.id)}"${Number(r.organizerId) === Number(o.id) ? ' selected' : ''}>${esc(o.name || o.email)}${o.email ? ' · ' + esc(o.email) : ''}</option>`).join('')}
+        </select>
+        <p class="muted">La carrera queda en la cuenta del organizador elegido y él la administra desde ahí.</p>` : ''}
+        <label><input id="reHidden-${Number(r.id)}" type="checkbox"${r.isHidden ? ' checked' : ''}> Oculta (borrador, no se ve en el calendario)</label>
+        <p class="muted">Oculta: no sale en el calendario ni acepta inscripciones. Desmárcala y guarda para publicarla.</p>
         <label class="muted">Descripción</label>
         <textarea id="reDesc-${Number(r.id)}" rows="2">${esc(r.description || '')}</textarea>
         <label class="muted">Fecha límite de inscripción (opcional)</label>
@@ -2208,6 +2235,8 @@ async function saveRaceEdit(raceId) {
     onsiteFeeZone: (() => { const on = !!($('#reOnsite-' + raceId) && $('#reOnsite-' + raceId).checked); if (!on) return ''; const picked = document.querySelector('input[name="reFeeZone-' + raceId + '"]:checked'); return picked ? picked.value : ''; })(),
     timingQr: !!($('#reTiming-' + raceId) && $('#reTiming-' + raceId).checked),
     photoCoverage: !!($('#rePhoto-' + raceId) && $('#rePhoto-' + raceId).checked),
+    isHidden: !!($('#reHidden-' + raceId) && $('#reHidden-' + raceId).checked),
+    organizerId: ($('#reOrganizer-' + raceId) && $('#reOrganizer-' + raceId).value) ? Number($('#reOrganizer-' + raceId).value) : undefined,
     infoOnly: !!($('#reInfoOnly-' + raceId) && $('#reInfoOnly-' + raceId).checked),
     infoText: ($('#reInfoText-' + raceId) ? $('#reInfoText-' + raceId).value.trim() : ''),
     distances,
@@ -2225,6 +2254,17 @@ async function saveRaceEdit(raceId) {
 // Eliminar carrera (2026-12-08, Orlan): el organizador dueño (o el
 // dueño de la plataforma) borra su carrera de prueba. Con inscripciones
 // pagadas el servidor lo bloquea: hay que pausarla o cerrarla.
+// Publicar/ocultar una carrera (2026-12-27, Orlan): oculta = borrador
+// fuera del calendario y sin inscripciones; publicar la hace visible.
+async function setRaceHidden(raceId, hidden) {
+  if (!confirm(hidden ? '¿Ocultar esta carrera? Dejará de verse en el calendario y no aceptará inscripciones hasta que la publiques.' : '¿Publicar esta carrera? Ya se verá en el calendario y aceptará inscripciones.')) return;
+  try {
+    await api('/api/race-update', { method: 'POST', body: JSON.stringify({ raceId: Number(raceId), isHidden: !!hidden }) });
+    reloadOrgPanel();
+    loadCalendar();
+    showToast(hidden ? 'Carrera oculta.' : 'Carrera publicada. Ya se ve en el calendario.');
+  } catch (e) { alert(e.message || 'No se pudo cambiar la visibilidad de la carrera.'); }
+}
 async function deleteRace(raceId, confirmedCount) {
   if (Number(confirmedCount || 0) > 0) { alert('Esta carrera ya tiene inscripciones pagadas y no se puede eliminar. Puedes pausarla o cerrarla en su lugar.'); return; }
   if (!confirm('¿Seguro que quieres eliminar esta carrera? Se borra la carrera y las inscripciones pendientes (sin pagar). No se puede deshacer.')) return;
@@ -2294,6 +2334,8 @@ async function submitRaceCreate(e) {
     photoCoverage: !!($('#rcPhoto') && $('#rcPhoto').checked),
     infoOnly: rcInfoOnly,
     infoText: rcInfoText,
+    isHidden: !!($('#rcHidden') && $('#rcHidden').checked),
+    organizerId: ($('#rcOrganizer') && $('#rcOrganizer').value) ? Number($('#rcOrganizer').value) : undefined,
   };
   try {
     const r = await api('/api/race-create', { method: 'POST', body: JSON.stringify(body) });
@@ -2312,7 +2354,7 @@ async function submitRaceCreate(e) {
         return;
       }
     }
-    if (st) st.textContent = 'Carrera creada: ' + r.race.name + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '') + (r.race.photoStatus === 'pendiente' ? ' Cobertura de fotos gratis para corredores: pendiente, paquete hasta 1,000 fotos por $2,000 MXN; nos pondremos en contacto contigo por WhatsApp.' : '');
+    if (st) st.textContent = 'Carrera creada: ' + r.race.name + (r.race.isHidden ? ' (oculta: no se ve en el calendario hasta publicarla)' : '') + '.' + (r.race.timingStatus === 'pendiente' ? ' Cronometraje con QR: pendiente de presupuesto, nos pondremos en contacto contigo por WhatsApp para cotizarlo.' : '') + (r.race.photoStatus === 'pendiente' ? ' Cobertura de fotos gratis para corredores: pendiente, paquete hasta 1,000 fotos por $2,000 MXN; nos pondremos en contacto contigo por WhatsApp.' : '');
     orgTab = 'mis-eventos';
     reloadOrgPanel();
   } catch (err) { if (st) st.textContent = err.message; }
@@ -5210,7 +5252,9 @@ async function loadCalendar() {
   try {
     const r = await api('/api/races');
     // + retos virtuales (solo cliente, ver VIRTUAL_CALENDAR_EVENTS).
-    races = (r.races || []).concat(VIRTUAL_CALENDAR_EVENTS);
+    // Ocultas/borrador fuera del calendario siempre (2026-12-27):
+    // se ven en el panel del dueño/organizador, no en Próximas.
+    races = (r.races || []).filter(x => !x.isHidden).concat(VIRTUAL_CALENDAR_EVENTS);
   } catch (e) {
     box.innerHTML = '<p class="error">No se pudieron cargar las carreras. Intenta de nuevo.</p>';
     return;
