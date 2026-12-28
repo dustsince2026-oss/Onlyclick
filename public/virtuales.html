@@ -48,6 +48,15 @@ a{color:#3ddc84;font-weight:700}
 <div id="entriesList"><p class="muted">Todavía no hay inscritos. ¡Sé el primero!</p></div>
 </div>
 
+<div id="ownerProgressCard" class="card hidden">
+<h2>Avances (solo dueño)</h2>
+<p class="muted">Solo tú ves esto. Los demás siguen sin ver avances ajenos hasta que cierre el reto.</p>
+<p id="ownerProgressSummary" style="font-weight:800"></p>
+<div id="ownerProgressList"><p class="muted">Cargando avances…</p></div>
+<button id="ownerProgressRefresh" class="sec">Actualizar avances</button>
+<p id="ownerProgressMsg" class="muted"></p>
+</div>
+
 <div id="authCard" class="card hidden">
 <h2>Entra con tu cuenta OnlyClick</h2>
 <p class="muted">Tu avance se guarda en tu cuenta. Si no tienes, crea una gratis aquí mismo.</p>
@@ -170,6 +179,12 @@ function render(){
   if(!running&&!state.enrolled&&!state.closed)$('runMsg').textContent='Primero inscríbete al reto con el botón «Inscribirme gratis» de arriba.';
   else if(!state.open&&!running)$('runMsg').textContent=state.closed?'El reto ya cerró.':'El reto todavía no arranca.';
  }
+ // Avances en vivo SOLO para el dueño (2026-12-28): la sección ni
+ // se muestra a los demás y los datos vienen de un endpoint aparte
+ // protegido en el servidor.
+ $('ownerProgressCard').classList.toggle('hidden',!owner);
+ if(owner)loadOwnerProgress();
+ else{$('ownerProgressList').innerHTML='';$('ownerProgressSummary').textContent='';$('ownerProgressMsg').textContent='';}
  if(state.closed&&state.results){
   $('resultsCard').classList.remove('hidden');
   $('results').innerHTML='<table><tr><th>#</th><th>Corredor</th><th>Distancia</th><th>Tiempo total</th><th>Ritmo prom.</th></tr>'+
@@ -181,6 +196,31 @@ function render(){
   $('resultsCard').classList.add('hidden');
  }
 }
+
+// ---- Avances del reto (solo dueño, 2026-12-28) ----
+let ownerProgressLoading=false;
+function escFull(t){return String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+async function loadOwnerProgress(){
+ if(ownerProgressLoading)return;
+ ownerProgressLoading=true;
+ try{
+  const j=await api('/api/virtual-challenge-progress');
+  const rows=j.progress||[];
+  $('ownerProgressSummary').textContent=rows.length+' inscritos · '+(j.withProgressCount||0)+' ya acumularon distancia · '+(j.completedCount||0)+' completaron los 25 km';
+  $('ownerProgressList').innerHTML=rows.length?
+   '<table style="font-size:14px"><tr><th>#</th><th>Corredor</th><th>Km</th><th>Tramos</th><th>Tiempo total</th><th>Estado</th></tr>'+
+   rows.map((r,i)=>{
+    const detalle=r.segments&&r.segments.length?'<br><span class="muted" style="font-size:12px">'+r.segments.map(x=>(x.distM/1000).toFixed(2)).join(' + ')+' km</span>':'';
+    const ultimo=r.lastSegmentAt?'<br><span class="muted" style="font-size:12px">último: '+escFull(new Date(r.lastSegmentAt).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'</span>':'';
+    const estado=r.completed?'🏁 Completó':(r.distM>0?'En curso':'Sin tramos');
+    return '<tr><td>'+(i+1)+'</td><td>'+escFull(r.name)+detalle+ultimo+'</td><td><b>'+(r.distM/1000).toFixed(2)+'</b></td><td>'+r.segmentsCount+'</td><td>'+fmt(r.totalTimeMs)+'</td><td>'+estado+'</td></tr>';
+   }).join('')+'</table>'
+   :'<p class="muted">Todavía no hay inscritos.</p>';
+  $('ownerProgressMsg').textContent='';
+ }catch(e){$('ownerProgressMsg').textContent=e.message;}
+ ownerProgressLoading=false;
+}
+$('ownerProgressRefresh').onclick=()=>loadOwnerProgress();
 
 // ---- Cuenta OnlyClick (misma sesión del sitio: onlyclick_token) ----
 function setAuthMode(mode){
