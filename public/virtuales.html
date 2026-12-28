@@ -33,6 +33,12 @@ a{color:#3ddc84;font-weight:700}
 .manualSummary{background:#123524;border:1px solid #2fbf71;border-radius:12px;padding:12px;line-height:1.5}
 .manualError{color:#ffb3b3;font-weight:800;min-height:24px}
 @media(min-width:640px){.modalBack{align-items:center}}
+.choiceGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.choiceGrid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.choiceBtn{font-size:16px;padding:13px 8px;line-height:1.35}
+.choiceBtn small{display:block;font-size:12px;font-weight:700;opacity:.85;margin-top:3px}
+.choiceBtn.sel{outline:3px solid #fff;outline-offset:2px}
+@media(max-width:420px){.choiceGrid3{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <p><a href="/">← Volver a OnlyClick Carreras</a></p>
 <h1>🏃 Carreras virtuales — Only Dust</h1>
@@ -41,7 +47,7 @@ a{color:#3ddc84;font-weight:700}
 <div class="card">
 <h2>Reto Virtual 25K — Only Dust</h2>
 <p><b>25 km acumulados</b> del <b>lunes 28 de diciembre</b> al <b>sábado 2 de enero</b> (hora de Ensenada). Corre lo que quieras cada día, por partes o los 25 km en un solo día: cada tramo se guarda y se suma a tu acumulado.</p>
-<p class="muted">La inscripción es gratis con tu cuenta de OnlyClick. Cada kilómetro cuenta una sola vez. Nadie ve los resultados de los demás hasta que cierre el reto el sábado 2 de enero a las 11:59 p.m.; ahí se revelan las posiciones. Ajuste de bajada por tramo: los primeros 15 m de desnivel neto son gratis; después se suman 0.4 s por metro extra.</p>
+<p class="muted">La inscripción es gratis con tu cuenta de OnlyClick. Cada kilómetro cuenta una sola vez. Nadie ve los resultados de los demás hasta que cierre el reto el sábado 2 de enero a las 11:59 p.m.; ahí se revelan las posiciones. Ajuste de bajada por tramo: los primeros 15 m de desnivel neto son gratis; después se suman 0.4 s por metro extra. ¿Corres en caminadora? Elige «Caminadora sin GPS» al iniciar tu tramo: el celular cuenta tus pasos y estima la distancia con tu estatura.</p>
 <p id="windowMsg" style="font-weight:800"></p>
 </div>
 
@@ -114,14 +120,34 @@ a{color:#3ddc84;font-weight:700}
 
 <div id="runCard" class="card hidden">
 <h2>Correr un tramo</h2>
-<div class="grid">
+<div id="runSetup">
+<p style="font-weight:800;margin:6px 0">¿Dónde vas a correr?</p>
+<div class="choiceGrid">
+<button id="modeGpsBtn" type="button" class="choiceBtn">🌤️ En la calle<small>Con GPS, como siempre</small></button>
+<button id="modeTreadBtn" type="button" class="choiceBtn sec">🏃 Caminadora<small>Sin GPS, contando pasos</small></button>
+</div>
+<div id="treadSetup" class="hidden">
+<p style="font-weight:800;margin:16px 0 6px">¿Dónde llevas el celular?</p>
+<div class="choiceGrid3">
+<button type="button" class="choiceBtn" data-carry="hand">✋ En la mano<small>Recomendado · más preciso</small></button>
+<button type="button" class="choiceBtn sec" data-carry="pocket">🩳 Bolsa del short<small>Precisión media</small></button>
+<button type="button" class="choiceBtn sec" data-carry="armband">💪 Brazalete<small>Precisión media-alta</small></button>
+</div>
+<label for="heightCm">Tu estatura en centímetros</label>
+<input id="heightCm" inputmode="numeric" autocomplete="off" placeholder="Ej. 170">
+<p id="strideInfo" class="muted"></p>
+<p class="muted">Sin GPS el celular cuenta tus pasos con su sensor de movimiento y estima la distancia: pasos × tu zancada. Es una estimación, puede variar un poco contra lo que marca la caminadora. No apoyes el celular en la caminadora: si no se mueve contigo, no cuenta pasos.</p>
+</div>
+</div>
+<div class="grid" style="margin-top:14px">
 <div><b id="runDist">0.00</b><span>km del tramo</span></div>
 <div><b id="runTime">0:00</b><span>tiempo</span></div>
 <div><b id="runPace">—</b><span>ritmo /km</span></div>
 </div>
+<p id="runStepsWrap" class="hidden" style="text-align:center;font-size:17px;font-weight:800;margin:10px 0 0">👣 <span id="runSteps">0</span> pasos</p>
 <p id="gpsInfo" style="text-align:center;font-size:13px;color:#b9e7cd">GPS: buscando señal…</p>
-<div id="gpsAlert" class="gpsalert hidden"><b>⚠️ NO ESTAMOS RECIBIENDO TU GPS</b><span>Tu distancia no está avanzando. Revisa que el permiso de ubicación esté activado para esta app, deja el GPS encendido, no bloquees el teléfono y sal a cielo abierto.</span></div>
-<div class="warn">⚠️ No apagues la pantalla. Déjala encendida y guarda el celular en el brazo o la bolsa con la pantalla prendida.</div>
+<div id="gpsAlert" class="gpsalert hidden"><b id="gpsAlertTitle">⚠️ NO ESTAMOS RECIBIENDO TU GPS</b><span id="gpsAlertBody">Tu distancia no está avanzando. Revisa que el permiso de ubicación esté activado para esta app, deja el GPS encendido, no bloquees el teléfono y sal a cielo abierto.</span></div>
+<div id="runWarn" class="warn">⚠️ No apagues la pantalla. Déjala encendida y guarda el celular en el brazo o la bolsa con la pantalla prendida.</div>
 <button id="startBtn">▶ Iniciar tramo</button>
 <button id="saveBtn" class="hidden">🏁 Terminar y guardar tramo</button>
 <button id="cancelBtn" class="sec hidden">Cancelar tramo (no se guarda)</button>
@@ -146,6 +172,11 @@ let state=null,authMode='login';
 // Tramo en curso
 let running=false,dist=0,anchor=null,startAlt=null,alt=null,segStartAt=null,watchId=null,wakeLock=null,timer=null;
 let lastAcc=null,lastPointAt=0,lastAdvanceAt=0,gpsAlertOn=false;
+// Modo caminadora (2026-12-28): sin GPS, pasos con acelerómetro.
+let runMode=localStorage.getItem('reto_run_mode')==='treadmill'?'treadmill':'gps';
+let carry=['hand','pocket','armband'].includes(localStorage.getItem('reto_carry'))?localStorage.getItem('reto_carry'):'hand';
+let steps=0,strideM=0,stepDetector=null,lastStepAt=0,clientSegmentId=null,lastAutoSaveAt=0;
+function sourceLabel(src){return src==='manual'?'manual':(src==='treadmill'?'caminadora':'GPS');}
 
 async function api(path,body){
  const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
@@ -200,7 +231,7 @@ function render(){
   $('myMsg').textContent=m.completed?'🎉 ¡Completaste los 25 km! Tu resultado se revela al cerrar el reto.':'';
   $('mySegments').innerHTML=m.segments&&m.segments.length?
    '<table><tr><th>Tramo</th><th>Distancia</th><th>Tiempo</th></tr>'+
-   m.segments.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+(x.distM/1000).toFixed(2)+' km</td><td>'+fmt(x.timeMs)+'</td></tr>').join('')+'</table>'
+   m.segments.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+(x.distM/1000).toFixed(2)+' km <span class="muted">('+sourceLabel(x.source)+')</span></td><td>'+fmt(x.timeMs)+'</td></tr>').join('')+'</table>'
    :'<p class="muted">Todavía no guardas ningún tramo.</p>';
   $('startBtn').disabled=!state.open||m.completed||running||!state.enrolled;
   if(!running&&!state.enrolled&&!state.closed)$('runMsg').textContent='Primero inscríbete al reto con el botón «Inscribirme gratis» de arriba.';
@@ -238,7 +269,7 @@ async function loadOwnerProgress(){
   $('ownerProgressList').innerHTML=rows.length?
    '<table style="font-size:14px"><tr><th>#</th><th>Corredor</th><th>Km</th><th>Tramos</th><th>Tiempo total</th><th>Estado</th></tr>'+
    rows.map((r,i)=>{
-    const detalle=r.segments&&r.segments.length?'<br><span class="muted" style="font-size:12px">'+r.segments.map(x=>(x.distM/1000).toFixed(2)+(x.source==='manual'?' (manual)':'')).join(' + ')+' km</span>':'';
+    const detalle=r.segments&&r.segments.length?'<br><span class="muted" style="font-size:12px">'+r.segments.map(x=>(x.distM/1000).toFixed(2)+' ('+sourceLabel(x.source)+')').join(' + ')+' km</span>':'';
     const ultimo=r.lastSegmentAt?'<br><span class="muted" style="font-size:12px">último: '+escFull(new Date(r.lastSegmentAt).toLocaleString('es-MX',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'</span>':'';
     const estado=r.completed?'🏁 Completó':(r.distM>0?'En curso':'Sin tramos');
     // Tramo manual (2026-12-28): sumar con evidencia (caminadora
@@ -430,25 +461,45 @@ $('entriesList').addEventListener('click',async ev=>{
  }catch(e){$('entryMsg').textContent=e.message;btn.disabled=false;}
 });
 
-// ---- GPS del tramo (misma lógica de virtual.html) ----
+// ---- Tramo: calle con GPS o caminadora sin GPS (2026-12-28) ----
+// En caminadora el GPS no marca nada: se cuentan pasos reales con
+// el acelerómetro (DeviceMotionEvent) y la distancia estimada es
+// pasos × zancada (estatura × 0.55, igual que en el servidor, que
+// recalcula y valida cadencia/ritmo antes de guardar).
 function hav(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lon-a.lon)*Math.PI/180;
 const x=Math.sin(dLa/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x));}
 async function lockScreen(){try{if('wakeLock' in navigator)wakeLock=await navigator.wakeLock.request('screen');}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)lockScreen();});
 function gpsInfo(){
  const el=$('gpsInfo');
+ if(runMode==='treadmill'){
+  if(!running){el.textContent='Caminadora: el celular contará tus pasos con su sensor de movimiento.';el.style.color='#b9e7cd';return;}
+  const age=Math.round((Date.now()-lastStepAt)/1000);
+  el.textContent=steps>0?('Sensor de pasos: detectando · último paso hace '+age+' s'):'Sensor de pasos: esperando tus primeros pasos…';
+  el.style.color=age>8&&Date.now()-segStartAt>10000?'#f5c542':'#b9e7cd';
+  return;
+ }
  if(lastAcc==null){el.textContent='GPS: buscando señal…';return;}
  const age=Math.round((Date.now()-lastPointAt)/1000);
  const q=lastAcc<=20?'buena':lastAcc<=50?'regular':'mala';
  el.textContent='GPS ±'+Math.round(lastAcc)+' m ('+q+')'+(age>10?' · sin señal hace '+age+' s':'');
  el.style.color=lastAcc<=50?'#b9e7cd':'#f5c542';
 }
+function maybeAutoSave(){
+ const remaining=state&&state.mine?state.mine.remainingM:25000;
+ if(dist<remaining)return;
+ // Si el guardado automático falló (red), no martillar: reintenta
+ // a los 5 s con el MISMO clientSegmentId (no duplica).
+ if(Date.now()-lastAutoSaveAt<5000)return;
+ lastAutoSaveAt=Date.now();
+ saveSegment();
+}
 function onGps(p){
  const acc=p.coords.accuracy==null?999:p.coords.accuracy;
  const t=p.timestamp||Date.now();
  lastAcc=acc;lastPointAt=Date.now();gpsInfo();
  if(p.coords.altitude!=null&&acc<=50){alt=p.coords.altitude;if(startAlt==null&&running)startAlt=alt;}
- if(!running)return;
+ if(!running||runMode!=='gps')return;
  const cur={lat:p.coords.latitude,lon:p.coords.longitude,t};
  if(!anchor){if(acc<=100)anchor=cur;return;}
  const dt=(t-anchor.t)/1000;
@@ -462,18 +513,66 @@ function onGps(p){
  if(d/dt>12){if(dt>90)anchor=cur;return;} // salto imposible
  dist+=d;anchor=cur;lastAdvanceAt=Date.now();
  // Si con este tramo completa los 25 km, se guarda solo al llegar.
- const remaining=state&&state.mine?state.mine.remainingM:25000;
- if(dist>=remaining)saveSegment();
+ maybeAutoSave();
 }
 function startGps(){
  if(watchId!=null||!navigator.geolocation)return;
  watchId=navigator.geolocation.watchPosition(onGps,
-  e=>{$('runMsg').textContent='Activa el permiso de ubicación para medir tu distancia.';if(running)showGpsAlert(true);},
+  e=>{if(runMode!=='gps')return;$('runMsg').textContent='Activa el permiso de ubicación para medir tu distancia.';if(running)showRunAlert(true);},
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 }
-function showGpsAlert(on){
+// __STEP_DETECTOR_START__
+// Detector de pasos: magnitud de la aceleración (con gravedad),
+// suavizada y comparada contra su línea base lenta; un paso es un
+// pico que sube del umbral y vuelve a bajar, con tiempo mínimo
+// entre pasos. El umbral cambia según dónde va el celular: en la
+// bolsa del short el golpe se siente menos que en la mano. Si el
+// celular está apoyado en la caminadora la señal es plana y no
+// cuenta nada (para eso es el aviso de «no detectamos pasos»).
+function createStepDetector(carry){
+ const cfg={hand:{th:2.4,minMs:280},pocket:{th:1.7,minMs:260},armband:{th:2.1,minMs:280}}[carry]||{th:2.4,minMs:280};
+ let base=null,smooth=null,above=false,lastStep=-1e9;
+ return {push(t,mag){
+  if(!isFinite(mag))return false;
+  smooth=smooth==null?mag:smooth+0.35*(mag-smooth);
+  base=base==null?smooth:base+0.02*(smooth-base);
+  const sig=smooth-base;
+  if(!above&&sig>cfg.th){above=true;return false;}
+  if(above&&sig<cfg.th*0.35){
+   above=false;
+   if(t-lastStep>=cfg.minMs){lastStep=t;return true;}
+  }
+  return false;
+ }};
+}
+// __STEP_DETECTOR_END__
+function onMotion(e){
+ if(!running||runMode!=='treadmill'||!stepDetector)return;
+ const a=e.accelerationIncludingGravity;
+ if(!a||a.x==null)return;
+ const mag=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+ if(stepDetector.push(Date.now(),mag)){
+  steps++;lastStepAt=Date.now();
+  dist=steps*strideM;
+  maybeAutoSave();
+ }
+}
+function startMotion(){window.addEventListener('devicemotion',onMotion);}
+function stopMotion(){window.removeEventListener('devicemotion',onMotion);}
+function showRunAlert(on){
  const el=$('gpsAlert');
- if(on&&!gpsAlertOn){gpsAlertOn=true;el.classList.remove('hidden');try{if(navigator.vibrate)navigator.vibrate([200,100,200]);}catch(e){}}
+ if(on&&!gpsAlertOn){
+  gpsAlertOn=true;
+  if(runMode==='treadmill'){
+   $('gpsAlertTitle').textContent='⚠️ NO ESTAMOS DETECTANDO TUS PASOS';
+   $('gpsAlertBody').textContent='Tu distancia no está avanzando. Lleva el celular en la mano, en la bolsa del short o en brazalete — no apoyado en la caminadora — y no bloquees la pantalla.';
+  }else{
+   $('gpsAlertTitle').textContent='⚠️ NO ESTAMOS RECIBIENDO TU GPS';
+   $('gpsAlertBody').textContent='Tu distancia no está avanzando. Revisa que el permiso de ubicación esté activado para esta app, deja el GPS encendido, no bloquees el teléfono y sal a cielo abierto.';
+  }
+  el.classList.remove('hidden');
+  try{if(navigator.vibrate)navigator.vibrate([200,100,200]);}catch(e){}
+ }
  if(!on&&gpsAlertOn){gpsAlertOn=false;el.classList.add('hidden');}
 }
 function tick(){
@@ -482,40 +581,122 @@ function tick(){
  $('runDist').textContent=(dist/1000).toFixed(2);
  $('runTime').textContent=fmt(el);
  $('runPace').textContent=dist>=50?fmt(el/(dist/1000)):'—';
+ if(runMode==='treadmill')$('runSteps').textContent=steps.toLocaleString('es-MX');
  gpsInfo();
  const now=Date.now();
- const sinPuntos=now-lastPointAt>20000;
- const sinAvance=now-lastAdvanceAt>20000&&(lastAcc==null||lastAcc>50||sinPuntos);
- showGpsAlert(sinPuntos||sinAvance);
+ if(runMode==='treadmill'){
+  // Gracia de 10 s al arrancar; después, 8 s sin pasos = aviso.
+  showRunAlert(now-segStartAt>10000&&now-lastStepAt>8000);
+ }else{
+  const sinPuntos=now-lastPointAt>20000;
+  const sinAvance=now-lastAdvanceAt>20000&&(lastAcc==null||lastAcc>50||sinPuntos);
+  showRunAlert(sinPuntos||sinAvance);
+ }
 }
 function setRunUi(){
  $('startBtn').classList.toggle('hidden',running);
  $('saveBtn').classList.toggle('hidden',!running);
  $('cancelBtn').classList.toggle('hidden',!running);
+ $('runSetup').classList.toggle('hidden',running);
+ $('runStepsWrap').classList.toggle('hidden',!(running&&runMode==='treadmill'));
 }
-$('startBtn').onclick=()=>{
+function heightValue(){
+ const h=Number(String($('heightCm').value||'').trim().replace(',','.'));
+ return Number.isFinite(h)&&h>=120&&h<=220?h:null;
+}
+function updateStrideInfo(){
+ const h=heightValue();
+ $('strideInfo').textContent=h
+  ?'Tu zancada estimada: '+((h/100)*0.55).toFixed(2)+' m por paso. Cada 1,000 pasos ≈ '+((h/100)*0.55).toFixed(2)+' km.'
+  :'Escribe tu estatura (120 a 220 cm) para estimar tu zancada.';
+}
+function setRunMode(mode){
+ if(running)return;
+ runMode=mode==='treadmill'?'treadmill':'gps';
+ localStorage.setItem('reto_run_mode',runMode);
+ $('modeGpsBtn').className='choiceBtn'+(runMode==='gps'?' sel':' sec');
+ $('modeTreadBtn').className='choiceBtn'+(runMode==='treadmill'?' sel':' sec');
+ $('treadSetup').classList.toggle('hidden',runMode!=='treadmill');
+ $('runWarn').textContent=runMode==='treadmill'
+  ?'⚠️ No apagues la pantalla ni apoyes el celular en la caminadora. Llévalo en la mano, en la bolsa del short o en brazalete, con la pantalla encendida.'
+  :'⚠️ No apagues la pantalla. Déjala encendida y guarda el celular en el brazo o la bolsa con la pantalla prendida.';
+ $('startBtn').textContent=runMode==='treadmill'?'▶ Iniciar tramo en caminadora':'▶ Iniciar tramo';
+ gpsInfo();
+}
+function setCarry(c){
+ if(running)return;
+ carry=['hand','pocket','armband'].includes(c)?c:'hand';
+ localStorage.setItem('reto_carry',carry);
+ document.querySelectorAll('[data-carry]').forEach(btn=>{
+  btn.className='choiceBtn'+(btn.getAttribute('data-carry')===carry?' sel':' sec');
+ });
+}
+$('modeGpsBtn').onclick=()=>setRunMode('gps');
+$('modeTreadBtn').onclick=()=>setRunMode('treadmill');
+document.querySelectorAll('[data-carry]').forEach(btn=>{
+ btn.onclick=()=>setCarry(btn.getAttribute('data-carry'));
+});
+$('heightCm').addEventListener('input',()=>{
+ const h=heightValue();
+ if(h)localStorage.setItem('reto_height_cm',String(h));
+ updateStrideInfo();
+});
+function newClientSegmentId(){
+ try{
+  if(window.crypto&&crypto.randomUUID)return crypto.randomUUID().replace(/-/g,'');
+ }catch(e){}
+ return 'seg'+Date.now().toString(36)+Math.random().toString(36).slice(2,14);
+}
+$('startBtn').onclick=async()=>{
+ if(runMode==='treadmill'){
+  const h=heightValue();
+  if(!h){$('runMsg').textContent='Escribe tu estatura en centímetros (ej. 170) para estimar tu zancada.';$('heightCm').focus();return;}
+  if(typeof DeviceMotionEvent==='undefined'){
+   $('runMsg').textContent='Este celular no deja contar pasos desde la página. Corre en la calle con GPS o mándale tu evidencia a Orlan para que te sume el tramo.';
+   return;
+  }
+  // iPhone/iPad pide permiso explícito para el sensor de movimiento.
+  if(typeof DeviceMotionEvent.requestPermission==='function'){
+   try{
+    const r=await DeviceMotionEvent.requestPermission();
+    if(r!=='granted'){$('runMsg').textContent='Sin permiso del sensor de movimiento no podemos contar tus pasos. Actívalo y vuelve a picar «Iniciar tramo en caminadora».';return;}
+   }catch(e){$('runMsg').textContent='No se pudo pedir el permiso del sensor de movimiento. Vuelve a intentarlo.';return;}
+  }
+  strideM=(h/100)*0.55;
+  steps=0;stepDetector=createStepDetector(carry);
+ }
  dist=0;anchor=null;startAlt=alt;segStartAt=Date.now();
- lastPointAt=Date.now();lastAdvanceAt=Date.now();
- running=true;setRunUi();lockScreen();startGps();
- $('runMsg').textContent='Tramo en curso. Al terminar pica «Terminar y guardar tramo».';
+ lastPointAt=Date.now();lastAdvanceAt=Date.now();lastStepAt=Date.now();
+ clientSegmentId=newClientSegmentId();lastAutoSaveAt=0;
+ running=true;setRunUi();lockScreen();
+ if(runMode==='treadmill')startMotion();else startGps();
+ $('runDist').textContent='0.00';$('runTime').textContent='0:00';$('runPace').textContent='—';$('runSteps').textContent='0';
+ $('runMsg').textContent=runMode==='treadmill'
+  ?'Tramo en caminadora en curso: contando tus pasos. Al terminar pica «Terminar y guardar tramo».'
+  :'Tramo en curso. Al terminar pica «Terminar y guardar tramo».';
  timer=setInterval(tick,500);tick();
 };
 $('cancelBtn').onclick=()=>{
  if(!confirm('¿Cancelar este tramo? No se guarda nada.'))return;
- running=false;clearInterval(timer);showGpsAlert(false);setRunUi();render();
+ running=false;clearInterval(timer);stopMotion();showRunAlert(false);setRunUi();render();
 };
 let saving=false;
 async function saveSegment(){
  if(!running||saving)return;
- if(dist<100){alert('El tramo lleva menos de 100 m. Sigue corriendo o cancélalo.');return;}
+ if(dist<100){alert(runMode==='treadmill'?'El tramo lleva menos de 100 m estimados. Sigue corriendo o cancélalo.':'El tramo lleva menos de 100 m. Sigue corriendo o cancélalo.');return;}
  saving=true;
  const endedAt=Date.now();
- const dropM=(startAlt!=null&&alt!=null)?Math.max(0,startAlt-alt):0;
+ const payload=runMode==='treadmill'
+  ?{source:'treadmill',distM:Math.round(dist),timeMs:endedAt-segStartAt,steps,heightCm:heightValue(),carry,clientSegmentId,startedAt:segStartAt,endedAt}
+  :{distM:Math.round(dist),timeMs:endedAt-segStartAt,dropM:Math.round((startAlt!=null&&alt!=null)?Math.max(0,startAlt-alt):0),clientSegmentId,startedAt:segStartAt,endedAt};
  try{
-  const j=await api('/api/virtual-challenge-segment',{distM:Math.round(dist),timeMs:endedAt-segStartAt,dropM:Math.round(dropM),startedAt:segStartAt,endedAt});
-  running=false;clearInterval(timer);showGpsAlert(false);setRunUi();
+  const j=await api('/api/virtual-challenge-segment',payload);
+  running=false;clearInterval(timer);stopMotion();showRunAlert(false);setRunUi();
   state=j;render();
-  $('runMsg').textContent='✅ Tramo guardado: '+(j.saved.distM/1000).toFixed(2)+' km'+(j.saved.trimmed?' (se recortó a lo que te faltaba para los 25 km)':'')+'. Llevas '+(j.mine.distM/1000).toFixed(2)+' km acumulados.';
+  $('runMsg').textContent='✅ Tramo guardado: '+(j.saved.distM/1000).toFixed(2)+' km'
+   +(j.saved.source==='treadmill'?' en caminadora ('+steps.toLocaleString('es-MX')+' pasos)':'')
+   +(j.saved.trimmed?' (se recortó a lo que te faltaba para los 25 km)':'')
+   +'. Llevas '+(j.mine.distM/1000).toFixed(2)+' km acumulados.';
  }catch(e){alert(e.message);}
  saving=false;
 }
@@ -563,5 +744,9 @@ $('certBtn').onclick=()=>{
 };
 
 setAuthMode('login');
+$('heightCm').value=localStorage.getItem('reto_height_cm')||'170';
+setCarry(carry);
+setRunMode(runMode);
+updateStrideInfo();
 load();
 </script></body></html>
