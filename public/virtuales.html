@@ -26,6 +26,12 @@ tr.me{background:#123524;font-weight:800}
 .hidden{display:none}.muted{color:#b9e7cd}
 a{color:#3ddc84;font-weight:700}
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.modalBack{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:14px}
+.modalBox{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:#0d2016;border:2px solid #2fbf71;border-radius:18px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.modalBox h2{margin-top:0}.modalActions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.manualSummary{background:#123524;border:1px solid #2fbf71;border-radius:12px;padding:12px;line-height:1.5}
+.manualError{color:#ffb3b3;font-weight:800;min-height:24px}
+@media(min-width:640px){.modalBack{align-items:center}}
 </style></head><body><div class="wrap">
 <p><a href="/">← Volver a OnlyClick Carreras</a></p>
 <h1>🏃 Carreras virtuales — Only Dust</h1>
@@ -55,6 +61,26 @@ a{color:#3ddc84;font-weight:700}
 <div id="ownerProgressList"><p class="muted">Cargando avances…</p></div>
 <button id="ownerProgressRefresh" class="sec">Actualizar avances</button>
 <p id="ownerProgressMsg" class="muted"></p>
+</div>
+
+<div id="manualModal" class="modalBack hidden" role="dialog" aria-modal="true" aria-labelledby="manualTitle">
+<div class="modalBox">
+<h2 id="manualTitle">Agregar tramo manual</h2>
+<p class="muted">Para evidencia de caminadora u otro tramo sin GPS. Revisa los datos antes de guardar.</p>
+<p style="font-size:19px"><b>Corredor:</b> <span id="manualName"></span></p>
+<p id="manualCurrent" class="muted"></p>
+<label for="manualKm">Kilómetros de la evidencia</label>
+<input id="manualKm" inputmode="decimal" autocomplete="off" placeholder="Ej. 7.50">
+<label for="manualTime">Tiempo</label>
+<input id="manualTime" inputmode="numeric" autocomplete="off" placeholder="Ej. 45:24 o 1:05:30">
+<p class="muted">Escríbelo como minutos:segundos o hh:mm:ss.</p>
+<div id="manualSummary" class="manualSummary hidden"></div>
+<p id="manualError" class="manualError" role="alert"></p>
+<div class="modalActions">
+<button id="manualCancel" type="button" class="sec">Cancelar</button>
+<button id="manualSave" type="button">Revisar y guardar</button>
+</div>
+</div>
 </div>
 
 <div id="authCard" class="card hidden">
@@ -228,9 +254,12 @@ async function loadOwnerProgress(){
 $('ownerProgressRefresh').onclick=()=>{$('ownerProgressMsg').textContent='';loadOwnerProgress();};
 
 // ---- Tramo manual (solo dueño, 2026-12-28) ----
-// Para evidencia de caminadora u otro tramo sin GPS: pide km y
-// tiempo, confirma mostrando nombre/km/tiempo y el servidor lo
-// suma igual que un tramo GPS (recortado a 25 km, marcado manual).
+// Para evidencia de caminadora u otro tramo sin GPS. Se captura en
+// un formulario dentro de la página (sin prompt/confirm del
+// navegador, que algunos navegadores cancelan): primero se revisa
+// el resumen y luego se confirma el guardado en el mismo modal.
+// El servidor lo suma igual que un tramo GPS (recortado a 25 km,
+// marcado manual).
 function parseManualTime(t){
  const p=String(t||'').trim().split(':').map(x=>x.trim());
  if(p.length<2||p.length>3||p.some(x=>!/^\d+$/.test(x)))return null;
@@ -240,33 +269,96 @@ function parseManualTime(t){
  const ms=((h*60+m)*60+s)*1000;
  return ms>0?ms:null;
 }
-$('ownerProgressList').addEventListener('click',async ev=>{
+let manualRow=null,manualPending=null,manualSaving=false;
+function manualValues(){
+ const km=Number(String($('manualKm').value||'').trim().replace(',','.'));
+ if(!Number.isFinite(km)||km<0.1)return{error:'Esos km no se entienden. Escríbelos como 5 o 5.25 (mínimo 0.10 km).'};
+ if(km>30)return{error:'Un tramo no puede pasar de 30 km. Revisa la evidencia.'};
+ const timeMs=parseManualTime($('manualTime').value);
+ if(!timeMs)return{error:'Ese tiempo no se entiende. Escríbelo como minutos:segundos (ej. 45:24) o hh:mm:ss (ej. 1:05:30).'};
+ return{km,distM:Math.round(km*1000),timeMs};
+}
+function resetManualConfirm(){
+ manualPending=null;
+ $('manualSummary').classList.add('hidden');
+ $('manualSummary').innerHTML='';
+ $('manualSave').textContent='Revisar y guardar';
+}
+function openManual(row){
+ manualRow=row;
+ $('manualName').textContent=row.name;
+ $('manualCurrent').textContent='Lleva '+(row.distM/1000).toFixed(2)+' km de 25 km.';
+ $('manualKm').value='';
+ $('manualTime').value='';
+ $('manualError').textContent='';
+ resetManualConfirm();
+ $('manualModal').classList.remove('hidden');
+ setTimeout(()=>$('manualKm').focus(),50);
+}
+function closeManual(){
+ if(manualSaving)return;
+ manualRow=null;
+ resetManualConfirm();
+ $('manualModal').classList.add('hidden');
+}
+$('ownerProgressList').addEventListener('click',ev=>{
  const btn=ev.target.closest('[data-manual-user]');
  if(!btn)return;
  const row=ownerRows.find(r=>Number(r.userId)===Number(btn.getAttribute('data-manual-user')));
- if(!row)return;
- const kmTxt=prompt('Agregar tramo manual a '+row.name+'\n\n¿Cuántos km dice la evidencia? Ej. 5 o 5.25');
- if(kmTxt==null)return;
- const km=Number(String(kmTxt).trim().replace(',','.'));
- if(!Number.isFinite(km)||km<0.1){alert('Esos km no se entienden. Escríbelos como 5 o 5.25 (mínimo 0.10 km).');return;}
- const timeTxt=prompt('¿En cuánto tiempo lo corrió '+row.name+'?\n\nEscríbelo como minutos:segundos (ej. 32:10) o hh:mm:ss (ej. 1:05:30)');
- if(timeTxt==null)return;
- const timeMs=parseManualTime(timeTxt);
- if(!timeMs){alert('Ese tiempo no se entiende. Escríbelo como minutos:segundos (ej. 32:10) o hh:mm:ss (ej. 1:05:30).');return;}
- const distM=Math.round(km*1000);
- const countedM=Math.min(distM,row.remainingM);
- const nuevoKm=((row.distM+countedM)/1000).toFixed(2);
- const recorte=countedM<distM?'\nOjo: solo le faltan '+(row.remainingM/1000).toFixed(2)+' km, así que se le suman '+(countedM/1000).toFixed(2)+' km y completa los 25 km.':'';
- if(!confirm('¿Agregar este tramo manual?\n\nCorredor: '+row.name+'\nDistancia: '+km.toFixed(2)+' km\nTiempo: '+fmt(timeMs)+'\nLleva '+(row.distM/1000).toFixed(2)+' km y quedaría en '+nuevoKm+' km.'+recorte))return;
- btn.disabled=true;
+ if(row)openManual(row);
+});
+$('manualCancel').onclick=closeManual;
+$('manualModal').addEventListener('click',ev=>{if(ev.target===$('manualModal'))closeManual();});
+document.addEventListener('keydown',ev=>{
+ if(ev.key==='Escape'&&!$('manualModal').classList.contains('hidden'))closeManual();
+});
+['manualKm','manualTime'].forEach(id=>{
+ $(id).addEventListener('input',()=>{
+  $('manualError').textContent='';
+  resetManualConfirm();
+ });
+ $(id).addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();$('manualSave').click();}});
+});
+$('manualSave').onclick=async()=>{
+ if(!manualRow||manualSaving)return;
+ const v=manualValues();
+ if(v.error){$('manualError').textContent=v.error;resetManualConfirm();return;}
+ // Primer toque: resumen de confirmación en la misma página.
+ if(!manualPending){
+  const countedM=Math.min(v.distM,manualRow.remainingM);
+  const nuevoKm=((manualRow.distM+countedM)/1000).toFixed(2);
+  const recorte=countedM<v.distM?'<br><b>Ojo:</b> solo le faltan '+(manualRow.remainingM/1000).toFixed(2)+' km, así que se le suman '+(countedM/1000).toFixed(2)+' km y completa los 25 km.':'';
+  manualPending=v;
+  $('manualSummary').innerHTML='<b>¿Agregar este tramo manual?</b><br>Corredor: '+escFull(manualRow.name)+'<br>Distancia: '+v.km.toFixed(2)+' km<br>Tiempo: '+fmt(v.timeMs)+'<br>Lleva '+(manualRow.distM/1000).toFixed(2)+' km y quedaría en '+nuevoKm+' km.'+recorte;
+  $('manualSummary').classList.remove('hidden');
+  $('manualSave').textContent='Sí, guardar tramo';
+  $('manualError').textContent='';
+  return;
+ }
+ // Segundo toque: guarda con los valores ya confirmados.
+ manualSaving=true;
+ $('manualSave').disabled=true;
+ $('manualCancel').disabled=true;
+ $('manualSave').textContent='Guardando…';
  try{
-  const j=await api('/api/virtual-challenge-manual-segment',{userId:row.userId,distM,timeMs});
+  const j=await api('/api/virtual-challenge-manual-segment',{userId:manualRow.userId,distM:manualPending.distM,timeMs:manualPending.timeMs});
+  manualSaving=false;
+  $('manualSave').disabled=false;
+  $('manualCancel').disabled=false;
+  closeManual();
   // load() refresca también «Tu avance» si el tramo fue para ti, y
   // de paso recarga esta lista de avances.
   await load();
   $('ownerProgressMsg').textContent='✅ '+(j.message||'Tramo manual agregado.');
- }catch(e){$('ownerProgressMsg').textContent=e.message;btn.disabled=false;}
-});
+  $('ownerProgressCard').scrollIntoView({behavior:'smooth'});
+ }catch(e){
+  manualSaving=false;
+  $('manualSave').disabled=false;
+  $('manualCancel').disabled=false;
+  $('manualSave').textContent='Sí, guardar tramo';
+  $('manualError').textContent=e.message;
+ }
+};
 
 // ---- Cuenta OnlyClick (misma sesión del sitio: onlyclick_token) ----
 function setAuthMode(mode){

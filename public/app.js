@@ -6800,9 +6800,21 @@ async function loadPhotographer() {
   //    en el teléfono. El número siempre queda editable antes de subir.
   let upRows = [];
   let ocrWorker = null;
+  let ocrLibPromise = null;
+  function loadTesseract() {
+    if (typeof Tesseract !== 'undefined') return Promise.resolve();
+    if (!ocrLibPromise) ocrLibPromise = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+      sc.onload = () => resolve();
+      sc.onerror = () => { ocrLibPromise = null; reject(new Error('No se pudo cargar el lector de dorsales. Revisa tu conexión e inténtalo de nuevo.')); };
+      document.head.appendChild(sc);
+    });
+    return ocrLibPromise;
+  }
   async function getOcrWorker() {
     if (ocrWorker) return ocrWorker;
-    if (typeof Tesseract === 'undefined') throw new Error('No se pudo cargar el lector de dorsales. Revisa tu conexión e inténtalo de nuevo.');
+    await loadTesseract();
     ocrWorker = await Tesseract.createWorker('eng');
     await ocrWorker.setParameters({ tessedit_char_whitelist: '0123456789' });
     return ocrWorker;
