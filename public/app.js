@@ -1018,6 +1018,94 @@ function applyCrossLinkTab() {
   syncHeaderH();
   window.addEventListener('resize', syncHeaderH);
 }
+// Asistente flotante (2026-12-28, Orlan aprobó la muestra): monito
+// camarita dorada con tenis en la esquina inferior derecha, saluda con
+// globito y al picarlo abre menú de botones a las secciones reales.
+// Sin IA: texto y destinos fijos, costo cero. Sale en la principal y
+// en carreras; NO en tiendas de fotógrafo (vitrina propia).
+function initOcAssistant() {
+  if (document.getElementById('ocAssistant') || isStoreHost()) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'ocAssistant';
+  let bubbleHidden = false;
+  try { bubbleHidden = sessionStorage.getItem('ocAssistantBubble') === 'hidden'; } catch (_) {}
+  wrap.innerHTML = `
+    <div class="oc-assistant-menu" id="ocAssistantMenu" role="menu" aria-label="Asistente OnlyClick">
+      <h3>¿Qué quieres hacer?</h3>
+      <button type="button" data-oc-go="fotos">📸 Buscar mis fotos</button>
+      <button type="button" data-oc-go="carrera">🏃 Inscribirme a una carrera</button>
+      <button type="button" data-oc-go="resultados">🏅 Ver resultados</button>
+      <button type="button" data-oc-go="virtuales">🌐 Carreras virtuales</button>
+      <button type="button" data-oc-go="fotografo">📷 Soy fotógrafo</button>
+      <button type="button" data-oc-go="viendo">👀 Solo estoy viendo</button>
+    </div>
+    ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble">¡Hola! Soy tu asistente. ¿En qué puedo ayudarte hoy?<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
+    <button type="button" class="oc-assistant-monito" id="ocAssistantMonito" aria-label="Abrir asistente OnlyClick" aria-expanded="false" aria-controls="ocAssistantMenu">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <path d="M22 78 L18 90" stroke="#8a6d1c" stroke-width="6" stroke-linecap="round"/>
+        <path d="M78 78 L82 90" stroke="#8a6d1c" stroke-width="6" stroke-linecap="round"/>
+        <ellipse cx="15" cy="93" rx="11" ry="5.5" fill="#1f9d57"/>
+        <ellipse cx="85" cy="93" rx="11" ry="5.5" fill="#1f9d57"/>
+        <path d="M16 92 h20 M64 92 h20" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+        <path d="M18 58 Q6 62 8 72" stroke="#8a6d1c" stroke-width="6" fill="none" stroke-linecap="round"/>
+        <g class="oc-assistant-arm-wave">
+          <path d="M82 54 Q95 46 94 32" stroke="#8a6d1c" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <circle cx="94" cy="29" r="6" fill="#f3d97a"/>
+        </g>
+        <rect x="36" y="14" width="28" height="12" rx="5" fill="#b8860b"/>
+        <rect x="14" y="24" width="72" height="56" rx="14" fill="#d4af37" stroke="#8a6d1c" stroke-width="3"/>
+        <rect x="14" y="24" width="72" height="13" rx="6" fill="#e3c15a"/>
+        <circle cx="50" cy="59" r="17" fill="#141414" stroke="#fff3c4" stroke-width="4"/>
+        <circle cx="50" cy="59" r="9" fill="#2b4c7e"/>
+        <circle cx="46" cy="55" r="3.2" fill="#bfe3ff"/>
+        <circle class="oc-assistant-eye" cx="33" cy="45" r="4" fill="#141414"/>
+        <circle class="oc-assistant-eye" cx="67" cy="45" r="4" fill="#141414"/>
+        <circle cx="24" cy="33" r="4.5" fill="#fff3c4"/>
+        <circle cx="76" cy="33" r="3" fill="#b91c1c"/>
+      </svg>
+    </button>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('oc-assistant-on');
+  const menu = wrap.querySelector('#ocAssistantMenu');
+  const monito = wrap.querySelector('#ocAssistantMonito');
+  const bubble = wrap.querySelector('#ocAssistantBubble');
+  const setOpen = (open) => {
+    menu.classList.toggle('open', open);
+    monito.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && bubble) bubble.style.display = 'none';
+  };
+  monito.onclick = () => setOpen(!menu.classList.contains('open'));
+  const bubbleX = wrap.querySelector('#ocAssistantBubbleX');
+  if (bubbleX) bubbleX.onclick = () => {
+    if (bubble) bubble.remove();
+    try { sessionStorage.setItem('ocAssistantBubble', 'hidden'); } catch (_) {}
+  };
+  document.addEventListener('click', (e) => {
+    if (menu.classList.contains('open') && !wrap.contains(e.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+  wrap.querySelectorAll('[data-oc-go]').forEach((b) => {
+    b.onclick = () => {
+      const go = b.dataset.ocGo;
+      setOpen(false);
+      if (go === 'viendo') return;
+      if (go === 'fotos') {
+        if (isCarrerasHost()) { location.href = fotosUrl(); return; }
+        showView('home'); openSearchModal('bib'); return;
+      }
+      if (go === 'carrera') {
+        if (isCarrerasHost()) { showView('calendar'); window.scrollTo(0, 0); return; }
+        location.href = carrerasUrl(); return;
+      }
+      if (go === 'resultados') { showView('tiempos'); window.scrollTo(0, 0); return; }
+      if (go === 'virtuales') { location.href = carrerasUrl() + '/virtuales.html'; return; }
+      if (go === 'fotografo') {
+        if (isCarrerasHost()) { location.href = fotosUrl() + '/?unirme=1'; return; }
+        goToPhotographerForm();
+      }
+    };
+  });
+}
 // Etiqueta de rol según la página: en carreras el fotógrafo trabaja
 // como deportista (su panel vive en la principal) y el dueño se dice
 // dueño, no fotógrafo.
@@ -8125,6 +8213,7 @@ $('#session').addEventListener('click', (e) => { if (e.target.closest && e.targe
 // quién tiene la sesión (setActiveCart corre dentro de refreshAuth).
 applyCarrerasIdentity();
 if (!isCarrerasHost()) { applyCrossLinkTab(); ensureStoreMode(); }
+initOcAssistant();
 // En carreras la vista inicial se fija DE INMEDIATO, antes de resolver
 // la sesión: calendario siempre (ver carrerasInitialView). Así ni un
 // ?fbclid= de Facebook ni una sesión guardada dejan el hero de fotos
