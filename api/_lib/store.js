@@ -144,6 +144,17 @@ const fileStore = {
   // una sola pasada, en vez de una consulta por evento (N+1).
   async listAllParticipants() { return (loadDb().eventPhotographers || []).slice(); },
   async getParticipant(eventId, photographerId) { return (loadDb().eventPhotographers || []).find(x => x.eventId === Number(eventId) && x.photographerId === Number(photographerId)) || null; },
+  // Precio de paquete del fotógrafo en el evento (2026-12-29): null =
+  // no ofrece paquete. Crea la fila si no existe (creador sin fila) con
+  // el precio de foto que se pase, sin pisar el precio de foto guardado.
+  async setParticipantPackagePrice(eventId, photographerId, packagePriceMxn, fallbackPriceMxn) {
+    const db = loadDb();
+    if (!db.eventPhotographers) db.eventPhotographers = [];
+    let row = db.eventPhotographers.find(x => x.eventId === Number(eventId) && x.photographerId === Number(photographerId));
+    if (!row) { row = { eventId: Number(eventId), photographerId: Number(photographerId), priceMxn: fallbackPriceMxn, joinedAt: new Date().toISOString() }; db.eventPhotographers.push(row); }
+    row.packagePriceMxn = packagePriceMxn;
+    saveDb(db); return row;
+  },
   async listJoinedEventIds(photographerId) { return (loadDb().eventPhotographers || []).filter(x => x.photographerId === Number(photographerId)).map(x => x.eventId); },
   // ---- Sugerir evento + álbum oficial (2026-12-13) ----
   async createEventSuggestion(s) { const db = loadDb(); if (!db.eventSuggestions) db.eventSuggestions = []; const row = { id: nextId(db, 'eventSuggestion'), status: 'pending', eventId: null, createdAt: new Date().toISOString(), reviewedAt: null, ...s }; db.eventSuggestions.push(row); saveDb(db); return row; },
@@ -889,7 +900,11 @@ function mapTimingEvent(r) { return r ? { id: r.id, ownerId: r.owner_id, name: r
 function mapTimingRunner(r) { return r ? { id: r.id, eventId: r.event_id, bib: Number(r.bib), name: r.name || '', gender: String(r.gender || '').toUpperCase(), age: r.age != null ? Number(r.age) : null, category: r.category || '', phone: r.phone || '', createdAt: r.created_at } : null; }
 function mapTimingScan(r) { return r ? { id: r.id, eventId: r.event_id, runnerId: r.runner_id != null ? Number(r.runner_id) : null, bib: Number(r.bib), finishTimeMs: r.finish_time_ms != null ? Number(r.finish_time_ms) : null, scannedAt: r.scanned_at || null, scannedBy: r.scanned_by != null ? Number(r.scanned_by) : null, createdAt: r.created_at } : null; }
 function mapOrganizerPayout(r) { return r ? { id: r.id, organizerId: r.organizer_id, raceId: r.race_id != null ? Number(r.race_id) : null, amountMxn: Number(r.amount_mxn || 0), clipFeeMxn: Number(r.clip_fee_mxn || 0), registrationsCount: Number(r.registrations_count || 0), status: r.status, receiptPath: r.receipt_path || '', createdAt: r.created_at, paidAt: r.paid_at || null } : null; }
-function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, isOfficial: !!r.is_official, createdAt: r.created_at, photoCount } : null; }
+// Fila de participante: packagePriceMxn null = ese fotógrafo no ofrece
+// paquete en el evento (si la columna aún no existe, llega undefined y
+// también queda null: sin paquete hasta correr el SQL).
+function mapParticipant(r) { return { eventId: r.event_id, photographerId: r.photographer_id, priceMxn: Number(r.price_mxn || 20), packagePriceMxn: r.package_price_mxn != null ? Number(r.package_price_mxn) : null, joinedAt: r.joined_at }; }
+function mapEvent(r, photoCount) { return r ? { id: r.id, photographerId: r.photographer_id, name: r.name, sport: r.sport, eventDate: r.event_date, location: r.location, freeMode: r.free_mode, priceMxn: Number(r.price_mxn || 20), packagePriceMxn: r.package_price_mxn != null ? Number(r.package_price_mxn) : null, coverPath: r.cover_path || '', isHidden: !!r.is_hidden, isExclusive: !!r.is_exclusive, isUpcoming: !!r.is_upcoming, isOfficial: !!r.is_official, createdAt: r.created_at, photoCount } : null; }
 function mapQualityRequest(r) { return r ? { id: r.id, userId: Number(r.user_id), photoId: Number(r.photo_id), eventId: Number(r.event_id), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, email: r.email, status: r.status || 'pending', createdAt: r.created_at, sentAt: r.sent_at || null } : null; }
 function mapEventSuggestion(r) { return r ? { id: r.id, photographerId: Number(r.photographer_id), name: r.name, sport: r.sport || 'Carrera', eventDate: r.event_date || '', location: r.location || '', status: r.status || 'pending', eventId: r.event_id != null ? Number(r.event_id) : null, createdAt: r.created_at, reviewedAt: r.reviewed_at || null } : null; }
 function mapPhoto(r) { return r ? { id: r.id, eventId: r.event_id, filename: r.filename, mimeType: r.mime_type, bibs: r.bibs || [], price: Number(r.price || 0), photographerId: r.photographer_id != null ? Number(r.photographer_id) : null, storagePath: r.storage_path, thumbPath: r.thumb_path || '', widthPx: r.width_px != null ? Number(r.width_px) : null, heightPx: r.height_px != null ? Number(r.height_px) : null, sizeKb: r.size_kb != null ? Number(r.size_kb) : null, createdAt: r.created_at } : null; }
@@ -989,7 +1004,7 @@ const supabaseStore = {
   async joinEvent(eventId, photographerId, priceMxn) {
     const { data, error } = await supabase().from('event_photographers').upsert({ event_id: eventId, photographer_id: photographerId, price_mxn: priceMxn }, { onConflict: 'event_id,photographer_id' }).select().single();
     if (error) throw new Error(error.message);
-    return { eventId: data.event_id, photographerId: data.photographer_id, priceMxn: Number(data.price_mxn || 20), joinedAt: data.joined_at };
+    return mapParticipant(data);
   },
   async leaveEvent(eventId, photographerId) {
     const { error, count } = await supabase().from('event_photographers').delete({ count: 'exact' }).eq('event_id', eventId).eq('photographer_id', photographerId);
@@ -1000,7 +1015,7 @@ const supabaseStore = {
     try {
       const { data, error } = await supabase().from('event_photographers').select().eq('event_id', eventId).order('joined_at');
       if (error) return [];
-      return (data || []).map(r => ({ eventId: r.event_id, photographerId: r.photographer_id, priceMxn: Number(r.price_mxn || 20), joinedAt: r.joined_at }));
+      return (data || []).map(mapParticipant);
     } catch (_) { return []; }
   },
   // Lote (panel rápido 2026-11-19): TODAS las filas de participantes en
@@ -1010,15 +1025,31 @@ const supabaseStore = {
     try {
       const { data, error } = await supabase().from('event_photographers').select().order('joined_at');
       if (error) return [];
-      return (data || []).map(r => ({ eventId: r.event_id, photographerId: r.photographer_id, priceMxn: Number(r.price_mxn || 20), joinedAt: r.joined_at }));
+      return (data || []).map(mapParticipant);
     } catch (_) { return []; }
   },
   async getParticipant(eventId, photographerId) {
     try {
       const { data, error } = await supabase().from('event_photographers').select().eq('event_id', eventId).eq('photographer_id', photographerId).maybeSingle();
       if (error || !data) return null;
-      return { eventId: data.event_id, photographerId: data.photographer_id, priceMxn: Number(data.price_mxn || 20), joinedAt: data.joined_at };
+      return mapParticipant(data);
     } catch (_) { return null; }
+  },
+  // Precio de paquete (2026-12-29): upsert que SOLO toca
+  // package_price_mxn; en la fila nueva price_mxn lleva el precio de
+  // foto vigente (fallback) y en conflicto PostgREST no pisa price_mxn
+  // porque no va en el payload de actualización... ojo: upsert manda
+  // todas las columnas del objeto, así que price_mxn se incluye solo
+  // cuando la fila no existe (se revisa antes) para no pisar el precio.
+  // Si la columna package_price_mxn aún no existe (falta el SQL), el
+  // error se propaga y el panel avisa en vez de fallar en silencio.
+  async setParticipantPackagePrice(eventId, photographerId, packagePriceMxn, fallbackPriceMxn) {
+    const existing = await this.getParticipant(eventId, photographerId);
+    const payload = { event_id: eventId, photographer_id: photographerId, package_price_mxn: packagePriceMxn };
+    if (!existing) payload.price_mxn = fallbackPriceMxn;
+    const { data, error } = await supabase().from('event_photographers').upsert(payload, { onConflict: 'event_id,photographer_id' }).select().single();
+    if (error) throw new Error(error.message);
+    return mapParticipant(data);
   },
   async listJoinedEventIds(photographerId) {
     try {
@@ -1307,6 +1338,7 @@ const supabaseStore = {
     if (e.isExclusive === true) ins.is_exclusive = true;
     if (e.isUpcoming === true) ins.is_upcoming = true;
     if (e.isOfficial === true) ins.is_official = true;
+    if (e.packagePriceMxn != null) ins.package_price_mxn = e.packagePriceMxn;
     let { data, error } = await supabase().from('events').insert(ins).select().single();
     if (error && /is_exclusive/i.test(error.message || '')) {
       delete ins.is_exclusive;
@@ -1337,7 +1369,12 @@ const supabaseStore = {
     if (patch.isOfficial !== undefined) p.is_official = patch.isOfficial;
     if (patch.name !== undefined) p.name = patch.name;
     if (patch.coverPath !== undefined) p.cover_path = patch.coverPath;
-    const { data } = await supabase().from('events').update(p).eq('id', id).select().single(); return mapEvent(data);
+    if (patch.packagePriceMxn !== undefined) p.package_price_mxn = patch.packagePriceMxn;
+    const { data, error } = await supabase().from('events').update(p).eq('id', id).select().single();
+    // El precio de paquete no debe fallar en silencio (p. ej. falta la
+    // columna): si el parche lo trae, el error se propaga al panel.
+    if (error && patch.packagePriceMxn !== undefined) throw new Error(error.message);
+    return mapEvent(data);
   },
   async setEventCover(id, f) {
     const ev = await this.getEvent(id);

@@ -101,6 +101,29 @@ async function photoPrice(store, p, ev) {
   }
   return eventPrice(ev);
 }
+// ---- Paquete de fotos de una persona (Orlan, 2026-12-29) ----
+// Cada fotógrafo pone SU precio de paquete por evento (misma fila de
+// participante que el precio por foto). Sin precio (null) NO se ofrece
+// paquete. Si el fotógrafo es el creador y no tiene fila, manda el
+// precio de paquete del evento. Si hay fila, su null manda: quitó su
+// paquete aunque el evento traiga uno viejo.
+const PACKAGE_MIN_PHOTOS = 3; // mínimo de fotos de la persona para ofrecerlo
+function validPackagePrice(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 1 || n > 5000) return undefined; // inválido
+  return Math.round(n * 100) / 100;
+}
+function packagePriceFrom(part, ev, photographerId) {
+  if (part) return validPackagePrice(part.packagePriceMxn) || null;
+  if (ev && photographerId != null && Number(ev.photographerId) === Number(photographerId)) return validPackagePrice(ev.packagePriceMxn) || null;
+  return null;
+}
+async function packagePriceFor(store, ev, photographerId) {
+  if (!ev || photographerId == null) return null;
+  const part = await store.getParticipant(ev.id, photographerId).catch(() => null);
+  return packagePriceFrom(part, ev, photographerId);
+}
 // ¿Puede este usuario ver/descargar esta foto gratis como fotógrafo?
 // El dueño de la página sí; el fotógrafo DE LA FOTO sí; los demás
 // fotógrafos son corredores como cualquier otro y deben comprar.
@@ -1149,6 +1172,7 @@ async function listEvents(store, user) {
       isOfficial: !!e.isOfficial || ownerIds.has(e.photographerId),
       joined: isCreator || !!myPart,
       myPrice: myPart ? Number(myPart.priceMxn) : (isCreator ? eventPrice(e) : undefined),
+      myPackagePrice: packagePriceFrom(myPart, e, user ? user.id : null),
     });
   }
   // Por si el borrado de un caducado falló, que no salga en la lista.
@@ -1236,6 +1260,7 @@ async function getEvent(store, user, eventId, query) {
     return {
       ...p, photographerId: pid, photographerName: displayNameFor(u),
       priceMxn: part ? Number(part.priceMxn) : eventPrice(ev),
+      packagePriceMxn: ev.freeMode ? null : packagePriceFrom(part, ev, pid),
       tipClabe: u ? (u.tipClabe || '') : '', tipName: displayNameFor(u),
       owned: owned.has(p.id), filePath: undefined, storagePath: undefined, thumbPath: undefined,
     };
@@ -1261,12 +1286,13 @@ async function getEvent(store, user, eventId, query) {
     tipName: photographer ? displayNameFor(photographer) : '',
     participants: partRows.map(pt => {
       const u = users.get(Number(pt.photographerId));
-      return { photographerId: Number(pt.photographerId), displayName: displayNameFor(u), photoCount: photos.filter(p => photoOwnerId(p, ev) === Number(pt.photographerId)).length, priceMxn: Number(pt.priceMxn) };
+      return { photographerId: Number(pt.photographerId), displayName: displayNameFor(u), photoCount: photos.filter(p => photoOwnerId(p, ev) === Number(pt.photographerId)).length, priceMxn: Number(pt.priceMxn), packagePriceMxn: ev.freeMode ? null : packagePriceFrom(pt.packagePriceMxn !== undefined || parts.length ? pt : null, ev, Number(pt.photographerId)) };
     }),
     isShared: parts.length > 1,
     isOfficial: !!ev.isOfficial || (photographer ? !!photographer.isOwner : false),
     isParticipant: isCreator || !!myPart,
     myPrice: myPart ? Number(myPart.priceMxn) : (isCreator ? eventPrice(ev) : null),
+    myPackagePrice: packagePriceFrom(myPart, ev, user ? user.id : null),
   } };
 }
 
@@ -1549,6 +1575,8 @@ async function searchBib(store, user, query) {
   const eventId = query.eventId ? Number(query.eventId) : null;
   const events = eventId ? [await store.getEvent(eventId)].filter(Boolean) : await store.listEvents();
   const users = new Map((await store.listPhotographers()).map(u => [u.id, u]));
+  const owned = new Set();
+  if (user) for (const d of await store.listDownloadsByUser(user.id)) owned.add(d.photoId);
   const out = [];
   for (const ev of events) {
     // Búsqueda por dorsal no devuelve fotos de álbumes ocultos (salvo al dueño).
@@ -1557,11 +1585,12 @@ async function searchBib(store, user, query) {
     if (ev.isUpcoming && !(user && user.isOwner)) continue;
     const parts = await store.listParticipants(ev.id).catch(() => []);
     const priceByPh = new Map(parts.map(pt => [Number(pt.photographerId), Number(pt.priceMxn)]));
+    const partByPh = new Map(parts.map(pt => [Number(pt.photographerId), pt]));
     for (const p of await store.listPhotos(ev.id)) {
       if ((p.bibs || []).map(normBib).includes(bib)) {
         const pid = photoOwnerId(p, ev);
         const u = pid != null ? users.get(pid) : null;
-        out.push({ ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: (pid != null && priceByPh.has(pid)) ? priceByPh.get(pid) : eventPrice(ev), tipClabe: u ? (u.tipClabe || '') : '', tipName: displayNameFor(u), filePath: undefined, storagePath: undefined, thumbPath: undefined });
+        out.push({ ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: (pid != null && priceByPh.has(pid)) ? priceByPh.get(pid) : eventPrice(ev), packagePriceMxn: ev.freeMode ? null : packagePriceFrom(pid != null ? (partByPh.get(pid) || null) : null, ev, pid), owned: owned.has(p.id), tipClabe: u ? (u.tipClabe || '') : '', tipName: displayNameFor(u), filePath: undefined, storagePath: undefined, thumbPath: undefined });
       }
     }
   }
@@ -2134,12 +2163,13 @@ async function enrichFaceMatches(store, user, ev, photos) {
   const users = new Map((await store.listPhotographers()).map(u => [u.id, u]));
   const partsRows = await store.listParticipants(ev.id).catch(() => []);
   const priceByPh = new Map(partsRows.map(pt => [Number(pt.photographerId), Number(pt.priceMxn)]));
+  const partByPh = new Map(partsRows.map(pt => [Number(pt.photographerId), pt]));
   const owned = new Set();
   if (user) for (const d of await store.listDownloadsByUser(user.id)) owned.add(d.photoId);
   return photos.map(p => {
     const pid = photoOwnerId(p, ev);
     const u = pid != null ? users.get(pid) : null;
-    return { ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: (pid != null && priceByPh.has(pid)) ? priceByPh.get(pid) : eventPrice(ev), tipClabe: u ? (u.tipClabe || '') : '', tipName: displayNameFor(u), owned: owned.has(p.id), filePath: undefined, storagePath: undefined, thumbPath: undefined };
+    return { ...p, photographerId: pid, photographerName: displayNameFor(u), eventName: ev.name, freeMode: ev.freeMode, priceMxn: (pid != null && priceByPh.has(pid)) ? priceByPh.get(pid) : eventPrice(ev), packagePriceMxn: ev.freeMode ? null : packagePriceFrom(pid != null ? (partByPh.get(pid) || null) : null, ev, pid), tipClabe: u ? (u.tipClabe || '') : '', tipName: displayNameFor(u), owned: owned.has(p.id), filePath: undefined, storagePath: undefined, thumbPath: undefined };
   });
 }
 
@@ -3368,6 +3398,143 @@ async function createCartCheckout(store, user, body) {
   return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentIds: rows.map(r => r.id), amount: totalAmount, paymentMethod, oxxoSurcharge, subtotal: totals.subtotal, discount: totals.discount, codeDiscount: totals.codeDiscount, codePercent: totals.codePercent, discountCode: discountRow ? discountRow.code : null, photoIds: toPay.map(t => t.id), alreadyPaid, packages: totals.packages, lines: totals.lines } };
 }
 
+
+// ---- Paquete de fotos de una persona (Orlan, 2026-12-29) ----
+// Oferta pura (probable sin BD): agrupa las fotos ENCONTRADAS de una
+// persona por evento+fotógrafo y dice qué paquete se ofrece. Reglas:
+// evento de pago, 3+ fotos del MISMO fotógrafo, y ese fotógrafo con
+// precio de paquete puesto. Sin precio no hay paquete. El precio es
+// completo aunque ya tenga alguna suelta comprada (sin descuento por
+// la ya comprada); si ya tiene TODAS, no se cobra otra vez.
+function packageOfferFor(photos) {
+  const groups = new Map();
+  for (const p of (photos || [])) {
+    if (!p || p.freeMode !== false) continue;
+    const pkg = validPackagePrice(p.packagePriceMxn);
+    if (!pkg) continue;
+    const key = Number(p.eventId) + ':' + Number(p.photographerId);
+    if (!groups.has(key)) groups.set(key, { eventId: Number(p.eventId), photographerId: Number(p.photographerId), photographerName: p.photographerName || '', eventName: p.eventName || '', packagePriceMxn: pkg, photoIds: [], singlesTotal: 0, ownedCount: 0 });
+    const g = groups.get(key);
+    if (g.photoIds.includes(Number(p.id))) continue;
+    g.photoIds.push(Number(p.id));
+    g.singlesTotal = Math.round((g.singlesTotal + Number(p.priceMxn || 0)) * 100) / 100;
+    if (p.owned) g.ownedCount++;
+  }
+  return [...groups.values()]
+    .filter(g => g.photoIds.length >= PACKAGE_MIN_PHOTOS)
+    .map(g => ({ ...g, count: g.photoIds.length, savings: Math.round((g.singlesTotal - g.packagePriceMxn) * 100) / 100, allOwned: g.ownedCount >= g.photoIds.length }));
+}
+
+// POST /api/checkout-create-package { eventId, photographerId, photoIds,
+// bib?, paymentMethod } — UN link de Clip por el paquete completo.
+// El precio sale de la BD (fila del fotógrafo), NUNCA del teléfono.
+// Solo entran las fotos de la lista validada: las que se suban después
+// NO se incluyen (quedan fuera de las filas de pago/descarga creadas
+// aquí). Si ya compró sueltas, el paquete se cobra COMPLETO igual; el
+// monto se reparte entre las fotos que aún no tiene para que ventas,
+// reparto y payout sumen el precio entero del paquete. Si ya tiene
+// todas, no se cobra de nuevo.
+async function createPackageCheckout(store, user, body) {
+  requireUser(user);
+  const eventId = Number(body.eventId);
+  const photographerId = Number(body.photographerId);
+  const ids = [...new Set((Array.isArray(body.photoIds) ? body.photoIds : []).map(Number).filter(Boolean))];
+  if (!Number.isInteger(eventId) || !Number.isInteger(photographerId)) throw err(400, 'Falta el evento o el fotógrafo del paquete.');
+  if (ids.length < PACKAGE_MIN_PHOTOS) throw err(400, 'El paquete es desde ' + PACKAGE_MIN_PHOTOS + ' fotos de la misma persona.');
+  if (ids.length > CART_MAX_ITEMS) throw err(400, 'El paquete no puede tener más de ' + CART_MAX_ITEMS + ' fotos.');
+  const ev = await store.getEvent(eventId);
+  if (!ev) throw err(404, 'Evento no encontrado.');
+  assertEventVisible(user, ev);
+  if (ev.isUpcoming && !(user && user.isOwner)) throw err(404, 'Este álbum aún no tiene fotos. Las fotos estarán disponibles después de la carrera.');
+  if (ev.freeMode) throw err(400, 'Ese evento es gratis: no se cobra paquete.');
+  if (user.role === 'photographer' && photographerId === user.id) throw err(400, 'No puedes comprar el paquete de tus propias fotos.');
+  const packagePrice = await packagePriceFor(store, ev, photographerId);
+  if (!packagePrice) throw err(400, 'Ese fotógrafo no ofrece paquete en este evento.');
+  // Validar foto por foto contra la BD: existe, es de este evento y es
+  // de ESTE fotógrafo (nunca se mezclan fotógrafos en un paquete).
+  const photos = [];
+  for (const id of ids) {
+    const photo = await store.getPhoto(id);
+    if (!photo) throw err(404, 'Foto no encontrada: ' + id + '.');
+    if (Number(photo.eventId) !== eventId) throw err(400, 'La foto ' + id + ' no es de este evento.');
+    if (photoOwnerId(photo, ev) !== photographerId) throw err(400, 'La foto ' + id + ' es de otro fotógrafo: el paquete es por fotógrafo.');
+    photos.push(photo);
+  }
+  // Con dorsal, el servidor comprueba que cada foto sí es de ese dorsal
+  // (la lista no puede traer fotos de otra persona). Sin dorsal (selfie)
+  // no hay forma de re-comprobar el rostro aquí: se valida evento y
+  // fotógrafo, igual que el carrito valida las fotos que el corredor
+  // eligió de sus resultados.
+  const bib = normBib(body.bib);
+  if (bib) {
+    for (const photo of photos) {
+      if (!(photo.bibs || []).map(normBib).includes(bib)) throw err(400, 'La foto ' + photo.id + ' no es del dorsal ' + bib + '.');
+    }
+  }
+  const owned = new Set();
+  for (const d of await store.listDownloadsByUser(user.id)) owned.add(d.photoId);
+  const toPay = photos.filter(ph => !owned.has(ph.id));
+  if (!toPay.length) return { status: 200, data: { paid: true, alreadyOwned: true, photoIds: ids, amount: 0, packagePriceMxn: packagePrice } };
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+  const oxxoSurcharge = oxxoSurchargeFor(paymentMethod);
+  const totalAmount = Math.round((packagePrice + oxxoSurcharge) * 100) / 100;
+  if (totalAmount > CART_MAX_TOTAL) throw err(400, 'El total ($' + totalAmount + ' MXN) supera el límite de $' + CART_MAX_TOTAL + ' MXN por pago de Clip.');
+  // Reutilizar un link pendiente idéntico (mismas fotos por desbloquear
+  // y mismo total) para no crear dos links cobrables del mismo paquete.
+  const wantKey = toPay.map(ph => ph.id).sort((a, b) => a - b).join(',');
+  const latest = await store.getLatestPaymentByUserPhoto(user.id, toPay[0].id).catch(() => null);
+  if (latest && latest.status === 'pending' && latest.clipPaymentRequestId) {
+    const rows = await store.getPaymentsByClipId(latest.clipPaymentRequestId).catch(() => []);
+    const rowKey = rows.map(r => r.photoId).sort((a, b) => a - b).join(',');
+    const rowTotal = Math.round(rows.reduce((sum, r) => sum + Number(r.amount || 0), 0) * 100) / 100;
+    if (rows.length && rows.every(r => r.status === 'pending' && r.userId === user.id) && rowKey === wantKey && rowTotal === totalAmount) {
+      try {
+        const cur = await clip.getCheckout(latest.clipPaymentRequestId);
+        if (cur && (cur.status === 'CHECKOUT_CREATED' || cur.status === 'CHECKOUT_PENDING')) {
+          return { status: 200, data: { checkoutUrl: cur.payment_request_url, paymentRequestId: cur.payment_request_id, amount: totalAmount, packagePriceMxn: packagePrice, paymentMethod, oxxoSurcharge, photoIds: ids, count: ids.length, reused: true } };
+        }
+        for (const r of rows) await store.updatePaymentStatus(r.id, { status: clipStatusToPayment(cur.status) });
+      } catch (_) { /* si Clip falla al consultar, se crea un link nuevo */ }
+    }
+  }
+  const base = publicBase();
+  const firstRef = makeCartRef(user.id, 0);
+  const phUser = await store.findUserById(photographerId).catch(() => null);
+  const created = await createClipLink({
+    amount: totalAmount,
+    paymentMethod,
+    currency: 'MXN',
+    purchase_description: ('OnlyClick: paquete de ' + ids.length + ' fotos — ' + ev.name + (phUser ? ' — ' + displayNameFor(phUser) : '')).slice(0, 255),
+    redirection_url: {
+      success: base + '/api/checkout-return?ref=' + encodeURIComponent(firstRef) + '&cart=1&package=1',
+      error: base + '/api/checkout-return?ref=' + encodeURIComponent(firstRef) + '&cart=1&package=1&result=error',
+      default: base + '/',
+    },
+    metadata: { external_reference: firstRef, customer_info: { name: user.name, email: user.email } },
+    webhook_url: webhookUrl(),
+    override_settings: { locale: 'es-MX', tip_enabled: false },
+  });
+  // Una fila por foto por desbloquear, mismo payment_request_id (igual
+  // que el carrito): al confirmarse, markPaymentPaid crea/reactiva la
+  // descarga de CADA foto de la lista y solo de esas. El precio completo
+  // se reparte en centavos exactos entre esas filas; el cargo Oxxo va
+  // en la primera con baseAmount sin cargo (no entra al reparto).
+  const amounts = splitAmount(packagePrice, toPay.length);
+  const rows = [];
+  for (let i = 0; i < toPay.length; i++) {
+    const rowSurcharge = i === 0 ? oxxoSurcharge : 0;
+    rows.push(await store.createPayment({
+      clipPaymentRequestId: created.payment_request_id,
+      externalReference: i === 0 ? firstRef : makeCartRef(user.id, i),
+      userId: user.id, photoId: toPay[i].id, eventId: ev.id,
+      amount: Math.round((amounts[i] + rowSurcharge) * 100) / 100, currency: 'MXN', status: 'pending',
+      baseAmount: rowSurcharge ? amounts[i] : null,
+      discountCodeId: null,
+    }));
+  }
+  return { status: 200, data: { checkoutUrl: created.payment_request_url, paymentRequestId: created.payment_request_id, paymentIds: rows.map(r => r.id), amount: totalAmount, packagePriceMxn: packagePrice, paymentMethod, oxxoSurcharge, photoIds: ids, count: ids.length, alreadyOwnedCount: ids.length - toPay.length } };
+}
+
 // GET /api/checkout-return?ref=...&photoId=... — Clip redirige aquí
 // después del pago. Verifica con Clip y redirige (302) al corredor.
 // NO requiere sesión: la verificación es contra Clip, no contra el token.
@@ -3376,6 +3543,7 @@ async function checkoutReturn(store, query) {
   const pid = String(query.pid || '');
   const photoId = Number(query.photoId || 0);
   const isCart = String(query.cart || '') === '1';
+  const isPackage = String(query.package || '') === '1';
   const base = publicBase();
   let payment = null;
   if (ref) payment = await store.getPaymentByExternalRef(ref);
@@ -3407,7 +3575,7 @@ async function checkoutReturn(store, query) {
   // frontend lo re-consulte y limpie el carrito al confirmarse.
   if (isCart) {
     const clipId = payment.clipPaymentRequestId;
-    const cartBack = base + '/?view=cart&pid=' + encodeURIComponent(clipId);
+    const cartBack = base + '/?view=cart&pid=' + encodeURIComponent(clipId) + (isPackage ? '&package=1' : '');
     try {
       const r = await refreshPaymentsByClipId(store, clipId);
       if (r.paid) return { status: 302, redirect: cartBack + '&paid=1', data: {} };
@@ -4770,7 +4938,7 @@ async function eventParticipants(store, user, query) {
   const list = (parts.length ? parts : [{ photographerId: ev.photographerId, priceMxn: ev.priceMxn }])
     .map(pt => {
       const u = users.get(Number(pt.photographerId));
-      return { photographerId: Number(pt.photographerId), displayName: displayNameFor(u), photoCount: photos.filter(p => photoOwnerId(p, ev) === Number(pt.photographerId)).length, priceMxn: Number(pt.priceMxn) };
+      return { photographerId: Number(pt.photographerId), displayName: displayNameFor(u), photoCount: photos.filter(p => photoOwnerId(p, ev) === Number(pt.photographerId)).length, priceMxn: Number(pt.priceMxn), packagePriceMxn: ev.freeMode ? null : packagePriceFrom(parts.length ? pt : null, ev, Number(pt.photographerId)) };
     });
   return { status: 200, data: { eventId: ev.id, participants: list, isShared: parts.length > 1 } };
 }
@@ -4810,6 +4978,32 @@ async function setMyEventPrice(store, user, body) {
   if (!part) throw err(403, 'No participas en ese evento. Únete primero.');
   const row = await store.joinEvent(ev.id, user.id, price);
   return { status: 200, data: { ok: true, priceMxn: row.priceMxn } };
+}
+
+// POST /api/set-package-price { eventId, packagePriceMxn } — cada
+// fotógrafo pone (o quita, con null/vacío) SU precio de paquete en un
+// evento. Sin precio no se ofrece paquete de sus fotos. Mismo mínimo
+// que la foto suelta ($50, dueño exento): el paquete vale más que una
+// foto, nunca menos que el mínimo de una.
+async function setPackagePrice(store, user, body) {
+  requirePhotographer(user);
+  const ev = await store.getEvent(Number(body.eventId));
+  if (!ev) throw err(404, 'Evento no encontrado.');
+  if (ev.isExclusive) throw err(400, 'Un álbum exclusivo OnlyClick no tiene precio: las fotos son gratis.');
+  if (ev.freeMode) throw err(400, 'Ese evento es gratis: no se cobra paquete.');
+  const raw = body.packagePriceMxn;
+  const price = (raw == null || raw === '') ? null : validPackagePrice(raw);
+  if (price === undefined) throw err(400, 'El precio del paquete debe ser entre $1 y $5,000 MXN, o vacío para no ofrecer paquete.');
+  if (price != null) enforceMinPrice(user, price);
+  const isCreator = ev.photographerId === user.id;
+  const part = await store.getParticipant(ev.id, user.id).catch(() => null);
+  if (!isCreator && !part) throw err(403, 'No participas en ese evento. Únete primero.');
+  // La fila de participante manda (packagePriceFor); si es el creador se
+  // sincroniza también el evento, igual que el precio por foto.
+  const fallback = part ? Number(part.priceMxn) : eventPrice(ev);
+  const row = await store.setParticipantPackagePrice(ev.id, user.id, price, fallback);
+  if (isCreator) await store.updateEvent(ev.id, { packagePriceMxn: price });
+  return { status: 200, data: { ok: true, eventId: ev.id, packagePriceMxn: row && row.packagePriceMxn !== undefined ? row.packagePriceMxn : price } };
 }
 
 // =================================================================
@@ -7609,6 +7803,7 @@ async function dispatch(route, req) {
     case 'index-photo-faces': return indexPhotoFaces(store, user, b);
     case 'checkout-create': return createCheckout(store, user, b);
     case 'checkout-create-cart': return createCartCheckout(store, user, b);
+    case 'checkout-create-package': return createPackageCheckout(store, user, b);
     case 'checkout-return': return checkoutReturn(store, req.query);
     case 'checkout-status': return checkoutStatus(store, user, b);
     case 'my-pending-payments': return myPendingPayments(store, user);
@@ -7619,6 +7814,7 @@ async function dispatch(route, req) {
     case 'list-discount-codes': return listDiscountCodes(store, user, b);
     case 'deactivate-discount-code': return deactivateDiscountCode(store, user, b);
     case 'set-event-price': return setEventPrice(store, user, b);
+    case 'set-package-price': return setPackagePrice(store, user, b);
     case 'approve-photographer': return approvePhotographer(store, user, b);
     case 'list-photographers': return listPhotographers(store, user);
     case 'create-announcement': return createAnnouncement(store, user, b);
@@ -7741,4 +7937,4 @@ async function dispatch(route, req) {
   }
 }
 
-module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, distanceIsGeneralCategory, distanceIsLegacyGeneralRange, timingCategoriesForRace, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseRegistrationsCsv, parseTimingCode, isDisabilityCategory, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
+module.exports = { dispatch, err, cartTotals, singleDiscountForPosition, splitAmount, splitSale, splitRewardSale, splitDownload, PLANS, MIN_PHOTO_PRICE_MXN, PLAN_GRACE_DAYS, PLAN_MONTH_DAYS, PLAN_PENDING_EXPIRY_DAYS, effectivePlan, activatePlan, makeReferralCode, referralLink, referralShareLink, early100ShareText, referralInviteShareText, photographerShareText, ogMetaForRef, ogMetaForEvent, DEFAULT_OG, resolveReferrer, generateRewardCoupon, maybeGrantReferralCoupon, maybeGrantEarlyCoupon, ensureEarly100Notice, rewardsCheck, getRewards, referralInfo, maybeGrantPhotographerRewards, maybeApplyFreeSale, PHOTOG_REWARD_MILESTONE, PHOTOG_REWARD_PER_BLOCK, PHOTOG_REWARD_REFERRAL_STARS, EARLY100_NOTIF_TITLE, EARLY100_NOTIF_BODY, PACKAGE_SIZE, PACKAGE_DISCOUNT, PACKAGE_MIN_PHOTOS, validPackagePrice, packagePriceFrom, packageOfferFor, SINGLE_TIERS, CART_MAX_TOTAL, CART_MAX_ITEMS, CLIP_FEE_RATE, ORLAN_FEE_RATE, PAYOUT_DUE_HOURS, ONSITE_FEE_ZONES, ONSITE_FEE_ZONE_LABELS, onsiteFeeAmountFor, makeInviteToken, inviteIsValid, INVITE_TTL_MS, displayNameFor, photoOwnerId, discountCodePrefix, makeDiscountCode, DISCOUNT_CODE_CHARS, DISCOUNT_CODE_SUFFIX_LEN, validMaxUses, validDiscountPercent, grossUpRegTotal, effectiveDistancePrice, raceCategory, categoryForDistance, normalizeCategories, distanceHasCustomCategories, distanceIsGeneralCategory, distanceIsLegacyGeneralRange, timingCategoriesForRace, ageAtDate, nextBib, raceIsOpen, ticketCodeFor, parseTicketCode, parseFinishTime, formatFinishTime, computeResults, resultInfoFor, parseResultsCsv, parseRegistrationsCsv, parseTimingCode, isDisabilityCategory, resolveTimingScannedAt, computeTimingResults, DEFAULT_TIMING_CATEGORIES, timingCategoryForAge, buildTimingWhatsAppText, formatTimingDateEs };
