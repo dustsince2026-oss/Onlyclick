@@ -115,6 +115,7 @@ function authIntentText() {
   if (pendingIntent.type === 'photo') return 'Tu foto queda guardada: al crear tu cuenta o iniciar sesión regresas directo a ella para pagarla y descargarla.';
   if (pendingIntent.type === 'cart') return 'Tu carrito queda guardado: al crear tu cuenta o iniciar sesión regresas directo a pagarlo.';
   if (pendingIntent.type === 'race') return 'Tu carrera queda guardada: al crear tu cuenta o iniciar sesión regresas directo a inscribirte.';
+  if (pendingIntent.type === 'package') return 'Tu paquete de fotos queda guardado: al crear tu cuenta o iniciar sesión regresas directo a pagarlo.';
   return '';
 }
 function updateAuthIntentNote() {
@@ -161,6 +162,7 @@ async function resumePendingIntent() {
   setPendingIntent(null);
   try {
     if (intent.type === 'cart') { showView('cart'); return true; }
+    if (intent.type === 'package' && intent.offer) { showView('home'); await buyPackage(intent.offer, intent.bib || null, null); return true; }
     if (intent.type === 'race' && intent.raceId) { showView('race'); await loadRace(Number(intent.raceId)); return true; }
     if (intent.type === 'photo' && intent.photo && intent.photo.id) {
       showView('events');
@@ -839,6 +841,91 @@ function choosePaymentMethod(totalMxn) {
   });
 }
 
+
+// ---- Paquete de fotos de una persona (Orlan, 2026-12-29) ----
+// Al buscar por dorsal o selfie, si salen 3+ fotos de la misma persona
+// del MISMO fotógrafo y ese fotógrafo puso precio de paquete, arriba de
+// la galería sale la tarjeta "Llévate tus N fotos". Cada fotógrafo su
+// paquete y su precio: nunca se mezclan fotos de fotógrafos distintos.
+// Sin precio de paquete no se ofrece nada. El servidor recalcula el
+// precio al cobrar; aquí solo se muestra.
+const PACKAGE_MIN_PHOTOS = 3;
+function packageOffers(photos) {
+  const groups = new Map();
+  for (const p of (photos || [])) {
+    if (!p || p.freeMode !== false) continue;
+    const pkg = Number(p.packagePriceMxn);
+    if (!Number.isFinite(pkg) || pkg < 1) continue;
+    const key = Number(p.eventId) + ':' + Number(p.photographerId);
+    if (!groups.has(key)) groups.set(key, { eventId: Number(p.eventId), photographerId: Number(p.photographerId), photographerName: p.photographerName || '', eventName: p.eventName || '', packagePriceMxn: pkg, photoIds: [], singlesTotal: 0, ownedCount: 0 });
+    const g = groups.get(key);
+    if (g.photoIds.includes(Number(p.id))) continue;
+    g.photoIds.push(Number(p.id));
+    g.singlesTotal = Math.round((g.singlesTotal + Number(p.priceMxn || 0)) * 100) / 100;
+    if (p.owned) g.ownedCount++;
+  }
+  return [...groups.values()]
+    .filter(g => g.photoIds.length >= PACKAGE_MIN_PHOTOS)
+    .map(g => ({ ...g, count: g.photoIds.length, savings: Math.round((g.singlesTotal - g.packagePriceMxn) * 100) / 100, allOwned: g.ownedCount >= g.photoIds.length }));
+}
+function packageOffersHtml(photos) {
+  const offers = packageOffers(photos);
+  if (!offers.length) return '';
+  return offers.map((o, i) => {
+    const who = offers.length > 1 && o.photographerName ? ' de ' + esc(o.photographerName) : '';
+    if (o.allOwned) {
+      return `<div class="pkg-card" style="grid-column: 1 / -1"><h3>📦 Tus ${o.count} fotos${who}</h3><p>Ya tienes todas estas fotos ✓ Están en "Mis fotos".</p></div>`;
+    }
+    return `<div class="pkg-card" style="grid-column: 1 / -1" data-pkg="${i}">
+      <div data-pkg-body>
+        <h3>📦 Llévate tus ${o.count} fotos${who}</h3>
+        <p>Paquete: <strong>${fmtMxn(o.packagePriceMxn)} MXN</strong> · sueltas serían ${fmtMxn(o.singlesTotal)} MXN${o.savings > 0 ? ` · <strong class="pkg-save">ahorras ${fmtMxn(o.savings)} MXN</strong>` : ''}</p>
+        <div class="pay-methods">
+          <div class="pay-row"><span>💳 Tarjeta · se confirma al instante</span><strong>${fmtMxn(o.packagePriceMxn)} MXN</strong></div>
+          <div class="pay-row"><span>💵 Oxxo / efectivo · incluye cargo de $5 por pago en Oxxo · tarda hasta 48 h</span><strong>${fmtMxn(o.packagePriceMxn + OXXO_SURCHARGE_MXN)} MXN</strong></div>
+        </div>
+        ${o.ownedCount ? `<p class="muted">Ya tienes ${o.ownedCount} de estas fotos; el paquete se cobra completo igual.</p>` : ''}
+        <p class="muted">El paquete incluye solo las ${o.count} fotos que hay ahorita; las que se suban después no entran. Sin marca de agua al confirmarse tu pago.</p>
+        <div class="row pay-cta-row"><button class="primary" data-pkg-buy="${i}">Comprar paquete · ${fmtMxn(o.packagePriceMxn)} MXN</button><button class="secondary" data-pkg-singles="${i}">Prefiero fotos sueltas</button></div>
+      </div>
+      <div data-pkg-collapsed style="display:none"><button class="secondary" data-pkg-show="${i}">📦 Ver paquete de ${o.count} fotos · ${fmtMxn(o.packagePriceMxn)} MXN</button></div>
+    </div>`;
+  }).join('');
+}
+function bindPackageOffers(box, photos, bib) {
+  if (!box) return;
+  const offers = packageOffers(photos);
+  box.querySelectorAll('[data-pkg-buy]').forEach(b => b.onclick = () => buyPackage(offers[Number(b.dataset.pkgBuy)], bib || null, b));
+  box.querySelectorAll('[data-pkg-singles]').forEach(b => b.onclick = () => {
+    const card = b.closest('[data-pkg]');
+    if (!card) return;
+    card.querySelector('[data-pkg-body]').style.display = 'none';
+    card.querySelector('[data-pkg-collapsed]').style.display = '';
+  });
+  box.querySelectorAll('[data-pkg-show]').forEach(b => b.onclick = () => {
+    const card = b.closest('[data-pkg]');
+    if (!card) return;
+    card.querySelector('[data-pkg-body]').style.display = '';
+    card.querySelector('[data-pkg-collapsed]').style.display = 'none';
+  });
+}
+async function buyPackage(offer, bib, btn) {
+  if (!offer) return;
+  if (!token) { goAuth('register', { type: 'package', offer, bib: bib || null }); return; }
+  const paymentMethod = await choosePaymentMethod(offer.packagePriceMxn);
+  if (!paymentMethod) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Abriendo pago seguro…'; }
+  try {
+    const r = await api('/api/checkout-create-package', { method: 'POST', body: JSON.stringify({ eventId: offer.eventId, photographerId: offer.photographerId, photoIds: offer.photoIds, bib: bib || undefined, paymentMethod }) });
+    if (r.paid) { alert('¡Listo! Esas fotos ya eran tuyas. Están en "Mis fotos".'); showView('myphotos'); return; }
+    if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
+    throw new Error('No se pudo crear el pago con Clip.');
+  } catch (e) {
+    alert('No se pudo pagar el paquete: ' + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = 'Comprar paquete · ' + fmtMxn(offer.packagePriceMxn) + ' MXN'; }
+  }
+}
+
 // ---- Descarga real: un solo botón "Guardar" / "Pagar y descargar" ----
 // Gratis: registra la descarga en el servidor y dispara el <a> de mismo
 // origen con download (Chrome Android guarda en Descargas / galería).
@@ -1449,7 +1536,7 @@ async function handlePayReturn() {
   const view = q.get('view'), pid = q.get('pid');
   if (view === 'cart' && (paid || pay)) {
     history.replaceState({}, '', location.pathname);
-    handleCartReturn(pid, paid, pay);
+    handleCartReturn(pid, paid, pay, q.get('package') === '1');
     return;
   }
   if (!paid && !pay) return;
@@ -4207,18 +4294,18 @@ function cartPaidBox(photoIds) {
 }
 
 // Regreso desde Clip tras pagar un carrito (?view=cart&pid=...).
-async function handleCartReturn(pid, paid, pay) {
+async function handleCartReturn(pid, paid, pay, isPackage) {
   showView('cart');
   const box = $('#cartBox');
   if (paid === '1') {
     box.innerHTML = '<p>Verificando tu pago…</p>';
     try {
       const s = await api('/api/checkout-status', { method: 'POST', body: JSON.stringify({ paymentRequestId: pid }) });
-      if (s.paid) { clearCart(); cartPaidBox(s.photoIds || []); return; }
+      if (s.paid) { if (isPackage) (s.photoIds || []).forEach(id => removeFromCart(id)); else clearCart(); cartPaidBox(s.photoIds || []); return; }
       box.innerHTML = '<p>Tu pago está en proceso. No pagues de nuevo: en cuanto Clip lo confirme, las fotos aparecerán en "Mis fotos". Si pagaste en efectivo, puede tardar hasta 48 horas.</p><div class="row"><button id="cartVerify" class="secondary">Verificar pago</button></div>';
       const cv = $('#cartVerify');
       if (cv) cv.onclick = () => verifyCartPayment(pid, cv);
-      pollCartPayment(pid);
+      pollCartPayment(pid, isPackage);
       return;
     } catch (_) {
       box.innerHTML = '<p>No pudimos confirmar tu pago todavía. No pagues de nuevo: revisa "Mis fotos" en unos minutos o pica "Verificar pago".</p><div class="row"><button id="cartVerify" class="secondary">Verificar pago</button></div>';
@@ -4238,21 +4325,21 @@ async function handleCartReturn(pid, paid, pay) {
       const cv = $('#cartVerify');
       if (cv) cv.onclick = () => verifyCartPayment(pid, cv);
     }
-    pollCartPayment(pid);
+    pollCartPayment(pid, isPackage);
     return;
   }
   if (pay === 'failed') { alert('El pago no se completó (cancelado o vencido). No se realizó el cobro. Tu carrito sigue intacto, puedes intentarlo de nuevo.'); renderCartView(); return; }
   if (pay === 'error') { alert('No pudimos confirmar tu pago todavía. No pagues de nuevo: revisa "Mis fotos" en unos minutos o pica "Verificar pago".'); renderCartView(); }
 }
 // Pregunta cada 5 s (máx 2 min) si un pago de carrito ya se confirmó.
-async function pollCartPayment(pid) {
+async function pollCartPayment(pid, isPackage) {
   if (!pid) return;
   for (let i = 0; i < 24; i++) {
     await new Promise(r => setTimeout(r, 5000));
     try {
       const s = await api('/api/checkout-status', { method: 'POST', body: JSON.stringify({ paymentRequestId: pid }) });
       if (s.paid) {
-        clearCart();
+        if (isPackage) (s.photoIds || []).forEach(id => removeFromCart(id)); else clearCart();
         alert('¡Pago confirmado! ' + (s.photoIds || []).length + ' foto(s) ya son tuyas.');
         if (currentView === 'cart') cartPaidBox(s.photoIds || []);
         return;
@@ -4568,7 +4655,7 @@ async function verifyCartPayment(pid, btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Verificando…'; }
   try {
     const s = await api('/api/checkout-status', { method: 'POST', body: JSON.stringify({ paymentRequestId: pid }) });
-    if (s.paid) { clearCart(); cartPaidBox(s.photoIds || []); return; }
+    if (s.paid) { (s.photoIds || []).forEach(id => removeFromCart(id)); cartPaidBox(s.photoIds || []); return; }
     if (s.status === 'cancelled' || s.status === 'expired') { alert('El pago no se completó (cancelado o vencido). No se realizó el cobro. Tu carrito sigue intacto, puedes intentarlo de nuevo.'); renderCartView(); return; }
     alert('Clip todavía no confirma tu pago. No pagues de nuevo, inténtalo en unos minutos.');
   } catch (_) {
@@ -4931,9 +5018,11 @@ function renderBibResults(bib, photos, ev, scope) {
   // fotos" (sus fotos son del álbum completo, no de los resultados).
   const evMoreWrap = document.getElementById('evMoreWrap'); if (evMoreWrap) evMoreWrap.style.display = 'none';
   const cards = photos.map(p => photoCard(p)).join('');
+  const pkgHtml = packageOffersHtml(photos);
   box.innerHTML = scope === 'event'
-    ? `<p style="grid-column: 1 / -1">${photos.length} foto(s) con el dorsal ${esc(bib)}:</p>${cards}`
-    : `<p>${photos.length} foto(s) con el dorsal ${esc(bib)}:</p><div class="grid">${cards}</div>`;
+    ? `<p style="grid-column: 1 / -1">${photos.length} foto(s) con el dorsal ${esc(bib)}:</p>${pkgHtml}${cards}`
+    : `<p>${photos.length} foto(s) con el dorsal ${esc(bib)}:</p>${pkgHtml}<div class="grid">${cards}</div>`;
+  bindPackageOffers(box, photos, bib);
   bindPhotos(photos);
   return true;
 }
@@ -5073,9 +5162,11 @@ async function runFaceSearch(eventId, eventName, selfieDataUrl, statusEl, result
       // inicio (#searchResults, div normal) sí hace falta el interno.
       const cards = list.map(p => photoCard(p)).join('');
       const title = `${list.length} foto(s) donde sales tú en ${esc(eventName)}:${note ? ' ' + esc(note) : ''}`;
+      const pkgHtml = packageOffersHtml(list);
       resultsEl.innerHTML = resultsEl.classList.contains('grid')
-        ? `<p style="grid-column: 1 / -1">${title}</p>${cards}`
-        : `<p>${title}</p><div class="grid">${cards}</div>`;
+        ? `<p style="grid-column: 1 / -1">${title}</p>${pkgHtml}${cards}`
+        : `<p>${title}</p>${pkgHtml}<div class="grid">${cards}</div>`;
+      bindPackageOffers(resultsEl, list, null);
     } else {
       const ctx = emptySearchCtx(eventId, eventName, statusEl, resultsEl);
       resultsEl.innerHTML = emptySearchHtml({ eventName, scope: ctx.scope }) + '<p class="muted">Tip: prueba con otra selfie de frente y con buena luz.</p>' + (note ? `<p class="muted">${esc(note)}</p>` : '');
@@ -6294,6 +6385,19 @@ async function loadPhotographer() {
   // resumen; los controles (precio, dorsales, ocultar, eliminar) salen
   // debajo al picarla. Cada fila es UN hijo de [data-pg="events"], así
   // la paginación de 10 por página sigue contando eventos, no controles.
+  // Paquete de fotos (2026-12-29): campo de precio por evento +
+  // calculadora de neto por paquete vendido según el plan. Reutiliza
+  // plansNet (la calculadora de planes de index.html): Clip 4.06%
+  // primero, comisión OnlyClick sobre lo que queda; la mensualidad
+  // Lite/Pro se resta una vez al mes, no por paquete.
+  const pkgNet = (price, rate) => (typeof plansNet === 'function' ? plansNet(price, rate, 0) : price * (1 - 0.0406) * (1 - rate));
+  const pkgCalcText = (price) => {
+    const n = Number(price);
+    if (!Number.isFinite(n) || n < 1) return 'Sin precio de paquete: no se ofrece paquete de tus fotos en este evento. Pon un precio y guarda para ofrecerlo desde 3 fotos de la misma persona.';
+    const mine = planStatus && Number.isFinite(Number(planStatus.commissionRate)) ? Number(planStatus.commissionRate) : 0.10;
+    return 'Por cada paquete de ' + fmtMxn(n) + ' MXN te queda: Gratis (15%) ' + fmtMxn(pkgNet(n, 0.15)) + ' · Lite (10%) ' + fmtMxn(pkgNet(n, 0.10)) + ' · Pro (7%) ' + fmtMxn(pkgNet(n, 0.07)) + ' MXN. Con tu plan actual (' + planRatePct + '%): ' + fmtMxn(pkgNet(n, mine)) + ' MXN por paquete. Clip quita 4.06% primero y luego va la comisión de tu plan; la mensualidad de Lite ($299) o Pro ($499) se resta una vez al mes, no por paquete.';
+  };
+  const packageFieldHtml = e => (e.freeMode || !(e.photographerId === me.id || e.joined)) ? '' : `<div class="sec-field"><span class="muted">Precio del paquete (todas las fotos de una persona): $</span> <input type="number" data-pkgprice="${e.id}" value="${e.myPackagePrice != null ? Number(e.myPackagePrice) : ''}" placeholder="Sin paquete" min="${me.isOwner ? 1 : 50}" max="5000" style="width:110px;display:inline-block"> <button data-savepkgprice="${e.id}">Guardar paquete</button>${me.isOwner ? '' : ' <span class="muted">Mínimo $50 · vacío = no ofrecer paquete</span>'}<p class="muted" data-pkgcalc="${e.id}">${pkgCalcText(e.myPackagePrice)}</p></div>`;
   const eventRowHtml = e => `
     <div class="sec-ev">
       <button type="button" class="sec-ev-head" onclick="toggleEventRow(this)">
@@ -6303,6 +6407,7 @@ async function loadPhotographer() {
       <div class="sec-ev-body hidden">
         ${e.isExclusive ? '' : `<button data-free="${e.id}">${e.freeMode ? 'Cambiar a pago' : 'Cambiar a gratis'}</button>`}
         ${e.freeMode ? '' : `<div class="sec-field"><span class="muted">Precio por foto: $</span> <input type="number" data-price="${e.id}" value="${Number(e.priceMxn || 20)}" min="${me.isOwner ? 1 : 50}" max="5000" style="width:90px;display:inline-block"> <button data-saveprice="${e.id}">Guardar precio</button>${me.isOwner ? '' : ' <span class="muted">Mínimo $50 por foto</span>'}</div>`}
+        ${packageFieldHtml(e)}
         <div class="sec-actions"><button data-share="${e.id}">Compartir</button> <button data-rev="${e.id}">Revisar dorsales</button>${me.isOwner ? ` <button data-hide="${e.id}">${e.isHidden ? 'Mostrar álbum' : 'Ocultar álbum'}</button> <button data-upcoming="${e.id}">${e.isUpcoming ? 'Quitar “Próximo evento”' : 'Marcar como próximo evento'}</button>` : ''} <button data-del="${e.id}">Eliminar evento</button></div>
       </div>
     </div>`;
@@ -6310,6 +6415,7 @@ async function loadPhotographer() {
     <div class="sec-joined">
       <p><strong>${esc(e.name)}</strong> — ${e.photoCount || 0} foto(s) · ${e.freeMode ? 'Gratis' : 'De pago'}</p>
       <div class="sec-inline"><span class="muted">Mi precio: $</span><input type="number" data-myprice="${e.id}" value="${Number(e.myPrice || e.priceMxn || 20)}" min="${me.isOwner ? 1 : 50}" max="5000" style="width:90px;display:inline-block"> <button data-savemyprice="${e.id}">Guardar mi precio</button> <button data-leave="${e.id}">Salir del evento</button>${me.isOwner ? '' : ' <span class="muted">Mínimo $50 por foto</span>'}</div>
+      ${packageFieldHtml(e)}
     </div>`;
   // ¿El usuario abrió una sección MIENTRAS cargaba? El esqueleto se
   // reemplaza aquí: si la lista está oculta es que hay una sección
@@ -7225,6 +7331,23 @@ async function loadPhotographer() {
     const inp = document.querySelector(`[data-myprice="${id}"]`);
     if (!me.isOwner && Number(inp.value) < 50) return alert('El precio mínimo por foto es $50 MXN.');
     try { await api('/api/set-my-event-price', { method: 'POST', body: JSON.stringify({ eventId: id, priceMxn: Number(inp.value) }) }); alert('Tu precio en este evento: $' + inp.value + ' MXN por foto.'); loadPhotographer(); } catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-pkgprice]').forEach(inp => inp.oninput = () => {
+    const calc = document.querySelector(`[data-pkgcalc="${inp.dataset.pkgprice}"]`);
+    if (calc) calc.textContent = pkgCalcText(inp.value === '' ? null : Number(inp.value));
+  });
+  document.querySelectorAll('[data-savepkgprice]').forEach(b => b.onclick = async () => {
+    const id = Number(b.dataset.savepkgprice);
+    const inp = document.querySelector(`[data-pkgprice="${id}"]`);
+    const raw = inp ? String(inp.value).trim() : '';
+    const price = raw === '' ? null : Number(raw);
+    if (price != null && (!Number.isFinite(price) || price < 1 || price > 5000)) return alert('El precio del paquete debe ser entre $1 y $5,000 MXN, o vacío para no ofrecer paquete.');
+    if (!me.isOwner && price != null && price < 50) return alert('El precio mínimo del paquete es $50 MXN.');
+    try {
+      const r = await api('/api/set-package-price', { method: 'POST', body: JSON.stringify({ eventId: id, packagePriceMxn: price }) });
+      alert(r.packagePriceMxn != null ? 'Paquete guardado: $' + r.packagePriceMxn + ' MXN por todas las fotos de una persona (desde 3 fotos).' : 'Paquete quitado: ya no se ofrece paquete de tus fotos en este evento.');
+      loadPhotographer();
+    } catch (e) { alert(e.message); }
   });
   document.querySelectorAll('[data-leave]').forEach(b => b.onclick = async () => {
     const id = Number(b.dataset.leave);

@@ -193,6 +193,12 @@
   .pay-methods { margin: 10px 0 4px; }
   .pay-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #2a2a30; border-radius: 8px; margin-bottom: 6px; }
   .pay-row.pay-disabled { opacity: .55; }
+  /* Tarjeta de paquete de fotos (2026-12-29): arriba de la galería en
+     resultados por dorsal/selfie, dorada como el resto de la marca. */
+  .pkg-card { border: 1px solid #d4af37; border-radius: 12px; padding: 14px; margin: 10px 0; background: rgba(212,175,55,.07); }
+  .pkg-card h3 { margin: 0 0 6px; }
+  .pkg-card p { margin: 6px 0; }
+  .pkg-save { color: #7ddba3; }
   .pay-time { display: inline-block; border: 1px solid #d4af37; color: #d4af37; border-radius: 14px; padding: 2px 10px; font-size: 13px; font-weight: 700; white-space: nowrap; flex: none; }
   .pay-time.ok { border-color: #7ddba3; color: #7ddba3; }
   .muted { color: #a7a7ad; font-size: 14px; }
@@ -1319,6 +1325,6 @@
 </div>
 
 <!-- Tesseract (lector de dorsales) ya NO carga al arranque: app.js lo baja bajo demanda con versión fija cuando el fotógrafo lo usa (2026-12-28). -->
-<script src="/app.js?v=20261229whatsapp"></script>
+<script src="/app.js?v=20261229paquetes"></script>
 </body>
 </html>
