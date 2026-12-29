@@ -89,6 +89,91 @@ let lightboxPushed = false;
 let lastBackAtHome = 0;
 let forceResetView = false; // ?reset=... : mostrar el form de nueva contraseña aunque haya sesión
 
+// ---- Intención pendiente (2026-12-28, mejora aprobada) ----
+// Si alguien SIN cuenta elige una foto, va a pagar su carrito o se
+// quiere inscribir a una carrera, ya no se le manda a Cuenta y se le
+// pierde lo que traía: se guarda su intención (sessionStorage, por si
+// refresca a media registro) y al crear cuenta o iniciar sesión
+// regresa directo a esa foto/carrito/carrera. "Crear cuenta" abre el
+// registro directo, no el login.
+let pendingIntent = null;
+try { pendingIntent = JSON.parse(sessionStorage.getItem('oc_pending_intent') || 'null'); } catch (_) { pendingIntent = null; }
+function setPendingIntent(intent) {
+  pendingIntent = intent || null;
+  try {
+    if (pendingIntent) sessionStorage.setItem('oc_pending_intent', JSON.stringify(pendingIntent));
+    else sessionStorage.removeItem('oc_pending_intent');
+  } catch (_) {}
+  updateAuthIntentNote();
+}
+function authIntentText() {
+  if (!pendingIntent) return '';
+  if (pendingIntent.type === 'photo') return 'Tu foto queda guardada: al crear tu cuenta o iniciar sesión regresas directo a ella para pagarla y descargarla.';
+  if (pendingIntent.type === 'cart') return 'Tu carrito queda guardado: al crear tu cuenta o iniciar sesión regresas directo a pagarlo.';
+  if (pendingIntent.type === 'race') return 'Tu carrera queda guardada: al crear tu cuenta o iniciar sesión regresas directo a inscribirte.';
+  return '';
+}
+function updateAuthIntentNote() {
+  const note = document.getElementById('authIntentNote');
+  if (!note) return;
+  const text = authIntentText();
+  note.textContent = text;
+  note.style.display = text ? '' : 'none';
+}
+// Pone el formulario de cuenta en login o registro (una sola función
+// para el botón alternar, invitaciones, referidos y "Crear cuenta").
+function setAuthMode(next) {
+  mode = next === 'register' ? 'register' : 'login';
+  const title = document.getElementById('authTitle');
+  const submit = document.getElementById('authSubmit');
+  const toggle = document.getElementById('authToggle');
+  const name = document.getElementById('authName');
+  const role = document.getElementById('authRole');
+  if (title) title.textContent = mode === 'login' ? 'Iniciar sesión' : 'Crear cuenta';
+  if (submit) submit.textContent = mode === 'login' ? 'Entrar' : 'Crear mi cuenta';
+  if (toggle) toggle.textContent = mode === 'login' ? '¿No tienes cuenta? Crear cuenta' : '¿Ya tienes cuenta? Iniciar sesión';
+  if (name) name.style.display = mode === 'register' ? '' : 'none';
+  if (role) role.style.display = mode === 'register' ? '' : 'none';
+  if (typeof updatePhotogNotice === 'function') updatePhotogNotice();
+  updateAuthIntentNote();
+}
+// Ir a Cuenta con intención y modo: goAuth('register', {type:'cart'})
+// abre REGISTRO directo (no login) y al terminar vuelve al carrito.
+// role opcional preselecciona el tipo de cuenta (ej. organizador).
+function goAuth(authMode, intent, role) {
+  if (intent) setPendingIntent(intent);
+  setAuthMode(authMode);
+  if (role) {
+    const sel = document.getElementById('authRole');
+    if (sel) { sel.value = role; if (typeof updatePhotogNotice === 'function') updatePhotogNotice(); }
+  }
+  showView('account');
+}
+// Al terminar login/registro: si había intención, se cumple y se
+// limpia; si no, el regreso normal de siempre (inicio o calendario).
+async function resumePendingIntent() {
+  const intent = pendingIntent;
+  if (!intent) return false;
+  setPendingIntent(null);
+  try {
+    if (intent.type === 'cart') { showView('cart'); return true; }
+    if (intent.type === 'race' && intent.raceId) { showView('race'); await loadRace(Number(intent.raceId)); return true; }
+    if (intent.type === 'photo' && intent.photo && intent.photo.id) {
+      showView('events');
+      let photo = intent.photo;
+      if (intent.photo.eventId) {
+        await loadEventDetail(Number(intent.photo.eventId));
+        const found = (currentPhotos || []).find(p => Number(p.id) === Number(intent.photo.id));
+        if (found) photo = found;
+      }
+      openLightbox(photo, (currentPhotos && currentPhotos.length) ? currentPhotos : [photo]);
+      return true;
+    }
+  } catch (_) { /* si algo falla, cae al regreso normal */ }
+  return false;
+}
+updateAuthIntentNote(); // por si refrescó a media registro
+
 // ---- Pestañas y paginación del panel del fotógrafo ----
 // El panel se divide en pestañas (Ventas, Estadísticas, Fotógrafos /
 // Mis ganancias, Gestión) para que no sea un scroll infinito, y cada
@@ -737,8 +822,8 @@ function choosePaymentMethod(totalMxn) {
     m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px';
     m.innerHTML = `<div style="background:#17171c;color:#fff;border:1px solid #2a2a30;border-radius:12px;padding:20px;max-width:360px;width:100%">
       <p style="margin-top:0"><strong>¿Cómo quieres pagar?</strong></p>
-      <button id="payCard" class="primary" style="width:100%;margin-bottom:10px">💳 Tarjeta · ${fmtMxn(total)} MXN<br><span style="font-weight:normal;font-size:13px">Se confirma al instante</span></button>
-      <button id="payOxxo" class="secondary" style="width:100%;margin-bottom:10px">💵 Oxxo / efectivo · ${fmtMxn(total + OXXO_SURCHARGE_MXN)} MXN<br><span style="font-weight:normal;font-size:13px">Cargo por pago en Oxxo: $5 · tarda hasta 48 h en confirmarse</span></button>
+      <button id="payCard" class="primary" style="width:100%;margin-bottom:10px">💳 Tarjeta · ${fmtMxn(total)}<br><span style="font-weight:normal;font-size:13px">Se confirma al instante</span></button>
+      <button id="payOxxo" class="secondary" style="width:100%;margin-bottom:10px">💵 Oxxo / efectivo · ${fmtMxn(total + OXXO_SURCHARGE_MXN)}<br><span style="font-weight:normal;font-size:13px">Cargo por pago en Oxxo: $5 · tarda hasta 48 h en confirmarse</span></button>
       <button id="payCancel" style="width:100%">Cancelar</button>
     </div>`;
     document.body.appendChild(m);
@@ -760,9 +845,11 @@ async function savePhoto(photo, freeMode, priceMxn) {
   // La búsqueda es pública, pero descargar/comprar sí exige sesión:
   // sin sesión, primero se pide iniciar sesión (vista Cuenta).
   if (!token) {
+    // Intención pendiente: la foto queda guardada y al crear cuenta o
+    // iniciar sesión se regresa directo a ella (2026-12-28).
+    setPendingIntent({ type: 'photo', photo: { id: photo.id, eventId: photo.eventId || currentEvent || null, bibs: photo.bibs || [], priceMxn: price, freeMode: !!freeMode, photographerName: photo.photographerName || '' } });
     hideLightbox();
-    alert('Inicia sesión para descargar tu foto.');
-    showView('account');
+    goAuth('register');
     return;
   }
   // Si esta foto ya tiene un pago en proceso, no se crea otro checkout:
@@ -1735,7 +1822,7 @@ async function loadRace(raceId) {
       ? '<p class="muted">Las inscripciones de esta carrera están en pausa por el momento. Vuelve a intentarlo más tarde.</p>'
       : '<p class="muted">Las inscripciones de esta carrera ya están cerradas.</p>';
   } else if (!me) {
-    formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick. Inicia sesión o crea tu cuenta (es gratis) y vuelve aquí.</p><button class="primary race-submit-fixed" onclick="showView(\'account\')">Iniciar sesión / Crear cuenta</button>';
+    formHtml = '<p class="muted">Para inscribirte necesitas una cuenta de OnlyClick (es gratis). Tu carrera queda guardada: al crear tu cuenta o iniciar sesión regresas directo aquí a inscribirte.</p><div class="row"><button class="primary" onclick="goAuth(\'register\', { type: \'race\', raceId: ' + Number(r.id) + ' })">Crear cuenta</button><button class="secondary" onclick="goAuth(\'login\', { type: \'race\', raceId: ' + Number(r.id) + ' })">Iniciar sesión</button></div>';
   } else if (!(my && my.status === 'completed')) {
     formHtml = `<form id="regForm" onsubmit="submitRegistration(event)">
       <p class="muted">Inscríbete con tu cuenta (${esc(me.email)}). La comisión de Clip (4.06%) la pagas tú: el organizador recibe el precio íntegro.</p>
@@ -1804,8 +1891,8 @@ function updateRegTotal() {
     if (btn) btn.textContent = 'Inscribirse';
     return;
   }
-  if (btn) btn.textContent = 'Pagar inscripción';
-  out.textContent = 'Inscripción $' + b.price.toFixed(2) + (regCoupon ? ' (cupón ' + regCoupon.code + ' −' + Number(regCoupon.discountPercent) + '%)' : '') + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total $' + b.total.toFixed(2) + ' MXN' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
+  if (btn) btn.textContent = 'Pagar $' + b.total.toFixed(2) + ' MXN';
+  out.textContent = 'Inscripción $' + b.price.toFixed(2) + (regCoupon ? ' (cupón ' + regCoupon.code + ' −' + Number(regCoupon.discountPercent) + '%)' : '') + ' + comisión Clip $' + b.clipFee.toFixed(2) + ' = total con tarjeta $' + b.total.toFixed(2) + ' MXN · con Oxxo $' + (b.total + OXXO_SURCHARGE_MXN).toFixed(2) + ' MXN (incluye cargo de $5 por pago en Oxxo)' + (raceDistEarlyActive(d) ? ' · Pronto pago hasta el ' + fmtFechaCorta(d.earlyUntil) + ' (luego $' + Number(d.priceMxn || 0) + ')' : '');
 }
 // Cupón de inscripción (2026-12-09): se valida en el servidor; aquí
 // solo se guarda para mostrar el total y mandarlo en el checkout.
@@ -4014,17 +4101,19 @@ function renderCartView() {
   box.innerHTML = '<p class="muted">' + cart.length + ' foto(s) · Individuales: 1-3 a precio normal, 4a y 5a con -20%. Cada 10 fotos forman un Paquete de 10 con -25%.</p>' +
     (upsell ? `<p class="cart-upsell">Agrega ${upsell.missing} foto(s) más y llévate el paquete de 10 por $${upsell.packageTotal}.</p>` : '') +
     packageRows + singleRows +
-    `<div class="card"><p>Subtotal: $${t.subtotal} MXN</p>${discountLines}<p><strong>Total a pagar: $${t.total} MXN</strong></p>
+    `<div class="card"><p>Subtotal: $${t.subtotal} MXN</p>${discountLines}
     ${codeBox}
     ${t.total > CART_MAX_TOTAL ? `<p class="error">El total supera el límite de $${CART_MAX_TOTAL} MXN por pago de Clip. Quita fotos o divide tu compra en dos.</p>` : ''}
-    <div class="row"><button id="cartPay" class="primary" ${t.total > CART_MAX_TOTAL ? 'disabled' : ''}>Pagar todo · $${t.total} MXN</button><button id="cartClear" class="secondary">Vaciar carrito</button></div>
+    <p style="margin-bottom:4px"><strong>Total exacto según cómo pagues, sin sorpresas:</strong></p>
+    <div class="pay-methods">
+      <div class="pay-row"><span>💳 Tarjeta de crédito o débito · se confirma al instante</span><strong>${fmtMxn(t.total)}</strong></div>
+      <div class="pay-row"><span>💵 Oxxo / efectivo · incluye cargo de $5 por pago en Oxxo · tarda hasta 48 h en confirmarse</span><strong>${fmtMxn(t.total + OXXO_SURCHARGE_MXN)}</strong></div>
+    </div>
+    <div class="row pay-cta-row"><button id="cartPay" class="primary" ${t.total > CART_MAX_TOTAL ? 'disabled' : ''}>Pagar todo · desde $${t.total} MXN</button><button id="cartClear" class="secondary">Vaciar carrito</button></div>
     <div class="row"><button id="cartShare" class="secondary">Compartir carrito</button></div>
     <p id="cartShareStatus" class="muted"></p>
-    <p class="muted">Pagas una sola vez con Clip.</p>
-    <div class="pay-methods">
-      <div class="pay-row"><span>💳 Tarjeta de crédito o débito</span><span class="pay-time ok">al instante</span></div>
-      <div class="pay-row"><span>💵 Efectivo en tienda (OXXO, 7-Eleven y más) · cargo por pago en Oxxo: $5</span><span class="pay-time">hasta 48 h</span></div>
-    </div></div>`;
+    <p class="muted">Pagas una sola vez con Clip, de forma segura. Descarga sin marca de agua al confirmarse tu pago.</p>
+    </div>`;
   box.querySelectorAll('[data-rmcart]').forEach(b => b.onclick = () => { removeFromCart(Number(b.dataset.rmcart)); renderCartView(); });
   box.querySelectorAll('[data-rmpackage]').forEach(b => b.onclick = () => {
     const pkg = t.packages[Number(b.dataset.rmpackage)];
@@ -4047,8 +4136,9 @@ function renderCartView() {
 
 async function checkoutCart() {
   if (!cart.length) return;
-  // Pagar exige sesión, igual que comprar una foto suelta.
-  if (!token) { alert('Inicia sesión para pagar tu carrito.'); showView('account'); return; }
+  // Pagar exige sesión, igual que comprar una foto suelta. El carrito
+  // queda guardado y al crear cuenta/iniciar sesión se vuelve a él.
+  if (!token) { goAuth('register', { type: 'cart' }); return; }
   const t = cartTotals(cart, cartCode ? cartCode.percent : 0);
   if (t.total > CART_MAX_TOTAL) { alert('El total supera el límite de $' + CART_MAX_TOTAL + ' MXN por pago de Clip. Divide tu compra en dos.'); return; }
   const paymentMethod = await choosePaymentMethod(t.total);
@@ -4070,7 +4160,7 @@ async function checkoutCart() {
     if (gone) { removeFromCart(Number(gone[1])); renderCartView(); alert('Una foto del carrito ya no existe y se quitó. Inténtalo de nuevo.'); return; }
     if (freeNow) { removeFromCart(Number(freeNow[1])); renderCartView(); alert('Una foto ahora es gratis: se quitó del carrito, descárgala gratis desde el evento.'); return; }
     alert('No se pudo pagar el carrito: ' + e.message);
-    if (btn) { btn.disabled = false; btn.textContent = 'Pagar todo · $' + t.total + ' MXN'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Pagar todo · desde $' + t.total + ' MXN'; }
   }
 }
 
@@ -4185,7 +4275,7 @@ function photoCard(p, opts) {
   // "Se borra en N días" y el número baja solo cada día.
   const daysLeft = p.expiresAt ? Math.ceil((new Date(p.expiresAt).getTime() - Date.now()) / (24 * 3600 * 1000)) : null;
   return `<div class="photo">
-    <div class="thumb-wrap"><img src="${photoImgUrl(p.id, true, needsToken)}" loading="lazy" decoding="async" alt="Foto dorsal ${(p.bibs || []).join(', ')}" data-open="${p.id}">${freeMode ? '' : `<span class="price-pill">$${price} MXN</span>`}</div>
+    <div class="thumb-wrap"><img src="${photoImgUrl(p.id, true, needsToken)}" loading="lazy" decoding="async" alt="Foto dorsal ${(p.bibs || []).join(', ')}" data-open="${p.id}">${(freeMode || p.owned) ? '' : `<span class="price-pill">$${price} MXN</span>`}</div>
     <div class="meta">${bibs || '<span class="muted">Sin dorsal</span>'}
       ${freeMode ? '<span class="badge free">Gratis</span>' : `<span class="badge">$${price} MXN</span>`}
       ${p.owned ? '<span class="badge owned">Tuya</span>' : ''}
@@ -5235,6 +5325,12 @@ async function buildPhotoStrip(evs) {
     if (storeInfo) { buildStoreHeroGrid(picked); return; }
     const imgs = picked.map(p => '<img src="' + photoImgUrl(p.id, true, false) + '" alt="Foto del evento" loading="lazy">').join('');
     box.innerHTML = '<div class="marquee"><div class="marquee-track">' + imgs + imgs + '</div></div>';
+    // Hero grande (2026-12-28): una foto real de los álbumes visibles
+    // como fondo del hero (miniatura con marca de agua, bajo el
+    // degradado oscuro del contenido). Solo principal: en tiendas ya
+    // se regresó arriba con la cuadrícula de la tienda.
+    const hero = document.getElementById('hero');
+    if (hero && picked[0]) hero.style.backgroundImage = 'url("' + photoImgUrl(picked[0].id, true, false) + '")';
   } catch (e) { /* sin cinta si falla */ }
 }
 
@@ -8171,7 +8267,7 @@ function bindPassEye(btnId, inputId) {
 }
 bindPassEye('#toggleAuthPass', '#authPass');
 bindPassEye('#toggleResetPass', '#resetPass');
-$('#authToggle').onclick = () => { mode = mode === 'login' ? 'register' : 'login'; $('#authTitle').textContent = mode === 'login' ? 'Iniciar sesión' : 'Crear cuenta'; $('#authSubmit').textContent = mode === 'login' ? 'Entrar' : 'Crear mi cuenta'; $('#authToggle').textContent = mode === 'login' ? '¿No tienes cuenta? Crear cuenta' : '¿Ya tienes cuenta? Iniciar sesión'; $('#authName').style.display = mode === 'register' ? '' : 'none'; $('#authRole').style.display = mode === 'register' ? '' : 'none'; updatePhotogNotice(); };
+$('#authToggle').onclick = () => setAuthMode(mode === 'login' ? 'register' : 'login');
 $('#authSubmit').onclick = async () => {
   const body = { email: $('#authEmail').value, password: $('#authPass').value };
   try {
@@ -8187,7 +8283,9 @@ $('#authSubmit').onclick = async () => {
     // El autocompletado de Chrome a veces deja el correo en el buscador
     // de dorsal al entrar: si parece correo, se limpia.
     const bibEl = $('#bibInput'); if (bibEl && bibEl.value.includes('@')) bibEl.value = '';
-    showView(isCarrerasHost() ? 'calendar' : 'home');
+    // Intención pendiente: regresar directo a la foto/carrito/carrera
+    // que traía antes de crear cuenta o iniciar sesión (2026-12-28).
+    if (!(await resumePendingIntent())) showView(isCarrerasHost() ? 'calendar' : 'home');
   } catch (e) { $('#authMsg').innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 };
 $('#authForgot').onclick = () => { const box = $('#forgotBox'); box.style.display = box.style.display === 'none' ? '' : 'none'; };

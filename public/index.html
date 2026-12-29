@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;0,900;1,800;1,900&family=Great+Vibes&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#0b0b0e">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OnlyClick">
@@ -225,6 +225,50 @@
   .hero-photo-kicker { color: #d4af37; font-size: 11px; letter-spacing: 2px; font-weight: 800; margin: 0 0 4px; }
   .hero-photo-text { font-size: 16px; font-weight: 800; line-height: 1.3; margin: 0; }
   .hero-photo-arrow { flex: none; width: 38px; height: 38px; border-radius: 50%; background: #d4af37; color: #141414; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; }
+  /* ---------- Mejoras aprobadas 2026-12-28 (muestra ventas/estética):
+     1) Hero de fotos grande + letra deportiva Archivo en la principal.
+     Solo body sin tienda y sin carreras: las tiendas conservan su
+     plantilla y carreras su identidad verde. La cinta de fotos reales
+     pasa de 28px a foto grande (proporción natural, sin recorte) y
+     app.js pone una foto real de fondo del hero. ---------- */
+  body:not(.store-mode):not(.carreras-mode) h2,
+  body:not(.store-mode):not(.carreras-mode) h3,
+  body:not(.store-mode):not(.carreras-mode) .brand-name { font-family: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .2px; }
+  body:not(.store-mode):not(.carreras-mode) .hero { background-position: center 30%; }
+  body:not(.store-mode):not(.carreras-mode) .hero-content { padding: 34px 18px 24px; background: linear-gradient(rgba(11,11,14,.38), rgba(11,11,14,.55) 45%, rgba(11,11,14,.88)); }
+  body:not(.store-mode):not(.carreras-mode) .hero-content h2 { font-family: "Archivo", system-ui, sans-serif; font-weight: 900; font-style: italic; font-size: clamp(34px, 9vw, 52px); line-height: 1.18; text-transform: uppercase; text-shadow: 0 3px 18px rgba(0,0,0,.65); }
+  body:not(.store-mode):not(.carreras-mode) .rotator { font-family: "Archivo", system-ui, sans-serif; font-size: clamp(24px, 6.5vw, 36px); }
+  body:not(.store-mode):not(.carreras-mode) .marquee { margin: 2px -18px 14px; }
+  body:not(.store-mode):not(.carreras-mode) .marquee-track { gap: 10px; padding-left: 10px; animation-duration: 55s; }
+  body:not(.store-mode):not(.carreras-mode) .marquee-track img { height: clamp(104px, 26vw, 158px); border-radius: 12px; border: 1px solid rgba(212,175,55,.45); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  /* 3) Nada flotante tapa el botón de pagar (móvil): el botón fijo de
+     inscripción queda ARRIBA de Dust/Ayuda/volver-arriba (z 47 > 46) y
+     esos flotantes suben para no sentarse encima de él; carrito e
+     inscripción dejan aire abajo para que el botón de pagar se pueda
+     desplazar por encima de la navegación inferior y de Dust. */
+  .race-submit-fixed { z-index: 47; }
+  .pay-cta-row { position: relative; z-index: 47; }
+  @media (max-width: 719px) {
+    #view-cart { padding-bottom: 196px; }
+    #lightbox { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+    body:has(#view-race:not(.hidden) .race-submit-fixed) #ocAssistant { bottom: calc(152px + env(safe-area-inset-bottom)); }
+    body:has(#view-race:not(.hidden) .race-submit-fixed) .help-btn { bottom: calc(152px + env(safe-area-inset-bottom)); }
+    body:has(#view-race:not(.hidden) .race-submit-fixed) .to-top-btn { bottom: calc(152px + env(safe-area-inset-bottom)); }
+    body.oc-assistant-on:has(#view-race:not(.hidden) .race-submit-fixed) .to-top-btn { bottom: calc(236px + env(safe-area-inset-bottom)); }
+  }
+  /* 5) Tabla honesta de planes + calculadora (sección fotógrafos). */
+  .plans-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; text-align: left; }
+  @media (max-width: 640px) { .plans-grid { grid-template-columns: 1fr; } }
+  .plan-card { background: #101014; border: 1px solid #4d4d57; border-radius: 14px; padding: 14px; }
+  .plan-card.destacado { border-color: #d4af37; box-shadow: 0 0 0 1px rgba(212,175,55,.4); }
+  .plan-card h4 { margin: 0 0 6px; font-size: 19px; }
+  .plan-fee { font-size: 26px; font-weight: 900; color: #f5c542; margin: 0 0 8px; }
+  .plan-fee span { font-size: 14px; font-weight: 700; color: #a7a7ad; }
+  .plan-card ul { margin: 0; padding-left: 18px; line-height: 1.55; font-size: 15px; }
+  .plans-calc { background: #101014; border: 1px solid #d4af37; border-radius: 14px; padding: 14px; margin: 0 0 14px; text-align: left; }
+  .plans-calc label { display: block; font-weight: 700; margin-bottom: 4px; }
+  .plans-calc-out { margin-top: 10px; }
+  .plans-calc-out .sec-kv { border-top: 1px solid #4d4d57; }
   /* Solo queda el botón grande: la búsqueda vive dentro del modal. */
   #searchResults { margin-top: 16px; }
   .step p { margin: 0; color: #a7a7ad; font-size: 14px; }
@@ -865,7 +909,39 @@
     <div class="card store-hide" style="text-align:center">
       <button class="primary" type="button" onclick="togglePhotographerSection()" style="width:100%">Soy fotógrafo, quiero unirme a OnlyClick</button>
       <div id="pfSection" style="display:none;text-align:center;margin-top:14px">
-      <p>Vende tus fotos de eventos deportivos en todo México: los corredores las encuentran por su dorsal con inteligencia artificial y las compran en línea. Tú solo sube tus fotos, nosotros nos encargamos de la plataforma y los pagos, con una comisión muy baja en comparación con otras plataformas (13.8%).</p>
+      <p>Vende tus fotos de eventos deportivos en todo México: los corredores las encuentran por su dorsal con inteligencia artificial y las compran en línea. Tú solo sube tus fotos, nosotros nos encargamos de la plataforma y los pagos. Estos son los planes, sin letra chica:</p>
+      <div class="plans-grid">
+        <div class="plan-card">
+          <h4>Gratis</h4>
+          <p class="plan-fee">$0 <span>/mes</span></p>
+          <ul>
+            <li>Comisión OnlyClick: <strong>15%</strong> por venta</li>
+            <li>Hasta <strong>2,500 fotos</strong> al mes</li>
+          </ul>
+        </div>
+        <div class="plan-card destacado">
+          <h4>Lite</h4>
+          <p class="plan-fee">$299 <span>MXN/mes</span></p>
+          <ul>
+            <li>Comisión OnlyClick: <strong>10%</strong> por venta</li>
+            <li>Hasta <strong>5,000 fotos</strong> al mes</li>
+          </ul>
+        </div>
+        <div class="plan-card">
+          <h4>Pro</h4>
+          <p class="plan-fee">$499 <span>MXN/mes</span></p>
+          <ul>
+            <li>Comisión OnlyClick: <strong>7%</strong> por venta</li>
+            <li>Hasta <strong>12,000 fotos</strong> al mes</li>
+          </ul>
+        </div>
+      </div>
+      <div class="plans-calc">
+        <label for="plansCalcSales">Calculadora: ¿cuánto vendes al mes? (MXN)</label>
+        <input id="plansCalcSales" type="number" inputmode="numeric" min="0" step="100" value="5000" oninput="updatePlansCalc()">
+        <div class="plans-calc-out" id="plansCalcOut"></div>
+        <p class="muted" style="margin:8px 0 0">Así se reparte cada venta: Clip quita 4.06% por procesar el pago y OnlyClick se queda su comisión de lo que queda. La mensualidad se resta al final. OnlyClick te paga tu parte a tu CLABE cada 72 horas.</p>
+      </div>
       <form id="photoForm" style="text-align:left" onsubmit="return submitPhotographerForm(event)">
         <label for="pfName" style="display:block;margin:10px 0 4px;font-weight:600">Nombre completo *</label>
         <input id="pfName" placeholder="Tu nombre completo" autocomplete="name" required>
@@ -901,6 +977,32 @@
       </div>
     </div>
     <script>
+    // Calculadora de planes (2026-12-28): neto mensual por plan con el
+    // reparto real del servidor: Clip 4.06% primero, comisión OnlyClick
+    // sobre lo que queda y mensualidad al final. Planes reales:
+    // Gratis 15%/$0, Lite 10%/$299, Pro 7%/$499.
+    function plansNet(sales, rate, fee) {
+      var s = Math.max(0, Number(sales) || 0);
+      return s * (1 - 0.0406) * (1 - rate) - fee;
+    }
+    function updatePlansCalc() {
+      var input = document.getElementById('plansCalcSales');
+      var out = document.getElementById('plansCalcOut');
+      if (!input || !out) return;
+      var sales = Math.max(0, Number(input.value) || 0);
+      var fmt = function (n) { return '$' + n.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MXN'; };
+      var rows = [
+        ['Gratis · 15% · $0/mes', plansNet(sales, 0.15, 0)],
+        ['Lite · 10% · $299/mes', plansNet(sales, 0.10, 299)],
+        ['Pro · 7% · $499/mes', plansNet(sales, 0.07, 499)],
+      ];
+      var best = Math.max(rows[0][1], rows[1][1], rows[2][1]);
+      out.innerHTML = '<p style="margin:0 0 4px"><strong>Si vendes ' + fmt(sales) + ' al mes, te queda:</strong></p>'
+        + rows.map(function (r) {
+          return '<div class="sec-kv"><span>' + r[0] + (r[1] === best && sales > 0 ? ' · <strong>te conviene más</strong>' : '') + '</span><span class="sec-val' + (r[1] === best && sales > 0 ? ' gold' : '') + '">' + fmt(r[1]) + '</span></div>';
+        }).join('');
+    }
+    updatePlansCalc();
     // Pestaña de fotógrafos: el formulario solo se muestra al picar el botón
     function togglePhotographerSection() {
       var el = document.getElementById('pfSection');
@@ -971,7 +1073,7 @@
     <div class="card" style="text-align:center">
       <h3>¿Organizas una carrera?</h3>
       <p>Publica tu carrera con inscripciones en OnlyClick: cobra en línea y recibe el precio íntegro. Crea tu cuenta como organizador y OnlyClick la aprueba.</p>
-      <button class="primary" type="button" onclick="showView('account')">Crear cuenta de organizador</button>
+      <button class="primary" type="button" onclick="goAuth('register', null, 'organizer')">Crear cuenta de organizador</button>
     </div>
     <p class="muted" style="text-align:center;margin-top:14px"><button type="button" class="linklike" id="calendarTermsLink" onclick="openLegalDoc('carreras')">Términos y condiciones de carreras</button></p>
   </section>
@@ -1024,6 +1126,7 @@
   <section id="view-account" class="hidden">
     <div id="auth" class="card">
       <h2 id="authTitle">Iniciar sesión</h2>
+      <p id="authIntentNote" class="muted" style="display:none"></p>
       <div id="authMsg"></div>
       <div id="inviteBanner"></div>
       <input id="authName" placeholder="Nombre" style="display:none">
@@ -1216,6 +1319,6 @@
 </div>
 
 <!-- Tesseract (lector de dorsales) ya NO carga al arranque: app.js lo baja bajo demanda con versión fija cuando el fotógrafo lo usa (2026-12-28). -->
-<script src="/app.js?v=20261228dinero"></script>
+<script src="/app.js?v=20261228mejoras"></script>
 </body>
 </html>
