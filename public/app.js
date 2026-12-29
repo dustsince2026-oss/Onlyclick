@@ -1129,6 +1129,7 @@ function initOcAssistant() {
       <button type="button" data-oc-go="resultados">🏅 Ver resultados</button>
       <button type="button" data-oc-go="virtuales">🌐 Carreras virtuales</button>
       <button type="button" data-oc-go="fotografo">📷 Soy fotógrafo</button>
+      <button type="button" data-oc-go="whatsapp">💬 Hablar con nosotros por WhatsApp</button>
       <button type="button" data-oc-go="viendo">👀 Solo estoy viendo</button>
     </div>
     ${bubbleHidden ? '' : `<div class="oc-assistant-bubble" id="ocAssistantBubble" role="button" tabindex="0" aria-label="Abrir asistente OnlyClick">¡Hola! Soy tu asistente Dust. ¿En qué puedo ayudarte hoy? 👇<button type="button" class="oc-assistant-bubble-x" id="ocAssistantBubbleX" aria-label="Ocultar saludo">✕</button></div>`}
@@ -1191,6 +1192,12 @@ function initOcAssistant() {
       const go = b.dataset.ocGo;
       setOpen(false);
       if (go === 'viendo') return;
+      if (go === 'whatsapp') {
+        // Contacto directo con Orlan (2026-12-29): WhatsApp de
+        // OnlyClick con mensaje ya escrito, mismo número que Ayuda.
+        window.open('https://wa.me/526444531015?text=' + encodeURIComponent('Hola, vengo de la página de OnlyClick y quiero hablar con ustedes.'), '_blank');
+        return;
+      }
       if (go === 'fotos') {
         if (isCarrerasHost()) { location.href = fotosUrl(); return; }
         showView('home'); openSearchModal('bib'); return;
