@@ -34,6 +34,10 @@ function imgToken() { return token ? '&token=' + encodeURIComponent(token) : '';
 // para que los teléfonos que guardaron la miniatura LIMPIA de antes del
 // deploy la vuelvan a bajar, esta vez marcada (la marcada es no-store).
 function photoImgUrl(id, thumb, needsToken) { return '/api/photo?id=' + id + (thumb ? '&thumb=1' : '') + '&inline=1&wm=1' + (needsToken === false ? '' : imgToken()); }
+// Tira del hero (Orlan 2026-12-28): SOLO la marca cruzada diagonal, sin
+// la línea negra central del álbum, en todas las fotos (también gratis).
+// Sin token: son álbumes visibles y la URL igual para todos se cachea.
+function stripPhotoUrl(id) { return '/api/photo?id=' + id + '&thumb=1&inline=1&wm=cross'; }
 function coverImgUrl(eventId, needsToken, coverPath) {
   // &v= con la versión de la portada (el coverPath cambia en cada subida):
   // sin esto, la URL es siempre la misma y el teléfono/edge sirven la
@@ -5323,14 +5327,15 @@ async function buildPhotoStrip(evs) {
     if (!picked.length) return;
     for (let i = picked.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = picked[i]; picked[i] = picked[j]; picked[j] = t; }
     if (storeInfo) { buildStoreHeroGrid(picked); return; }
-    const imgs = picked.map(p => '<img src="' + photoImgUrl(p.id, true, false) + '" alt="Foto del evento" loading="lazy">').join('');
+    const imgs = picked.map(p => '<img src="' + stripPhotoUrl(p.id) + '" alt="Foto del evento" loading="lazy">').join('');
     box.innerHTML = '<div class="marquee"><div class="marquee-track">' + imgs + imgs + '</div></div>';
-    // Hero grande (2026-12-28): una foto real de los álbumes visibles
-    // como fondo del hero (miniatura con marca de agua, bajo el
-    // degradado oscuro del contenido). Solo principal: en tiendas ya
-    // se regresó arriba con la cuadrícula de la tienda.
+    // Hero grande (2026-12-28): foto real como fondo del hero, LIMPIA
+    // sin marca (la única limpia de la portada, Orlan 2026-12-28). La
+    // elige el servidor en /api/hero-photo (sin parámetros: nadie puede
+    // pedir otra foto ni el original; miniatura 400px, rota a diario).
+    // Solo principal: en tiendas ya se regresó arriba con su cuadrícula.
     const hero = document.getElementById('hero');
-    if (hero && picked[0]) hero.style.backgroundImage = 'url("' + photoImgUrl(picked[0].id, true, false) + '")';
+    if (hero) hero.style.backgroundImage = 'url("/api/hero-photo")';
   } catch (e) { /* sin cinta si falla */ }
 }
 
