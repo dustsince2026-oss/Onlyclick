@@ -19,7 +19,7 @@ const ROUTES = {
   'password-forgot': 'password-forgot', 'password-reset': 'password-reset',
   'owner-reset-link': 'owner-reset-link',
   'store-get':'store-get','store-update':'store-update','store-photo':'store-photo','store-photo-upload':'store-photo-upload','events': 'list-events', 'event-create': 'create-event', 'event-get': 'get-event',
-  'photo-upload': 'upload-photo', 'backfill-thumbs': 'backfill-thumbs', 'subscribe-photo-alert': 'subscribe-photo-alert', 'photo-meta': 'photo-meta', 'shared-cart': 'shared-cart', 'search': 'search', 'claim': 'claim', 'purchase': 'purchase',
+  'photo-upload': 'upload-photo', 'backfill-thumbs': 'backfill-thumbs', 'subscribe-photo-alert': 'subscribe-photo-alert', 'photo-meta': 'photo-meta', 'hero-photo': 'hero-photo', 'shared-cart': 'shared-cart', 'search': 'search', 'claim': 'claim', 'purchase': 'purchase',
   'my-photos': 'my-photos', 'remove-download': 'remove-download', 'sales': 'sales', 'set-free-mode': 'set-free-mode', 'set-event-hidden': 'set-event-hidden', 'set-event-upcoming': 'set-event-upcoming',
   'set-tip': 'set-tip', 'event-delete': 'delete-event', 'event-cover': 'upload-cover', 'photo-update': 'update-photo', 'photo-delete': 'delete-photo', 'read-bib': 'read-bib',
   'face-search': 'face-search',
@@ -230,7 +230,9 @@ const server = http.createServer(async (req, res) => {
           'Content-Type': result.file.mimeType,
           'Content-Disposition': result.file.inline ? 'inline' : `attachment; filename="${result.file.filename}"`,
           'Content-Length': result.file.bytes.length,
-          'Cache-Control': result.file.cacheable ? 'public, max-age=86400, s-maxage=86400, immutable' : 'private, max-age=0, no-store',
+          // cacheControl propio cuando el handler lo pide (ej. fondo del
+          // hero: 1 hora, rota a diario; no el immutable de un día).
+          'Cache-Control': result.file.cacheControl || (result.file.cacheable ? 'public, max-age=86400, s-maxage=86400, immutable' : 'private, max-age=0, no-store'),
         });
         return res.end(result.file.bytes);
       }
