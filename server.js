@@ -24,7 +24,7 @@ const ROUTES = {
   'set-tip': 'set-tip', 'event-delete': 'delete-event', 'event-cover': 'upload-cover', 'photo-update': 'update-photo', 'photo-delete': 'delete-photo', 'read-bib': 'read-bib',
   'face-search': 'face-search',
   'face-search-instant': 'face-search-instant', 'index-photo-faces': 'index-photo-faces',
-  'checkout-create': 'checkout-create', 'checkout-create-cart': 'checkout-create-cart', 'checkout-status': 'checkout-status', 'my-pending-payments': 'my-pending-payments', 'clip-webhook': 'clip-webhook', 'set-event-price': 'set-event-price',
+  'checkout-create': 'checkout-create', 'checkout-create-cart': 'checkout-create-cart', 'checkout-create-package': 'checkout-create-package', 'checkout-status': 'checkout-status', 'my-pending-payments': 'my-pending-payments', 'clip-webhook': 'clip-webhook', 'set-event-price': 'set-event-price',
   'validate-discount-code': 'validate-discount-code', 'create-discount-code': 'create-discount-code', 'generate-discount-codes': 'generate-discount-codes', 'list-discount-codes': 'list-discount-codes', 'deactivate-discount-code': 'deactivate-discount-code',
   'track-view': 'track-view', 'stats': 'stats',
   'approve-photographer': 'approve-photographer', 'list-photographers': 'list-photographers',
@@ -44,7 +44,7 @@ const ROUTES = {
   'suggest-event': 'suggest-event', 'event-suggestions': 'event-suggestions', 'review-event-suggestion': 'review-event-suggestion',
   'join-event': 'join-event', 'leave-event': 'leave-event',
   'event-participants': 'event-participants',
-  'set-display-name': 'set-display-name', 'set-my-event-price': 'set-my-event-price',
+  'set-display-name': 'set-display-name', 'set-my-event-price': 'set-my-event-price', 'set-package-price': 'set-package-price',
   // Planes de fotógrafo (2026-11-24).
   'plan-status': 'plan-status', 'plan-select': 'plan-select', 'extra-block-buy': 'extra-block-buy',
   'plan-payment-create': 'plan-payment-create', 'plan-payment-status': 'plan-payment-status',
