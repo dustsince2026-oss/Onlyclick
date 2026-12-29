@@ -1,7 +1,9 @@
 'use strict';
 // Marca de agua QUEMADA en la vista previa (aprobada por Orlan 2026-12-08,
 // versión FUERTE): "ONLYCLICK" repetido en diagonal por toda la foto +
-// banda central "ONLYCLICK • VISTA PREVIA". Se quema EN LOS BYTES que
+// banda central "ONLYCLICK • VISTA PREVIA". Variante crossOnly
+// (2026-12-28, tira del hero): SOLO la diagonal cruzada, sin la banda
+// negra central; la banda se queda en el álbum/galería. Se quema EN LOS BYTES que
 // sirve el servidor, así que una captura de pantalla ya sale marcada y
 // borrarla con IA/edición daña la foto (la marca cruza al corredor).
 //
@@ -123,10 +125,14 @@ function downscale(data, w, h, nw, nh) {
 }
 
 // buffer: bytes JPEG de la foto. Devuelve { buffer, width, height } con
-// la marca quemada, o null si no se pudo marcar (el llamador sirve la
-// foto sin marcar). Si la foto es más ancha que la vista previa (caso
-// sin miniatura), primero se baja a 400px: la vista previa es chica.
-function watermarkPreview(buffer, mimeType) {
+// la marca quemada, o null si no se pudo marcar (el llamador decide:
+// en la vista previa de pago sirve placeholder, nunca la foto limpia).
+// Si la foto es más ancha que la vista previa (caso sin miniatura),
+// primero se baja a 400px: la vista previa es chica.
+// opts.crossOnly=true: solo la marca diagonal, sin banda central
+// (tira de miniaturas del hero, Orlan 2026-12-28).
+function watermarkPreview(buffer, mimeType, opts) {
+  const crossOnly = !!(opts && opts.crossOnly);
   if (!buffer || !buffer.length) return null;
   const mt = String(mimeType || '').toLowerCase();
   if (mt && mt !== 'image/jpeg' && mt !== 'image/jpg') return null;
@@ -175,7 +181,9 @@ function watermarkPreview(buffer, mimeType) {
       blendWhite(data, (y * w + x) * 4, a);
     }
   }
-  // Banda central oscura con "ONLYCLICK • VISTA PREVIA".
+  // Banda central oscura con "ONLYCLICK • VISTA PREVIA" (se omite en la
+  // variante crossOnly de la tira del hero).
+  if (!crossOnly) {
   const bandH = Math.max(20, Math.round(BAND_H_PX * s));
   const bandY0 = Math.round(h / 2 - bandH / 2);
   for (let y = bandY0; y < bandY0 + bandH; y++) {
@@ -188,6 +196,7 @@ function watermarkPreview(buffer, mimeType) {
   const tw = drawText(tmp, 4000, 60, BAND_TEXT, 0, 0, bandScale, BAND_TEXT_ALPHA);
   const bandTextY = bandY0 + Math.round((bandH - BAND_FONT_PX * s) / 2);
   drawText(data, w, h, BAND_TEXT, Math.round((w - tw) / 2), bandTextY, bandScale, BAND_TEXT_ALPHA);
+  }
   let enc;
   try { enc = jpeg.encode({ data, width: w, height: h }, WATERMARK_QUALITY); } catch (_) { return null; }
   if (!enc || !enc.data || !enc.data.length) return null;

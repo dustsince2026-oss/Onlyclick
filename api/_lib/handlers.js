@@ -2344,6 +2344,14 @@ async function photoFile(store, user, photoId, req) {
   if (ev.isUpcoming && !(user && user.isOwner)) throw err(404, 'Foto no encontrada.');
   const inline = req && req.query && req.query.inline === '1';
   const thumbRequested = req && req.query && req.query.thumb === '1';
+  // Tira del hero (Orlan 2026-12-28): &wm=cross pide SOLO la marca
+  // diagonal cruzada, sin la línea negra central del álbum, y la pide
+  // en TODAS las fotos de la tira (también eventos gratis y fotos del
+  // dueño) para que no se vea dispareja. Solo aplica a miniatura
+  // inline: fuera de eso el parámetro se ignora y mandan las reglas de
+  // siempre. Ojo: wm=cross solo puede AÑADIR marca, nunca quitarla;
+  // no existe parámetro para pedir la foto limpia.
+  const crossOnly = thumbRequested && inline && !!(req && req.query && req.query.wm === 'cross');
   if (!ev.freeMode && !inline) {
     // Evento de pago: la vista previa (inline) se permite para ver la foto,
     // pero la descarga del archivo original exige haberla comprado.
@@ -2384,13 +2392,13 @@ async function photoFile(store, user, photoId, req) {
   if (!bytes) bytes = await store.readPhotoBytes(photo);
   // Marca quemada en los bytes (api/_lib/watermark.js, jpeg-js puro):
   // vista previa (miniatura o inline) de evento de pago para quien no
-  // compró. Si el marcado falla por cualquier motivo, la vista previa
-  // se sirve sin marca en vez de romperse: nunca se bloquea la foto.
+  // compró, con banda central; o tira del hero (crossOnly), solo la
+  // diagonal y siempre, sea gratis o de pago y pida quien pida.
   let watermarked = false;
-  if (!ev.freeMode && !privileged && (inline || thumbRequested)) {
+  if (crossOnly || (!ev.freeMode && !privileged && (inline || thumbRequested))) {
     try {
       const { watermarkPreview } = require('./watermark');
-      const wm = watermarkPreview(bytes, mimeType);
+      const wm = watermarkPreview(bytes, mimeType, { crossOnly });
       if (wm) { bytes = wm.buffer; mimeType = 'image/jpeg'; watermarked = true; }
     } catch (_) { /* cae al placeholder de abajo */ }
     // Si la marca falla NUNCA sale la foto limpia (2026-12-28): se
@@ -2414,8 +2422,51 @@ async function photoFile(store, user, photoId, req) {
   // bytes dependen de quién pide (miniatura marcada vs limpia del
   // comprador/fotógrafo) y la misma URL sin token podría servir la
   // limpia a quien no pagó. Solo evento gratis se cachea.
-  const cacheable = !!ev.freeMode && (thumbRequested || inline);
+  // Excepción tira del hero (wm=cross): los bytes son SIEMPRE la misma
+  // miniatura con marca cruzada, pida quien pida (gratis o de pago,
+  // dueño o visitante), así que sí se puede cachear en público y de
+  // paso no se quema la marca ni se baja de Supabase en cada visita.
+  // Álbum oculto o próximo nunca: esa foto no es pública.
+  const cacheable = crossOnly
+    ? (!ev.isHidden && !ev.isUpcoming)
+    : (!!ev.freeMode && (thumbRequested || inline));
   return { status: 200, file: { bytes, mimeType, filename: `onlyclick-foto-${photo.id}.${(photo.filename || 'foto.jpg').split('.').pop() || 'jpg'}`, inline: req && req.query && req.query.inline === '1', cacheable } };
+}
+
+// Fondo grande del hero, LIMPIO sin marca (Orlan 2026-12-28: la única
+// foto limpia de la portada es la que va detrás de las letras).
+// Seguridad: NO acepta parámetros. La foto la elige el servidor, no el
+// cliente: del álbum visible más reciente con fotos (no oculto, no
+// próximo, no caducado) se toma UNA foto por día, rotando por fecha,
+// y se sirve solo su miniatura de 400px. Nadie puede pedir otra foto,
+// ni el original, ni enumerar ids: repetir la llamada devuelve la
+// misma miniatura que ya se ve pública en la portada ese día. Si la
+// foto no tiene miniatura se genera al vuelo a 400px (makeThumb); si
+// no se puede generar, 404 y el hero queda con su fondo oscuro: el
+// original limpio NUNCA sale por esta ruta.
+async function heroPhotoFile(store) {
+  const events = await store.listEvents();
+  const now = Date.now();
+  const visible = (events || [])
+    .filter(e => e && (e.photoCount || 0) > 0 && !e.isHidden && !e.isUpcoming)
+    .filter(e => { const exp = eventExpiresAt(e); return !exp || new Date(exp).getTime() > now; })
+    .sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
+  if (!visible.length) throw err(404, 'Sin foto de portada.');
+  const photos = await store.listPhotos(visible[0].id);
+  if (!photos || !photos.length) throw err(404, 'Sin foto de portada.');
+  // Rotación diaria determinista: misma foto todo el día para todos
+  // (amiga del caché), otra mañana.
+  const day = Math.floor(now / (24 * 3600 * 1000));
+  const photo = photos[day % photos.length];
+  let bytes = await store.readThumbBytes(photo);
+  if (!bytes) {
+    const original = await store.readPhotoBytes(photo);
+    const { makeThumb } = require('./thumbs');
+    const thumb = makeThumb(original, photo.mimeType);
+    if (!thumb) throw err(404, 'Sin foto de portada.');
+    bytes = thumb.buffer;
+  }
+  return { status: 200, file: { bytes, mimeType: 'image/jpeg', filename: 'onlyclick-hero.jpg', inline: true, cacheable: true, cacheControl: 'public, max-age=3600, s-maxage=3600' } };
 }
 
 
@@ -7684,6 +7735,8 @@ async function dispatch(route, req) {
     case 'virtual-challenge-progress': return virtualChallengeProgress(store, user);
     case 'virtual-challenge-manual-segment': return virtualChallengeManualSegment(store, user, b);
     case 'photo-file': return photoFile(store, user, req.query.id, req);
+    // Fondo limpio del hero: sin parámetros a propósito (ver heroPhotoFile).
+    case 'hero-photo': return heroPhotoFile(store);
     default: throw err(404, 'Ruta no encontrada: ' + route);
   }
 }
