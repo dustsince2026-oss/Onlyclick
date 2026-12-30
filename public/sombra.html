@@ -87,17 +87,26 @@ function shadowDist(elapsed){
 async function keepAwake(){try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
 
 function onPos(p){
-  const acc=p.coords.accuracy||999;
+  // Misma lógica de ancla que virtuales.html (Reto 25K): lastPos es el
+  // ancla y NO se mueve con precisión mala ni con pasos que no suman,
+  // para que la distancia se acumule desde el último punto bueno.
+  const acc=p.coords.accuracy==null?999:p.coords.accuracy;
+  const t=p.timestamp||Date.now();
   document.getElementById('gps').textContent='±'+Math.round(acc)+' m';
-  if(acc>35)return;
-  const cur={lat:p.coords.latitude,lon:p.coords.longitude};
   lastGpsAt=Date.now();
-  if(lastPos){
-    const step=haversine(lastPos,cur);
-    const dt=(Date.now()-lastPos.at)/1000;
-    if(step>=2&&dt>0&&step/dt<=8)distM+=step; // descarta saltos imposibles
-  }
-  lastPos={...cur,at:Date.now()};
+  if(!running)return;
+  const cur={lat:p.coords.latitude,lon:p.coords.longitude,t};
+  if(!lastPos){if(acc<=100)lastPos=cur;return;}
+  const dt=(t-lastPos.t)/1000;
+  if(dt<=0)return;
+  const d=haversine(lastPos,cur);
+  // Precisión mala: NO mover el ancla; el tramo se acumula desde el
+  // último punto bueno. Tras 15 s se acepta hasta ±100 m.
+  const accOk=acc<=50||(acc<=100&&dt>=15);
+  if(!accOk){if(dt>90)lastPos=cur;return;}
+  if(d<3)return; // paso chico: se acumula con los siguientes
+  if(d/dt>12){if(dt>90)lastPos=cur;return;} // salto imposible
+  distM+=d;lastPos=cur;
 }
 
 function tick(){
@@ -162,7 +171,7 @@ document.getElementById('startBtn').addEventListener('click',async()=>{
   document.getElementById('endCard').classList.add('hidden');
   document.getElementById('runCard').classList.remove('hidden');
   await keepAwake();
-  watchId=navigator.geolocation.watchPosition(onPos,()=>{},{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+  watchId=navigator.geolocation.watchPosition(onPos,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
   timer=setInterval(tick,500);
   speak('Arrancaste. La Sombra sale en cinco minutos.');
 });
