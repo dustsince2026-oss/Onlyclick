@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Corre contra tu marca — Only Dust</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#07120c;color:#fff}
+.wrap{max-width:560px;margin:0 auto;padding:18px 16px 40px}
+h1{font-size:30px;margin:8px 0 4px}.sub{color:#b9e7cd;margin:0 0 16px}
+.card{background:#0d2016;border:2px solid #2fbf71;border-radius:16px;padding:16px;margin:14px 0}
+button{width:100%;font-size:20px;font-weight:800;padding:16px;border:0;border-radius:14px;background:#3ddc84;color:#04150b;margin-top:14px}
+button.sec{background:#123524;color:#b9e7cd;border:1px solid #2fbf71}
+button.danger{background:#5c0a0a;color:#fff;border:1px solid #ff5252}
+button:disabled{opacity:.45}
+input,select{width:100%;font-size:18px;padding:14px;border-radius:12px;border:1px solid #2fbf71;background:#07120c;color:#fff;margin-top:8px}
+label{font-weight:700;color:#b9e7cd}
+.big{font-size:64px;font-weight:900;text-align:center;line-height:1;color:#3ddc84}
+.diff{font-size:44px;font-weight:900;text-align:center;line-height:1.15;border-radius:16px;padding:18px 8px;margin:12px 0;background:#123524}
+.diff.ahead{background:#0d3d22;color:#3ddc84;border:3px solid #3ddc84}
+.diff.behind{background:#4d0d0d;color:#ff8a80;border:3px solid #ff5252}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;text-align:center}
+.grid b{font-size:24px;display:block}.grid span{color:#b9e7cd;font-size:13px}
+.bar{height:18px;background:#123524;border-radius:10px;overflow:hidden;margin:10px 0;position:relative}
+.bar i{display:block;height:100%;background:#3ddc84;width:0%}
+.bar em{position:absolute;top:0;bottom:0;width:4px;background:#ffd54f;left:0}
+.warn{background:#3a2b00;border:1px solid #f5c542;color:#ffe9a8;border-radius:12px;padding:12px;font-weight:700}
+.gpsalert{background:#5c0a0a;border:3px solid #ff5252;color:#fff;border-radius:14px;padding:16px;margin:14px 0;text-align:center}
+.gpsalert b{font-size:26px;display:block;line-height:1.2}
+.hidden{display:none!important}.muted{color:#b9e7cd}
+.route{border:1px solid #2fbf71;border-radius:12px;padding:12px;margin-top:10px}
+.route b{font-size:19px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.seg button{margin-top:0}
+.seg button.on{background:#3ddc84;color:#04150b}
+</style></head><body><div class="wrap">
+<h1>👻 Corre contra tu marca</h1>
+<p class="sub">Graba una ruta una vez y queda como tu mejor marca. La siguiente vez corres contra ti mismo: cada 100 o 200 metros la voz te dice si vas adelante o atrás.</p>
+
+<div class="card" id="homeCard">
+<p class="warn">Pantalla encendida y página abierta todo el camino: si bloqueas el celular, el GPS se pausa.</p>
+
+<label for="routeName">Nombre de la ruta nueva</label>
+<input id="routeName" placeholder="Ej. Vuelta al malecón" maxlength="40">
+<button id="recordBtn">⏺ Grabar ruta nueva</button>
+
+<div id="routesBox"></div>
+
+<label style="display:block;margin-top:18px">Avisos de voz cada</label>
+<div class="seg">
+<button id="seg100" class="sec on">100 m</button>
+<button id="seg200" class="sec">200 m</button>
+</div>
+<button id="demoBtn" class="sec">🧪 Probar sin correr (simulado)</button>
+<p class="muted">La prueba simulada inventa el movimiento para que veas y escuches los avisos sin salir de casa. No guarda marcas reales.</p>
+</div>
+
+<div class="card hidden" id="runCard">
+<p id="modeMsg" style="text-align:center;font-weight:800;font-size:19px;margin:0 0 8px"></p>
+<div class="big" id="dist">0.00</div>
+<p style="text-align:center" class="muted" id="distLabel">kilómetros</p>
+<div class="diff hidden" id="diffBox">—</div>
+<div class="bar hidden" id="barBox"><i id="barFill"></i><em id="ghostMark"></em></div>
+<div class="grid">
+<div><b id="time">0:00</b><span>tiempo</span></div>
+<div><b id="pace">—</b><span>ritmo /km</span></div>
+<div><b id="gps">—</b><span>GPS</span></div>
+</div>
+<button id="stopBtn" class="danger">Terminar</button>
+</div>
+
+<div class="gpsalert hidden" id="gpsAlert"><b>⚠️ NO ESTAMOS RECIBIENDO TU GPS</b><span>Revisa que la ubicación esté activada y la pantalla encendida.</span></div>
+
+<div class="card hidden" id="endCard">
+<h2 id="endTitle"></h2>
+<p id="endMsg" style="font-size:18px"></p>
+<button id="againBtn">Volver</button>
+</div>
+
+<script>
+// Privada: solo entra quien trae el código en el enlace (?c=OD-MARCA) o ya entró antes en este celular.
+(function(){
+  const ok=new URLSearchParams(location.search).get('c')==='OD-MARCA'||localStorage.getItem('marcaOk')==='1';
+  if(ok){localStorage.setItem('marcaOk','1');return}
+  document.body.innerHTML='<div class="wrap"><h1>👻 Corre contra tu marca</h1><p class="sub">Esto todavía es privado. Muy pronto.</p></div>';
+  throw new Error('privada');
+})();
+const LS_KEY='marcaRutasV1';
+let announceEvery=100;
+let running=false,mode=null,routeName='',best=null,simulated=false;
+let startAt=0,watchId=null,wakeLock=null,timer=null,simTimer=null;
+let distM=0,lastPos=null,lastGpsAt=0,track=[],lastAnnounceAt=0,finished=false;
+
+// ---------- funciones puras (probables) ----------
+function haversine(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lon-a.lon)*Math.PI/180;const x=Math.sin(dLa/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+// Tiempo (s) en que la marca guardada llegó a la distancia d (m), interpolando entre puntos.
+function timeAtDistance(track,d){
+  if(!track.length)return 0;
+  if(d<=track[0].d)return track[0].t;
+  for(let i=1;i<track.length;i++){
+    if(d<=track[i].d){
+      const a=track[i-1],b=track[i];
+      if(b.d===a.d)return b.t;
+      return a.t+(b.t-a.t)*(d-a.d)/(b.d-a.d);
+    }
+  }
+  return track[track.length-1].t;
+}
+// Distancia (m) que llevaba la marca guardada al tiempo t (s): el fantasma en la barra.
+function distanceAtTime(track,t){
+  if(!track.length)return 0;
+  if(t<=track[0].t)return track[0].d;
+  for(let i=1;i<track.length;i++){
+    if(t<=track[i].t){
+      const a=track[i-1],b=track[i];
+      if(b.t===a.t)return b.d;
+      return a.d+(b.d-a.d)*(t-a.t)/(b.t-a.t);
+    }
+  }
+  return track[track.length-1].d;
+}
+// Diferencia en segundos: positivo = vas adelante de tu marca.
+function diffSeconds(bestTrack,distNow,elapsedNow){return timeAtDistance(bestTrack,distNow)-elapsedNow}
+// ---------- fin funciones puras ----------
+
+function fmt(s){s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function fmtDiff(s){const a=Math.abs(Math.round(s));return a<60?a+' s':fmt(a)}
+function speak(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='es-MX';u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
+async function keepAwake(){try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
+
+function loadRoutes(){try{return JSON.parse(localStorage.getItem(LS_KEY))||{}}catch(e){return{}}}
+function saveRoutes(r){try{localStorage.setItem(LS_KEY,JSON.stringify(r))}catch(e){alert('No se pudo guardar en este celular (memoria llena).')}}
+
+function renderRoutes(){
+  const box=document.getElementById('routesBox');
+  const routes=loadRoutes();const names=Object.keys(routes);
+  if(!names.length){box.innerHTML='<p class="muted" style="margin-top:16px">Todavía no tienes marcas guardadas. Graba tu primera ruta.</p>';return}
+  box.innerHTML='<p style="font-weight:800;margin:18px 0 0">Tus marcas guardadas</p>'+names.map(n=>{
+    const r=routes[n];
+    return '<div class="route"><b>'+escapeHtml(n)+'</b><br><span class="muted">'+(r.distM/1000).toFixed(2)+' km en '+fmt(r.timeS)+' · ritmo '+fmt(r.timeS/(r.distM/1000))+'/km</span>'+
+    '<button data-race="'+escapeHtml(n)+'">👻 Correr contra esta marca</button>'+
+    '<button class="sec" data-del="'+escapeHtml(n)+'">Borrar marca</button></div>';
+  }).join('');
+  box.querySelectorAll('[data-race]').forEach(b=>b.addEventListener('click',()=>startRun('race',b.dataset.race)));
+  box.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{
+    if(confirm('¿Borrar la marca «'+b.dataset.del+'»?')){const r=loadRoutes();delete r[b.dataset.del];saveRoutes(r);renderRoutes()}
+  }));
+}
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+function onPos(p){
+  // Misma lógica de ancla que virtuales.html (Reto 25K) y sombra.html:
+  // lastPos es el ancla y NO se mueve con precisión mala ni con pasos
+  // que no suman, para que la distancia se acumule desde el último punto bueno.
+  const acc=p.coords.accuracy==null?999:p.coords.accuracy;
+  const t=p.timestamp||Date.now();
+  document.getElementById('gps').textContent='±'+Math.round(acc)+' m';
+  lastGpsAt=Date.now();
+  if(!running)return;
+  const cur={lat:p.coords.latitude,lon:p.coords.longitude,t};
+  if(!lastPos){if(acc<=100){lastPos=cur;pushTrack()}return}
+  const dt=(t-lastPos.t)/1000;
+  if(dt<=0)return;
+  const d=haversine(lastPos,cur);
+  const accOk=acc<=50||(acc<=100&&dt>=15);
+  if(!accOk){if(dt>90){lastPos=cur;pushTrack()}return}
+  if(d<3)return; // paso chico: se acumula con los siguientes
+  if(d/dt>12){if(dt>90){lastPos=cur;pushTrack()}return} // salto imposible
+  distM+=d;lastPos=cur;pushTrack();
+}
+function pushTrack(){
+  const elapsed=(Date.now()-startAt)/1000;
+  const last=track[track.length-1];
+  if(last&&distM-last.d<5&&elapsed-last.t<2)return; // no saturar: punto cada ~5 m o 2 s
+  track.push({d:Math.round(distM*10)/10,t:Math.round(elapsed*10)/10});
+}
+
+function tick(){
+  if(!running)return;
+  const elapsed=(Date.now()-startAt)/1000;
+  document.getElementById('dist').textContent=(distM/1000).toFixed(2);
+  document.getElementById('time').textContent=fmt(elapsed);
+  document.getElementById('pace').textContent=distM>50?fmt(elapsed/(distM/1000)):'—';
+  document.getElementById('gpsAlert').classList.toggle('hidden',!(!simulated&&elapsed>20&&Date.now()-lastGpsAt>20000));
+  if(mode==='race'&&best){
+    const diff=diffSeconds(best.track,distM,elapsed);
+    const box=document.getElementById('diffBox');
+    if(distM>=30){
+      box.className='diff '+(diff>=0?'ahead':'behind');
+      box.textContent=diff>=0?'✅ Vas '+fmtDiff(diff)+' adelante':'🔴 Vas '+fmtDiff(diff)+' atrás';
+    }else{box.className='diff';box.textContent='Arrancando…'}
+    document.getElementById('barFill').style.width=Math.min(100,distM/best.distM*100)+'%';
+    document.getElementById('ghostMark').style.left=Math.min(100,distanceAtTime(best.track,elapsed)/best.distM*100)+'%';
+    // Aviso de voz cada 100/200 m
+    const mark=Math.floor(distM/announceEvery)*announceEvery;
+    if(mark>lastAnnounceAt&&mark>0&&mark<best.distM){
+      lastAnnounceAt=mark;
+      const s=Math.round(Math.abs(diff));
+      speak(mark+' metros. '+(diff>=0?'Vas '+s+' segundos adelante.':'Vas '+s+' segundos atrás. Aprieta.'));
+      try{navigator.vibrate&&navigator.vibrate(diff>=0?80:[120,60,120])}catch(e){}
+    }
+    if(distM>=best.distM)return endRace(elapsed);
+  }else if(mode==='record'){
+    const mark=Math.floor(distM/announceEvery)*announceEvery;
+    if(mark>lastAnnounceAt&&mark>0){
+      lastAnnounceAt=mark;
+      speak(mark+' metros. Tiempo '+fmt(elapsed)+'.');
+    }
+  }
+}
+
+function cleanup(){
+  running=false;finished=true;
+  clearInterval(timer);clearInterval(simTimer);
+  if(watchId!==null&&navigator.geolocation)navigator.geolocation.clearWatch(watchId);
+  watchId=null;
+  if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}
+  document.getElementById('runCard').classList.add('hidden');
+  document.getElementById('gpsAlert').classList.add('hidden');
+}
+function showEnd(title,msg,voice){
+  cleanup();
+  const card=document.getElementById('endCard');card.classList.remove('hidden');
+  document.getElementById('endTitle').textContent=title;
+  document.getElementById('endMsg').textContent=msg;
+  if(voice)speak(voice);
+}
+
+function endRecord(elapsed){
+  if(distM<100)return showEnd('Ruta muy corta','Solo marcaste '+Math.round(distM)+' m. Corre al menos 100 m para guardar una marca útil.','Ruta muy corta. No se guardó.');
+  pushTrack();
+  const routes=loadRoutes();
+  const prev=routes[routeName];
+  // Si ya había marca con ese nombre y esta corrida es de distancia parecida
+  // (±5%) y más rápida, se actualiza; si es más lenta, se conserva la mejor.
+  if(prev&&Math.abs(distM-prev.distM)/prev.distM<=0.05&&elapsed>=prev.timeS){
+    return showEnd('Marca conservada','Corriste '+(distM/1000).toFixed(2)+' km en '+fmt(elapsed)+', pero tu marca de «'+routeName+'» sigue siendo mejor: '+fmt(prev.timeS)+'.','Tu marca anterior sigue siendo la mejor.');
+  }
+  routes[routeName]={distM:Math.round(distM),timeS:Math.round(elapsed),track:track,savedAt:new Date().toISOString()};
+  if(!simulated)saveRoutes(routes);
+  showEnd('💾 Marca guardada','«'+routeName+'»: '+(distM/1000).toFixed(2)+' km en '+fmt(elapsed)+' (ritmo '+fmt(elapsed/(distM/1000))+'/km). La próxima vez corres contra esta marca.',
+    'Marca guardada. '+(distM/1000).toFixed(1)+' kilómetros en '+fmt(elapsed)+'.');
+  renderRoutes();
+}
+
+function endRace(elapsed){
+  const diff=best.timeS-elapsed;
+  if(diff>0){
+    pushTrack();
+    const routes=loadRoutes();
+    routes[routeName]={distM:best.distM,timeS:Math.round(elapsed),track:track,savedAt:new Date().toISOString()};
+    if(!simulated)saveRoutes(routes);
+    showEnd('🏆 ¡Superaste tu marca!','Llegaste a los '+(best.distM/1000).toFixed(2)+' km en '+fmt(elapsed)+', '+fmtDiff(diff)+' más rápido que tu marca anterior ('+fmt(best.timeS)+'). Tu nueva marca quedó guardada.',
+      '¡Superaste tu marca! '+Math.round(diff)+' segundos más rápido.');
+  }else{
+    showEnd('👻 Tu marca te ganó','Llegaste a los '+(best.distM/1000).toFixed(2)+' km en '+fmt(elapsed)+', '+fmtDiff(diff)+' más lento que tu marca ('+fmt(best.timeS)+'). La marca se queda como estaba.',
+      'Tu marca te ganó por '+Math.round(Math.abs(diff))+' segundos.');
+  }
+  renderRoutes();
+}
+
+function startRun(m,name,sim){
+  mode=m;routeName=name;simulated=!!sim;finished=false;
+  best=null;
+  if(m==='race'){
+    best=loadRoutes()[name];
+    if(!best){alert('Esa marca ya no existe.');return}
+  }
+  if(!simulated&&!navigator.geolocation){alert('Este celular no da ubicación.');return}
+  distM=0;lastPos=null;track=[{d:0,t:0}];lastAnnounceAt=0;
+  startAt=Date.now();lastGpsAt=Date.now();running=true;
+  document.getElementById('homeCard').classList.add('hidden');
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('runCard').classList.remove('hidden');
+  document.getElementById('diffBox').classList.toggle('hidden',m!=='race');
+  document.getElementById('barBox').classList.toggle('hidden',m!=='race');
+  document.getElementById('modeMsg').textContent=
+    (simulated?'🧪 Simulado · ':'')+(m==='record'?'⏺ Grabando «'+name+'»':'👻 Contra tu marca «'+name+'» ('+(best.distM/1000).toFixed(2)+' km en '+fmt(best.timeS)+')');
+  document.getElementById('distLabel').textContent=m==='race'?'kilómetros de '+(best.distM/1000).toFixed(2):'kilómetros';
+  document.getElementById('gps').textContent=simulated?'sim':'—';
+  keepAwake();
+  if(simulated)startSim();
+  else watchId=navigator.geolocation.watchPosition(onPos,()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  timer=setInterval(tick,500);
+  speak(m==='record'?'Grabando tu ruta. A correr.':'A correr contra tu marca. Te aviso cada '+announceEvery+' metros.');
+}
+
+// Simulación: avanza solo, con ritmo variable, para probar avisos sin correr.
+// Primero simula grabar 600 m y luego corre contra esa marca.
+function startSim(){
+  let pace=360; // s/km base, varía solo
+  simTimer=setInterval(()=>{
+    if(!running)return;
+    pace+=(Math.random()-0.55)*14;pace=Math.max(270,Math.min(460,pace));
+    distM+=(1000/pace)*0.5; // 0.5 s de avance
+    lastGpsAt=Date.now();pushTrack();
+    if(mode==='record'&&distM>=600){
+      const elapsed=(Date.now()-startAt)/1000;
+      const simBest={distM:Math.round(distM),timeS:Math.round(elapsed),track:track.slice()};
+      cleanup();
+      mode='race';best=simBest;routeName='Ruta simulada';simulated=true;finished=false;
+      distM=0;lastPos=null;track=[{d:0,t:0}];lastAnnounceAt=0;
+      startAt=Date.now();lastGpsAt=Date.now();running=true;
+      document.getElementById('runCard').classList.remove('hidden');
+      document.getElementById('diffBox').classList.remove('hidden');
+      document.getElementById('barBox').classList.remove('hidden');
+      document.getElementById('modeMsg').textContent='🧪 Simulado · 👻 Contra la marca simulada ('+(best.distM/1000).toFixed(2)+' km en '+fmt(best.timeS)+')';
+      document.getElementById('distLabel').textContent='kilómetros de '+(best.distM/1000).toFixed(2);
+      speak('Marca simulada lista. Ahora corres contra ella.');
+      timer=setInterval(tick,500);
+      startSim();
+    }
+  },500);
+}
+
+document.getElementById('recordBtn').addEventListener('click',()=>{
+  const name=document.getElementById('routeName').value.trim()||'Mi ruta';
+  startRun('record',name);
+});
+document.getElementById('demoBtn').addEventListener('click',()=>startRun('record','Ruta simulada',true));
+document.getElementById('stopBtn').addEventListener('click',()=>{
+  if(!running)return;
+  const elapsed=(Date.now()-startAt)/1000;
+  if(mode==='record')endRecord(elapsed);
+  else{
+    const diff=diffSeconds(best.track,distM,elapsed);
+    showEnd('Corrida terminada','Te detuviste a los '+(distM/1000).toFixed(2)+' km en '+fmt(elapsed)+'. En ese punto ibas '+(diff>=0?fmtDiff(diff)+' adelante':fmtDiff(diff)+' atrás')+' de tu marca. La marca no cambia hasta que completes la distancia.',
+      'Corrida terminada.');
+  }
+});
+document.getElementById('againBtn').addEventListener('click',()=>{
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('homeCard').classList.remove('hidden');
+  renderRoutes();
+});
+function setSeg(v){
+  announceEvery=v;
+  document.getElementById('seg100').classList.toggle('on',v===100);
+  document.getElementById('seg200').classList.toggle('on',v===200);
+}
+document.getElementById('seg100').addEventListener('click',()=>setSeg(100));
+document.getElementById('seg200').addEventListener('click',()=>setSeg(200));
+document.addEventListener('visibilitychange',()=>{if(running&&document.visibilityState==='visible')keepAwake()});
+renderRoutes();
+</script>
+</div></body></html>
